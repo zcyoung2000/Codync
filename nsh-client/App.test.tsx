@@ -30,18 +30,28 @@ test("cloud page exposes the unfinished sync boundary instead of claiming phone 
   expect(texts).not.toContain("已建立加密通道");
 });
 
-test("unmigrated official navigation entries are disabled and explain their status", async () => {
+test("extensions and usage navigation entries render migrated pages with honest offline states", async () => {
   const app = await open(".");
-  const disabledRoutes = ["Extensions", "Usage"];
-  for (const route of disabledRoutes) {
-    const selector = `label:${route}（尚未迁移，暂不可用）`;
-    expect(app.enabled(selector)).toBe(false);
-    await expect(() => app.press(selector)).rejects.toMatchObject({
-      code: "ERR_NSH_TEST_DISABLED",
-    });
-  }
-  expect(app.texts()).toContain("灰色入口暂不可用");
-  expect(app.texts()).toContain("BOTS");
+
+  await app.press("Extensions");
+  let texts = app.texts();
+  expect(texts).toContain("Extensions");
+  expect(texts).toContain("Agents");
+  expect(texts).toContain("Connectors");
+  expect(texts).toContain("Skills");
+  expect(texts).toContain("Agents & Login Profiles");
+  expect(app.enabled("label:Agent 安装向导暂不可用")).toBe(false);
+
+  await app.press("label:扩展标签:Connectors");
+  expect(app.texts()).toContain("本机 Host 未连接；连接后可浏览并安装 Connectors。");
+
+  await app.press("label:扩展标签:Skills");
+  expect(app.texts()).toContain("本机 Host 未连接；连接后可读取与安装 Skills。");
+
+  await app.press("Usage");
+  texts = app.texts();
+  expect(texts).toContain("Usage");
+  expect(texts).toContain("本机 Host 未连接；连接后可读取各 Agent Provider 的实时用量与重置时间。");
 });
 
 test("computers, network, settings, details panel and account popover render migrated UI with honest disabled states", async () => {
@@ -98,7 +108,6 @@ test("renders the NSH desktop shell with the primary Bot roster and chat control
   expect(texts).toContain("账户");
   expect(texts).toContain("手机配对");
   expect(texts).toContain("Cloud / Relay");
-  expect(texts).toContain("灰色入口暂不可用");
   expect(app.enabled("label:创建 Bot（Host 未连接）")).toBe(false);
   expect(app.count("text:＋")).toBeGreaterThan(0);
   expect(texts).not.toContain("Count: 0");

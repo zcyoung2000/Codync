@@ -1,7 +1,7 @@
 mod pages;
 use pages::{
-    ComputersPageProps, DetailsPanelProps, SettingsPageProps, account_popover, computers_page,
-    details_panel, network_page, settings_page,
+    ComputersPageProps, DetailsPanelProps, ExtensionsPageProps, SettingsPageProps, account_popover,
+    computers_page, details_panel, extensions_page, network_page, settings_page, usage_page,
 };
 
 use codync_nshm::remote::{
@@ -62,6 +62,10 @@ pub fn App() -> impl IntoElement {
     let details_open = signal(false);
     let details_tab = signal("details".to_owned());
     let account_menu_open = signal(false);
+    let extensions_tab = signal("agents".to_owned());
+    let extensions_search = signal(String::new());
+    let selected_workflow_id = signal(String::new());
+    let selected_workflow_title = signal(String::new());
     let visit_history = signal(vec!["chat".to_owned()]);
     let visit_index = signal(0usize);
     let sidebar_hidden = signal(false);
@@ -480,6 +484,37 @@ pub fn App() -> impl IntoElement {
                     )
                 });
                 return network_page(host_online, raw_network, page_runtime.clone()).into_element();
+            }
+            if page.get() == "usage" {
+                let (host_online, raw_usage) = snapshot.with(|state| {
+                    (
+                        state.online,
+                        state.page_data.get("usage").cloned().unwrap_or_default(),
+                    )
+                });
+                return usage_page(host_online, raw_usage, page_runtime.clone()).into_element();
+            }
+            if page.get() == "extensions" {
+                let (host_online, raw_market, raw_skills) = snapshot.with(|state| {
+                    (
+                        state.online,
+                        state
+                            .page_data
+                            .get("marketplace")
+                            .cloned()
+                            .unwrap_or_default(),
+                        state.page_data.get("skills").cloned().unwrap_or_default(),
+                    )
+                });
+                return extensions_page(ExtensionsPageProps {
+                    tab: extensions_tab,
+                    search: extensions_search,
+                    host_online,
+                    raw_market,
+                    raw_skills,
+                    runtime: page_runtime.clone(),
+                })
+                .into_element();
             }
             if page.get() != "chat" {
                 if page.get() == "threads" {
@@ -990,6 +1025,19 @@ pub fn App() -> impl IntoElement {
                     let raw = page_data();
                     let value = serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null);
                     let workflow_list = workflow_rows(&value);
+                    let current_wf_id = selected_workflow_id.get();
+                    let active_wf_id = if workflow_list.iter().any(|wf| wf.id == current_wf_id) {
+                        current_wf_id
+                    } else {
+                        workflow_list
+                            .first()
+                            .map(|wf| wf.id.clone())
+                            .unwrap_or_default()
+                    };
+                    let active_wf = workflow_list
+                        .iter()
+                        .find(|wf| wf.id == active_wf_id)
+                        .cloned();
                     let workflows_runtime = page_runtime.clone();
                     let rows = each(
                         move || workflow_list.clone(),
@@ -998,88 +1046,243 @@ pub fn App() -> impl IntoElement {
                             let runtime = workflows_runtime.clone();
                             let data = workflow.get_untracked();
                             let id = data.id.clone();
+                            let title_for_select = data.title.clone();
                             let display_name = data.title.clone();
+                            let selected_row = active_wf_id == data.id;
                             let reload = {
                                 let runtime = runtime.clone();
                                 move || runtime.load_page("workflows", json!({}))
                             };
-                            view().flex_col().gap_2().p_3().rounded(px(12.0)).bg(rgb(0xf5f4f1))
-                                .child(view().flex_row().items_center().justify_between()
-                                    .child(view().gap_1()
-                                        .child(text(data.title).font_weight(FontWeight::SEMIBOLD))
-                                        .child(text(format!("{} · revision {}", if data.enabled { "已启用" } else { "已停用" }, data.revision))
-                                            .text_xs().text_color(move || theme().muted_foreground)))
-                                    .child(view().flex_row().gap_1()
-                                        .child(guarded_action_button(if data.enabled { "停用" } else { "启用" }, "切换工作流状态", host_online,
-                                            "Host 未连接；连接后才能更改工作流。", {
-                                            let runtime = runtime.clone();
-                                            let reload = reload.clone();
-                                            let id = id.clone();
-                                            move || {
-                                                runtime.api_action("setWorkflowEnabled", json!({"id": id, "enabled": !data.enabled}), "更新工作流");
-                                                reload();
-                                            }
-                                        }))
-                                        .child(guarded_action_button("运行", "运行工作流", host_online,
-                                            "Host 未连接；连接后才能运行工作流。", {
-                                            let runtime = runtime.clone();
-                                            let id = id.clone();
-                                            let reload = reload.clone();
-                                            move || {
-                                                runtime.api_action("startWorkflowRun", json!({"id": id, "requestId": unique_request_id(), "input": ""}), "运行工作流");
-                                                reload();
-                                            }
-                                        }))
-                                        .child(guarded_action_button("删除", "删除工作流", host_online,
-                                            "Host 未连接；连接后才能删除工作流。", {
-                                            let runtime = runtime.clone();
-                                            let id = id.clone();
-                                            let display_name = display_name.clone();
-                                            move || confirm_delete_action(
-                                                runtime.clone(),
-                                                "workflows",
-                                                "deleteWorkflow",
-                                                json!({"id": id}),
-                                                "删除工作流",
-                                                format!("确定删除工作流“{display_name}”吗？"),
-                                            )
-                                        }))
-                                    ))
-                                .child(text(format!("ID：{}", data.id)).text_xs().text_color(move || theme().muted_foreground))
+                            view()
+                                .flex_col()
+                                .gap_2()
+                                .p_3()
+                                .rounded(px(12.0))
+                                .bg(if selected_row {
+                                    rgb(0xe9e8e5)
+                                } else {
+                                    rgb(0xf5f4f1)
+                                })
+                                .on_press(move || {
+                                    selected_workflow_id.set(id.clone());
+                                    selected_workflow_title.set(title_for_select.clone());
+                                })
+                                .child(
+                                    view()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            view()
+                                                .gap_1()
+                                                .child(text(data.title).font_weight(FontWeight::SEMIBOLD))
+                                                .child(
+                                                    text(format!(
+                                                        "{} · revision {}",
+                                                        if data.enabled { "已启用" } else { "已停用" },
+                                                        data.revision
+                                                    ))
+                                                    .text_xs()
+                                                    .text_color(move || theme().muted_foreground),
+                                                ),
+                                        )
+                                        .child(
+                                            view()
+                                                .flex_row()
+                                                .gap_1()
+                                                .child(guarded_action_button(
+                                                    if data.enabled { "停用" } else { "启用" },
+                                                    "切换工作流状态",
+                                                    host_online,
+                                                    "Host 未连接；连接后才能更改工作流。",
+                                                    {
+                                                        let runtime = runtime.clone();
+                                                        let reload = reload.clone();
+                                                        let id = data.id.clone();
+                                                        move || {
+                                                            runtime.api_action(
+                                                                "setWorkflowEnabled",
+                                                                json!({"id": id, "enabled": !data.enabled}),
+                                                                "更新工作流",
+                                                            );
+                                                            reload();
+                                                        }
+                                                    },
+                                                ))
+                                                .child(guarded_action_button(
+                                                    "运行",
+                                                    "运行工作流",
+                                                    host_online,
+                                                    "Host 未连接；连接后才能运行工作流。",
+                                                    {
+                                                        let runtime = runtime.clone();
+                                                        let id = data.id.clone();
+                                                        let reload = reload.clone();
+                                                        move || {
+                                                            runtime.api_action(
+                                                                "startWorkflowRun",
+                                                                json!({"id": id, "requestId": unique_request_id(), "input": ""}),
+                                                                "运行工作流",
+                                                            );
+                                                            reload();
+                                                        }
+                                                    },
+                                                ))
+                                                .child(guarded_action_button(
+                                                    "删除",
+                                                    "删除工作流",
+                                                    host_online,
+                                                    "Host 未连接；连接后才能删除工作流。",
+                                                    {
+                                                        let runtime = runtime.clone();
+                                                        let id = data.id.clone();
+                                                        let display_name = display_name.clone();
+                                                        move || {
+                                                            confirm_delete_action(
+                                                                runtime.clone(),
+                                                                "workflows",
+                                                                "deleteWorkflow",
+                                                                json!({"id": id}),
+                                                                "删除工作流",
+                                                                format!("确定删除工作流“{display_name}”吗？"),
+                                                            )
+                                                        }
+                                                    },
+                                                )),
+                                        ),
+                                )
+                                .child(
+                                    text(format!("ID：{}", data.id))
+                                        .text_xs()
+                                        .text_color(move || theme().muted_foreground),
+                                )
                         },
                     );
+                    let detail_panel = if let Some(wf) = active_wf {
+                        let wf_id = wf.id.clone();
+                        let wf_title = wf.title.clone();
+                        let rt_run = page_runtime.clone();
+                        view()
+                            .flex_1()
+                            .p_5()
+                            .gap_4()
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        view()
+                                            .gap_1()
+                                            .child(
+                                                text(wf_title)
+                                                    .text_size(px(20.0))
+                                                    .font_weight(FontWeight::SEMIBOLD),
+                                            )
+                                            .child(
+                                                text(format!(
+                                                    "ID：{wf_id} · revision {} · {}",
+                                                    wf.revision,
+                                                    if wf.enabled { "已启用" } else { "已停用" }
+                                                ))
+                                                .text_xs()
+                                                .text_color(move || theme().muted_foreground),
+                                            ),
+                                    )
+                                    .child(guarded_action_button(
+                                        "立即运行",
+                                        "运行选中工作流",
+                                        host_online,
+                                        "Host 未连接；连接后才能运行工作流。",
+                                        move || {
+                                            rt_run.api_action(
+                                                "startWorkflowRun",
+                                                json!({"id": wf_id, "requestId": unique_request_id(), "input": ""}),
+                                                "运行工作流",
+                                            );
+                                            rt_run.load_page("workflows", json!({}));
+                                        },
+                                    )),
+                            )
+                            .child(
+                                view()
+                                    .flex_1()
+                                    .p_5()
+                                    .rounded(px(14.0))
+                                    .border_1()
+                                    .border_color(rgb(0xe7e5df))
+                                    .bg(rgb(0xffffff))
+                                    .gap_3()
+                                    .child(text("Workflow Canvas & Runs").font_weight(FontWeight::SEMIBOLD))
+                                    .child(
+                                        text("官方节点画布（WorkflowCanvas）、HUD、版本历史与运行步骤时间线尚未迁移到 NSH；当前支持工作流列表、启停、运行与删除。")
+                                            .text_sm()
+                                            .text_color(move || theme().muted_foreground),
+                                    )
+                                    .child(disabled_action_button(
+                                        "打开节点画布编辑（尚未迁移）",
+                                        "节点画布未迁移，暂不可编辑",
+                                        "WorkflowCanvas 图形编辑与运行步骤详情将在后续阶段接入。",
+                                    )),
+                            )
+                            .into_element()
+                    } else {
+                        view()
+                            .flex_1()
+                            .p_6()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .child(
+                                text(if host_online {
+                                    "当前没有工作流，或尚未从 Host 加载工作流列表。"
+                                } else {
+                                    "本机 Host 未连接；连接后可查看、启停和运行工作流。"
+                                })
+                                .text_sm()
+                                .text_color(move || theme().muted_foreground),
+                            )
+                            .into_element()
+                    };
                     return view()
                         .flex_1()
-                        .flex_col()
-                        .gap_3()
-                        .p_5()
+                        .flex_row()
                         .child(
                             view()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
+                                .w(px(330.0))
+                                .border_r_1()
+                                .border_color(rgb(0xe7e5df))
+                                .p_4()
+                                .gap_3()
                                 .child(
-                                    text("工作流")
-                                        .text_size(px(22.0))
-                                        .font_weight(FontWeight::SEMIBOLD),
+                                    view()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            text("工作流")
+                                                .text_size(px(20.0))
+                                                .font_weight(FontWeight::SEMIBOLD),
+                                        )
+                                        .child(guarded_action_button(
+                                            "刷新",
+                                            "刷新工作流",
+                                            host_online,
+                                            "Host 未连接；连接后才能刷新工作流。",
+                                            {
+                                                let runtime = page_runtime.clone();
+                                                move || runtime.load_page("workflows", json!({}))
+                                            },
+                                        )),
                                 )
-                                .child(action_button("刷新", "刷新工作流", {
-                                    let runtime = page_runtime.clone();
-                                    move || runtime.load_page("workflows", json!({}))
-                                })),
-                        )
-                        .child(
-                            view()
-                                .gap_2()
-                                .child(text("新建与编辑工作流画布尚未迁移；为避免创建无法配置的空白记录，此操作已禁用。")
-                                    .text_sm().text_color(move || theme().muted_foreground))
                                 .child(disabled_action_button(
                                     "新建空白工作流",
                                     "工作流画布未迁移，暂不可创建",
                                     "NSH 尚未迁移官方节点画布和编辑流程；禁用创建以避免留下无法配置的空白工作流。",
-                                )),
+                                ))
+                                .child(scroll().flex_1().child(view().gap_2().child(rows))),
                         )
-                        .child(scroll().flex_1().child(view().gap_2().child(rows)))
+                        .child(detail_panel)
                         .into_element();
                 }
                 if page.get() == "bot-settings" {
@@ -1649,15 +1852,30 @@ pub fn App() -> impl IntoElement {
                                     }
                                 },
                             ))
-                            .child(disabled_rail_nav_button(
+                            .child(rail_nav_button(
                                 "E",
                                 "Extensions",
-                                "尚未迁移：Agents、Logins、Connectors、Skills 目录及安装/授权流程。",
+                                move || page.get() == "extensions",
+                                {
+                                    let runtime = sender.clone();
+                                    move || {
+                                        push_page("extensions");
+                                        runtime.load_page("marketplace", json!({}));
+                                        runtime.load_page("skills", json!({}));
+                                    }
+                                },
                             ))
-                            .child(disabled_rail_nav_button(
+                            .child(rail_nav_button(
                                 "U",
                                 "Usage",
-                                "尚未迁移：Provider 用量、重置时间、登录配置和显示排序。",
+                                move || page.get() == "usage",
+                                {
+                                    let runtime = sender.clone();
+                                    move || {
+                                        push_page("usage");
+                                        runtime.load_page("usage", json!({}));
+                                    }
+                                },
                             ))
                             .child(view().flex_1())
                             .child(rail_nav_button(
@@ -1668,10 +1886,7 @@ pub fn App() -> impl IntoElement {
                             ))
                             .child(action_button("👤", "Account", move || {
                                 account_menu_open.set(!account_menu_open.get_untracked());
-                            }))
-                            .child(text("灰色入口暂不可用")
-                                .text_xs()
-                                .text_color(move || theme().muted_foreground)),
+                            })),
                     )
                     .child(
                         view()
@@ -2880,32 +3095,6 @@ fn rail_nav_button(
         .style_when(selected, |style| style.bg(rgb(0xe7e6e2)))
         .on_press(action)
         .label(title)
-        .child(
-            view()
-                .w(px(18.0))
-                .h(px(18.0))
-                .flex_shrink_0()
-                .child(svg(ImageSrc::svg_markup(rail_icon_svg(glyph)))),
-        )
-}
-
-fn disabled_rail_nav_button(
-    glyph: &'static str,
-    title: &'static str,
-    reason: &'static str,
-) -> impl IntoElement {
-    view()
-        .w(px(40.0))
-        .h(px(40.0))
-        .rounded(px(10.0))
-        .items_center()
-        .justify_center()
-        .bg(rgb(0xf8f8f6))
-        .disabled(true)
-        .disabled_style(|style| style.opacity(0.42))
-        .tooltip(text(reason).text_xs().into_element())
-        .on_press(|| {})
-        .label(format!("{title}（尚未迁移，暂不可用）"))
         .child(
             view()
                 .w(px(18.0))
@@ -4164,13 +4353,13 @@ fn is_account_callback(url: &str) -> bool {
                 .is_some_and(|tail| tail.starts_with('?')))
 }
 
-fn cloud_status_row(label: &'static str, status: String) -> impl IntoElement {
+fn cloud_status_row(label: impl Into<String>, status: String) -> impl IntoElement {
     view()
         .flex_row()
         .items_center()
         .justify_between()
         .py_2()
-        .child(text(label).text_sm())
+        .child(text(label.into()).text_sm())
         .child(text(status).text_sm().font_weight(FontWeight::MEDIUM))
 }
 

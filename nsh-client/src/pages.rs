@@ -987,3 +987,537 @@ pub(crate) fn account_popover(
                 .into_element()
         })
 }
+
+pub(crate) fn usage_page(
+    host_online: bool,
+    raw_usage: String,
+    runtime: Runtime,
+) -> impl IntoElement {
+    let parsed = serde_json::from_str::<Value>(&raw_usage).ok();
+    let providers = parsed
+        .as_ref()
+        .and_then(|value| value["providers"].as_array().cloned())
+        .unwrap_or_default();
+    let services = parsed
+        .as_ref()
+        .and_then(|value| value["services"].as_array().cloned())
+        .unwrap_or_default();
+    let rt = runtime.clone();
+    scroll().flex_1().p_6().child(
+        view()
+            .max_w(px(860.0))
+            .gap_4()
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        text("Usage")
+                            .text_size(px(24.0))
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(guarded_action_button(
+                        "刷新用量",
+                        "刷新 Provider 用量",
+                        host_online,
+                        "Host 未连接；连接后可读取 Provider 用量。",
+                        move || rt.load_page("usage", json!({})),
+                    )),
+            )
+            .child(if !host_online {
+                view()
+                    .p_5()
+                    .rounded(px(14.0))
+                    .border_1()
+                    .border_color(rgb(0xe7e5df))
+                    .bg(rgb(0xffffff))
+                    .child(
+                        text("本机 Host 未连接；连接后可读取各 Agent Provider 的实时用量与重置时间。")
+                            .text_sm()
+                            .text_color(move || theme().muted_foreground),
+                    )
+                    .into_element()
+            } else if providers.is_empty() {
+                view()
+                    .p_5()
+                    .rounded(px(14.0))
+                    .border_1()
+                    .border_color(rgb(0xe7e5df))
+                    .bg(rgb(0xffffff))
+                    .child(
+                        text("No usage information yet.")
+                            .text_sm()
+                            .text_color(move || theme().muted_foreground),
+                    )
+                    .into_element()
+            } else {
+                view()
+                    .gap_3()
+                    .children(providers.into_iter().map(|provider| {
+                        let name = provider["name"]
+                            .as_str()
+                            .or_else(|| provider["id"].as_str())
+                            .unwrap_or("Provider")
+                            .to_owned();
+                        let windows = provider["windows"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default();
+                        let login_profiles = provider["loginProfiles"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default();
+                        let default_failed = provider["failedAt"].as_i64().is_some();
+                        let render_window = |win: Value| {
+                            let title = win["label"]
+                                .as_str()
+                                .or_else(|| win["id"].as_str())
+                                .unwrap_or("配额窗口")
+                                .to_owned();
+                            let pct_value = win["percent"]
+                                .as_f64()
+                                .or_else(|| win["usedPercent"].as_f64());
+                            let custom_text = win["text"].as_str().unwrap_or("").trim().to_owned();
+                            let reset_text = win["resetsText"]
+                                .as_str()
+                                .map(str::to_owned)
+                                .or_else(|| win["resetsAt"].as_str().map(str::to_owned))
+                                .or_else(|| {
+                                    win["resetsAt"]
+                                        .as_i64()
+                                        .map(|ts| format!("timestamp:{ts}"))
+                                })
+                                .unwrap_or_default();
+                            let detail = if !custom_text.is_empty() {
+                                custom_text
+                            } else {
+                                let pct = pct_value
+                                    .map(|v| format!("{:.0}%", v.round()))
+                                    .unwrap_or_else(|| "—".to_owned());
+                                if reset_text.is_empty() {
+                                    pct
+                                } else {
+                                    format!("{pct} · 重置：{reset_text}")
+                                }
+                            };
+                            let bar_width = pct_value
+                                .map(|v| (v.clamp(0.0, 100.0) / 100.0 * 320.0) as f32)
+                                .unwrap_or(0.0);
+                            view()
+                                .gap_1()
+                                .child(cloud_status_row(title, detail))
+                                .child(if custom_text_present(&win) {
+                                    view().into_element()
+                                } else {
+                                    view()
+                                        .w(px(320.0))
+                                        .h(px(6.0))
+                                        .rounded(px(999.0))
+                                        .bg(rgb(0xefede8))
+                                        .child(
+                                            view()
+                                                .h(px(6.0))
+                                                .w(px(bar_width))
+                                                .rounded(px(999.0))
+                                                .bg(rgb(0x2f6feb)),
+                                        )
+                                        .into_element()
+                                })
+                        };
+                        view()
+                            .p_4()
+                            .rounded(px(14.0))
+                            .border_1()
+                            .border_color(rgb(0xe7e5df))
+                            .bg(rgb(0xffffff))
+                            .gap_2()
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(text(name).font_weight(FontWeight::SEMIBOLD))
+                                    .child(if default_failed {
+                                        text("Out of date")
+                                            .text_xs()
+                                            .text_color(rgb(0x8a5c32))
+                                            .into_element()
+                                    } else {
+                                        view().into_element()
+                                    }),
+                            )
+                            .children(windows.into_iter().map(render_window))
+                            .children(login_profiles.into_iter().map(|profile| {
+                                let profile_name = profile["name"]
+                                    .as_str()
+                                    .unwrap_or("Default login profile")
+                                    .to_owned();
+                                let profile_failed = profile["failedAt"].as_i64().is_some();
+                                let profile_windows = profile["windows"]
+                                    .as_array()
+                                    .cloned()
+                                    .unwrap_or_default();
+                                view()
+                                    .pt_2()
+                                    .gap_1()
+                                    .border_t_1()
+                                    .border_color(rgb(0xefede8))
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                text(profile_name)
+                                                    .text_xs()
+                                                    .text_color(move || theme().muted_foreground),
+                                            )
+                                            .child(if profile_failed {
+                                                text("Out of date")
+                                                    .text_xs()
+                                                    .text_color(rgb(0x8a5c32))
+                                                    .into_element()
+                                            } else {
+                                                view().into_element()
+                                            }),
+                                    )
+                                    .children(profile_windows.into_iter().map(render_window))
+                            }))
+                    }))
+                    .child(if services.is_empty() {
+                        view().into_element()
+                    } else {
+                        view()
+                            .p_4()
+                            .rounded(px(14.0))
+                            .border_1()
+                            .border_color(rgb(0xe7e5df))
+                            .bg(rgb(0xffffff))
+                            .gap_2()
+                            .child(text("显示配置（Services）").text_sm().font_weight(FontWeight::SEMIBOLD))
+                            .children(services.into_iter().map(|svc| {
+                                let id = svc["id"].as_str().unwrap_or_default().to_owned();
+                                let name = svc["name"].as_str().unwrap_or(&id).to_owned();
+                                let shown = svc["shown"].as_bool().unwrap_or(true);
+                                let rt = runtime.clone();
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(text(name).text_sm())
+                                    .child(action_button(
+                                        if shown { "隐藏" } else { "显示" },
+                                        "切换 Provider 用量显示",
+                                        move || {
+                                            rt.api_action(
+                                                "setUsageShown",
+                                                json!({"id": id, "shown": !shown}),
+                                                "更新用量显示",
+                                            );
+                                            rt.load_page("usage", json!({}));
+                                        },
+                                    ))
+                            }))
+                            .into_element()
+                    })
+                    .into_element()
+            }),
+    )
+}
+
+fn custom_text_present(win: &Value) -> bool {
+    win["text"]
+        .as_str()
+        .is_some_and(|text| !text.trim().is_empty())
+}
+
+pub(crate) struct ExtensionsPageProps {
+    pub(crate) tab: Signal<String>,
+    pub(crate) search: Signal<String>,
+    pub(crate) host_online: bool,
+    pub(crate) raw_market: String,
+    pub(crate) raw_skills: String,
+    pub(crate) runtime: Runtime,
+}
+
+pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
+    let ExtensionsPageProps {
+        tab,
+        search,
+        host_online,
+        raw_market,
+        raw_skills,
+        runtime,
+    } = props;
+    let active = tab.get();
+    let tab_btn = |id: &'static str, title: &'static str, load_page_key: Option<&'static str>| {
+        let is_selected = active == id;
+        let rt = runtime.clone();
+        view()
+            .px_3()
+            .py_2()
+            .rounded(px(9.0))
+            .bg(if is_selected {
+                rgb(0xe9e8e5)
+            } else {
+                rgb(0xf8f8f6)
+            })
+            .on_press(move || {
+                tab.set(id.to_owned());
+                if let Some(key) = load_page_key {
+                    rt.load_page(key, json!({}));
+                }
+            })
+            .label(format!("扩展标签:{title}"))
+            .child(text(title).text_sm().font_weight(if is_selected {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            }))
+    };
+
+    let query = search.get().trim().to_lowercase();
+    let market_parsed = serde_json::from_str::<Value>(&raw_market).ok();
+    let connectors = market_parsed
+        .as_ref()
+        .and_then(|value| {
+            value["items"]
+                .as_array()
+                .or_else(|| value["connectors"].as_array())
+                .or_else(|| value.as_array())
+                .cloned()
+        })
+        .unwrap_or_default();
+    let skills_parsed = serde_json::from_str::<Value>(&raw_skills).ok();
+    let skills = skills_parsed
+        .as_ref()
+        .and_then(|value| {
+            value["items"]
+                .as_array()
+                .or_else(|| value["skills"].as_array())
+                .or_else(|| value.as_array())
+                .cloned()
+        })
+        .unwrap_or_default();
+
+    let body = match active.as_str() {
+        "connectors" => {
+            let filtered = connectors
+                .into_iter()
+                .filter(|item| {
+                    query.is_empty()
+                        || item["name"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_lowercase()
+                            .contains(&query)
+                })
+                .collect::<Vec<_>>();
+            if !host_online {
+                text("本机 Host 未连接；连接后可浏览并安装 Connectors。")
+                    .text_sm()
+                    .text_color(move || theme().muted_foreground)
+                    .into_element()
+            } else if filtered.is_empty() {
+                text("暂无匹配的 Connectors，请点击右上角「刷新扩展目录」。")
+                    .text_sm()
+                    .text_color(move || theme().muted_foreground)
+                    .into_element()
+            } else {
+                view()
+                    .gap_2()
+                    .children(filtered.into_iter().map(|item| {
+                        let id = item["id"].as_str().unwrap_or_default().to_owned();
+                        let name = item["name"].as_str().unwrap_or("Connector").to_owned();
+                        let registry_name = item["registryName"]
+                            .as_str()
+                            .unwrap_or(&name)
+                            .to_owned();
+                        let desc = item["description"]
+                            .as_str()
+                            .unwrap_or("MCP / Hosted Connector")
+                            .to_owned();
+                        let installed = item["installed"].as_bool().unwrap_or(false);
+                        let option = item["options"]
+                            .as_array()
+                            .and_then(|opts| opts.first())
+                            .and_then(|opt| opt["id"].as_str())
+                            .unwrap_or("default")
+                            .to_owned();
+                        let rt = runtime.clone();
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .p_4()
+                            .rounded(px(12.0))
+                            .border_1()
+                            .border_color(rgb(0xe7e5df))
+                            .bg(rgb(0xffffff))
+                            .child(
+                                view()
+                                    .gap_1()
+                                    .child(text(name.clone()).font_weight(FontWeight::SEMIBOLD))
+                                    .child(
+                                        text(desc)
+                                            .text_xs()
+                                            .text_color(move || theme().muted_foreground),
+                                    ),
+                            )
+                            .child(if installed {
+                                action_button("移除", "移除 Connector", move || {
+                                    rt.api_action("removeConnector", json!({"id": id}), "移除 Connector");
+                                    rt.load_page("marketplace", json!({}));
+                                })
+                                .into_element()
+                            } else {
+                                action_button("安装", "安装 Connector", move || {
+                                    rt.api_action(
+                                        "installConnector",
+                                        json!({"registryName": registry_name, "option": option, "inputs": {}}),
+                                        "安装 Connector",
+                                    );
+                                    rt.load_page("marketplace", json!({}));
+                                })
+                                .into_element()
+                            })
+                    }))
+                    .into_element()
+            }
+        }
+        "skills" => {
+            let filtered = skills
+                .into_iter()
+                .filter(|item| {
+                    query.is_empty()
+                        || item["name"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_lowercase()
+                            .contains(&query)
+                })
+                .collect::<Vec<_>>();
+            if !host_online {
+                text("本机 Host 未连接；连接后可读取与安装 Skills。")
+                    .text_sm()
+                    .text_color(move || theme().muted_foreground)
+                    .into_element()
+            } else if filtered.is_empty() {
+                text("暂无匹配的 Skills，请点击右上角「刷新扩展目录」。")
+                    .text_sm()
+                    .text_color(move || theme().muted_foreground)
+                    .into_element()
+            } else {
+                view()
+                    .gap_2()
+                    .children(filtered.into_iter().map(|item| {
+                        let name = item["name"].as_str().unwrap_or("Skill").to_owned();
+                        let desc = item["description"].as_str().unwrap_or("").to_owned();
+                        let source = item["source"]
+                            .as_str()
+                            .or_else(|| item["id"].as_str())
+                            .unwrap_or(&name)
+                            .to_owned();
+                        let rt = runtime.clone();
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .p_4()
+                            .rounded(px(12.0))
+                            .border_1()
+                            .border_color(rgb(0xe7e5df))
+                            .bg(rgb(0xffffff))
+                            .child(
+                                view()
+                                    .gap_1()
+                                    .child(text(name).font_weight(FontWeight::SEMIBOLD))
+                                    .child(
+                                        text(desc)
+                                            .text_xs()
+                                            .text_color(move || theme().muted_foreground),
+                                    ),
+                            )
+                            .child(action_button("安装 Skill", "安装 Skill", move || {
+                                rt.api_action("installSkill", json!({"source": source}), "安装 Skill");
+                                rt.load_page("skills", json!({}));
+                            }))
+                    }))
+                    .into_element()
+            }
+        }
+        _ => view()
+            .gap_3()
+            .child(
+                view()
+                    .p_4()
+                    .rounded(px(14.0))
+                    .border_1()
+                    .border_color(rgb(0xe7e5df))
+                    .bg(rgb(0xffffff))
+                    .gap_2()
+                    .child(text("Agents & Login Profiles").font_weight(FontWeight::SEMIBOLD))
+                    .child(
+                        text("支持切换 Connectors / Skills 标签并调用 Host 安装 API；Agent 安装向导与 LoginProfiles 面板仍待后续补齐。")
+                            .text_sm()
+                            .text_color(move || theme().muted_foreground),
+                    )
+                    .child(disabled_action_button(
+                        "安装 Agent / 管理登录配置（尚未迁移）",
+                        "Agent 安装向导暂不可用",
+                        "AgentSheet 与 LoginProfilesPanel 交互向导尚未迁移到 NSH。",
+                    )),
+            )
+            .into_element(),
+    };
+
+    let rt = runtime.clone();
+    scroll().flex_1().p_6().child(
+        view()
+            .max_w(px(900.0))
+            .gap_4()
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        text("Extensions")
+                            .text_size(px(24.0))
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(guarded_action_button(
+                        "刷新扩展目录",
+                        "刷新 Extensions 目录",
+                        host_online,
+                        "Host 未连接；连接后可刷新扩展目录。",
+                        move || {
+                            rt.load_page("marketplace", json!({}));
+                            rt.load_page("skills", json!({}));
+                        },
+                    )),
+            )
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(tab_btn("agents", "Agents", None))
+                    .child(tab_btn("connectors", "Connectors", Some("marketplace")))
+                    .child(tab_btn("skills", "Skills", Some("skills"))),
+            )
+            .child(
+                nsh_base::input()
+                    .value(search)
+                    .on_change(move |value: &str| search.set(value.to_owned()))
+                    .placeholder("搜索 Agents / Connectors / Skills…")
+                    .px_3()
+                    .py_2()
+                    .rounded(px(9.0))
+                    .border_1()
+                    .border_color(rgb(0xe1dfda)),
+            )
+            .child(body),
+    )
+}

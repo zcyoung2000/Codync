@@ -15,8 +15,8 @@
 | NavRail | `Workflows` (`NavRail.tsx:27`) | 按 `hello.workflows` 能力显示/隐藏；切到 `workflows` | `rail_nav_button("W", "Workflows")`；`push_page("workflows")` + `load_page("workflows")` | 始终显示 | `UiVisual.test.tsx` (`nsh-03-workflows.png`) | 需按 Host 能力 gating 显示 |
 | NavRail | `Computers` (`NavRail.tsx:28`) | 切到 `SettingsView('computers')` | `rail_nav_button("C", "Computers")`；切到 `"computers"` 并刷新本地与账户电脑 | 始终可用；内部未迁移项禁用 | `App.test.tsx`, `UiVisual.test.tsx` (`nsh-07-computers.png`) | 缺 SSH profile 增删改与电脑移除二次确认弹窗 |
 | NavRail | `Network` (`NavRail.tsx:29`) | 切到 `SettingsView('network')` | `rail_nav_button("N", "Network")`；切到 `"network"` 并加载 `networkView` | 始终可用；离线时刷新禁用 | `App.test.tsx`, `UiVisual.test.tsx` (`nsh-08-network.png`) | 缺 `NetworkSetupSheet` 创建/加入/规则编辑 |
-| NavRail | `Extensions` (`NavRail.tsx:30`) | 切到 `MarketplaceView` | `disabled_rail_nav_button("E", "Extensions", ...)` | **明确禁用** | `App.test.tsx` 断言 `enabled === false` | 下一轮迁移 `MarketplaceView` |
-| NavRail | `Usage` (`NavRail.tsx:31`) | 切到 `SettingsView('usage')` | `disabled_rail_nav_button("U", "Usage", ...)` | **明确禁用** | `App.test.tsx` 断言 `enabled === false` | 下一轮迁移 `UsageLimits` |
+| NavRail | `Extensions` (`NavRail.tsx:30`) | 切到 `MarketplaceView` | `rail_nav_button("E", "Extensions")`；切到 `"extensions"` 并加载 `marketplace`/`skills` | 始终可用；Agent 向导禁用，离线时目录与安装受保护 | `App.test.tsx`, `UiVisual.test.tsx` (`nsh-10-extensions.png`) | 待补齐 `AgentSheet`、`LoginProfilesPanel` 与自定义 Connector/Skill 表单 |
+| NavRail | `Usage` (`NavRail.tsx:31`) | 切到 `SettingsView('usage')` | `rail_nav_button("U", "Usage")`；切到 `"usage"` 并加载 `usage` | 始终可用；离线时显示 Host 提示 | `App.test.tsx`, `UiVisual.test.tsx` (`nsh-11-usage.png`) | 已支持用量条、`loginProfiles` 与 `services` 显示切换；待补齐拖拽排序 |
 | NavRail | `Settings` (`NavRail.tsx:58`) | 切到 `SettingsView('general')` | `rail_nav_button("⚙", "Settings")`；切到 `"settings"` | 始终可用 | `App.test.tsx`, `UiVisual.test.tsx` (`nsh-09-settings.png`) | 缺 prefs 持久化与原生语音引擎 |
 | NavRail | `AccountButton` (`NavRail.tsx:67`) | 弹出账户头像菜单（登录/退出/删号） | `👤` (`label:Account`) 切换 `account_popover` | 按 `AccountPhase` 展示已登录/未登录/未初始化入口 | `App.test.tsx` 验证弹出 `查看账户状态` | 待补齐弹窗内直接触发 OAuth/退出/删号 |
 
@@ -41,7 +41,7 @@
 |---|---|---|---|---|---|---|
 | Threads | 创建线程输入框 + `新建` (`ThreadsPage.tsx`) | 选择 Bot/电脑并启动新线程 | 输入描述 + `新建`（仅选中可用 Bot 时启用） | Host 离线/无 Bot 时禁用 | `nsh-02-threads.png` | 缺 Bot 选择器、文件夹分组、搜索、排序 |
 | Threads | 线程列表行 / 详情操作 | 查看 transcript、停止、恢复、继续对话 | 选中行展示消息流与回复框；停止/删除带 `alert_dialog` 确认 | 运行中/离线状态按 Host 状态禁用 | `cargo test` | 缺工作树状态、附件预览与右栏联动 |
-| Workflows | `刷新` / 列表行操作 (`WorkflowsView.tsx`) | 刷新、运行、停止、删除工作流 | `刷新`、运行、停止、删除（带确认弹窗） | Host 离线或无权限时禁用 | `nsh-03-workflows.png` | 缺节点画布 `WorkflowCanvas`、HUD、运行历史 |
+| Workflows | `刷新` / 列表行操作 (`WorkflowsView.tsx`) | 刷新、选中工作流、运行、启停、删除工作流 | 左列表 + 右详情双栏骨架；支持选中、启停、运行、删除（带确认弹窗） | Host 离线或无权限时禁用 | `nsh-03-workflows.png` | 缺节点画布 `WorkflowCanvas`、HUD、运行历史 |
 | Workflows | `新建空白工作流` | 打开新建工作流流程 | `disabled_action_button("新建空白工作流", ...)` | **明确禁用**，防创建不可配置空记录 | `nsh-03-workflows.png` | 画布迁移后解锁 |
 
 ## 4. 账户（Account）、手机配对（Phone Pairing）、Cloud / Relay

@@ -10,6 +10,8 @@ test("capture isolated NSH main routes for visual review", async () => {
     ["Computers", "nsh-07-computers.png"],
     ["Network", "nsh-08-network.png"],
     ["Settings", "nsh-09-settings.png"],
+    ["Extensions", "nsh-10-extensions.png"],
+    ["Usage", "nsh-11-usage.png"],
     ["账户", "nsh-04-account.png"],
     ["手机配对", "nsh-05-pairing.png"],
     ["Cloud / Relay", "nsh-06-cloud-relay.png"],
