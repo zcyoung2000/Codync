@@ -1,0 +1,24 @@
+import { expect, open, test } from "nsh/test";
+
+test("capture isolated NSH main routes for visual review", async () => {
+  const app = await open(".");
+  await app.screenshot(".nsh/visual/nsh-01-bots.png");
+
+  const routes = [
+    ["Threads", "nsh-02-threads.png"],
+    ["Workflows", "nsh-03-workflows.png"],
+    ["Computers", "nsh-07-computers.png"],
+    ["Network", "nsh-08-network.png"],
+    ["Settings", "nsh-09-settings.png"],
+    ["账户", "nsh-04-account.png"],
+    ["手机配对", "nsh-05-pairing.png"],
+    ["Cloud / Relay", "nsh-06-cloud-relay.png"],
+  ];
+
+  for (const [route, image] of routes) {
+    await app.press("Bots");
+    if (route !== "Bots") await app.press(route);
+    await app.screenshot(`.nsh/visual/${image}`);
+  }
+  expect(app.texts()).toContain("Cloud / Relay 与加密通道");
+});

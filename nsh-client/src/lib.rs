@@ -1,0 +1,4295 @@
+mod pages;
+use pages::{
+    ComputersPageProps, DetailsPanelProps, SettingsPageProps, account_popover, computers_page,
+    details_panel, network_page, settings_page,
+};
+
+use codync_nshm::remote::{
+    account::{AccountConfig, Provider},
+    channel::PinnedComputer,
+    host::{PairingDecision, PairingRequest},
+    lifecycle::{HostBind, PHONE_ACCESS_CONFIRMATION},
+    runtime::{AccountPhase, RemoteAction, RemoteOperation, RemoteRuntime, RemoteSnapshot},
+    secrets::Secret,
+};
+use codync_nshm::{BotSummary, Message, Runtime, UploadFile};
+use nsh_base::{AlertDialogInput, alert_dialog, input, text_view::text_view, theme};
+use nsh_core::element::ImageSrc;
+use nsh_core::element::desktop::window as app_window;
+use nsh_core::file_dialog::{OpenDialog, SaveDialog};
+use nsh_core::prelude::*;
+use qrcodegen::{QrCode, QrCodeEcc};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+const ACCOUNT_CALLBACK_SCHEME: &str = "dev.codync.desktop.nsh";
+const ACCOUNT_CALLBACK_URL: &str = "dev.codync.desktop.nsh://callback";
+const NSH_BUNDLE_ID: &str = "dev.codync.desktop.nsh";
+
+#[native_module("codync-nsh/native")]
+fn native(registry: &mut Registry) {
+    registry.register::<App>();
+}
+
+#[component]
+/// Codync's desktop window and first NSH-native screen.
+pub fn App() -> impl IntoElement {
+    let runtime = Runtime::start();
+    let remote = runtime.remote().clone();
+    let snapshot = signal(runtime.snapshot());
+    let remote_notice = signal(String::new());
+    let browser_opening = signal(None::<u64>);
+    let remote_event_log = signal(Vec::<String>::new());
+    let draft = signal(String::new());
+    let pending_send = signal(Vec::<(u64, String, Vec<UploadFile>, bool)>::new());
+    let thread_draft = signal(String::new());
+    let thread_attachments = signal(Vec::<UploadFile>::new());
+    let attachments = signal(Vec::<UploadFile>::new());
+    let new_thread_text = signal(String::new());
+    let new_routine_name = signal(String::new());
+    let new_routine_instruction = signal(String::new());
+    let bot_setting_id = signal(String::new());
+    let bot_setting_name = signal(String::new());
+    let bot_setting_description = signal(String::new());
+    let bot_setting_backend = signal(String::new());
+    let bot_setting_model = signal(String::new());
+    let bot_setting_cwd = signal(String::new());
+    let bot_setting_projects = signal(String::new());
+    let bot_setting_permission = signal(String::new());
+    let bot_setting_extra = signal(json!({}));
+    let page = signal("chat".to_owned());
+    let settings_tab = signal("general".to_owned());
+    let details_open = signal(false);
+    let details_tab = signal("details".to_owned());
+    let account_menu_open = signal(false);
+    let visit_history = signal(vec!["chat".to_owned()]);
+    let visit_index = signal(0usize);
+    let sidebar_hidden = signal(false);
+    let push_page = move |next: &str| {
+        if page.get_untracked() == next {
+            return;
+        }
+        page.set(next.to_owned());
+        let mut hist = visit_history.get_untracked();
+        let idx = visit_index.get_untracked();
+        if idx + 1 < hist.len() {
+            hist.truncate(idx + 1);
+        }
+        hist.push(next.to_owned());
+        visit_index.set(hist.len() - 1);
+        visit_history.set(hist);
+    };
+
+    if std::env::var("CODYNC_DISABLE_ACCOUNT_BOOTSTRAP").as_deref() != Ok("1")
+        && let Some(config) = account_config()
+    {
+        let _ = remote.submit(RemoteOperation::ConfigureAccount(config));
+        let _ = remote.submit(RemoteOperation::RestoreAccount);
+    }
+
+    let callback_runtime = runtime.clone();
+    spawn(async move {
+        loop {
+            let callback = next_url_scheme_open_for(ACCOUNT_CALLBACK_SCHEME).await;
+            if !is_account_callback(&callback) {
+                continue;
+            }
+            let Some(attempt) = callback_runtime.snapshot().remote.sign_in_attempt else {
+                continue;
+            };
+            let _ = callback_runtime
+                .remote()
+                .submit(RemoteOperation::FinishSignIn {
+                    attempt,
+                    callback: Secret::new(callback),
+                });
+        }
+    });
+
+    let polling = runtime.clone();
+    let remote_poll = remote.clone();
+    let state = snapshot;
+    set_interval(Duration::from_millis(350), move || {
+        let next = polling.snapshot();
+        if state.get_untracked() != next {
+            state.set(next.clone());
+        }
+
+        let replies = next.remote.replies.values().cloned().collect::<Vec<_>>();
+        for reply in replies {
+            if reply.succeeded {
+                if matches!(
+                    reply.action,
+                    RemoteAction::ConnectDirect | RemoteAction::ConnectRelay
+                ) {
+                    let since = reply
+                        .value
+                        .as_ref()
+                        .and_then(|value| value.get("rev"))
+                        .and_then(Value::as_i64)
+                        .filter(|rev| *rev >= 0)
+                        .unwrap_or(0);
+                    let _ = remote_poll.submit(RemoteOperation::SubscribeEvents { since });
+                }
+                remote_notice.set(remote_action_success(reply.action).to_owned());
+            } else if let Some(error) = reply.error {
+                remote_notice.set(error);
+            }
+            remote_poll.acknowledge(reply.id);
+        }
+
+        if let Some(browser) = next.remote.browser.clone()
+            && browser_opening.get_untracked() != Some(browser.attempt)
+        {
+            browser_opening.set(Some(browser.attempt));
+            let remote = remote_poll.clone();
+            let notice = remote_notice;
+            spawn(async move {
+                if open_url(browser.url).await {
+                    remote.browser_opened(browser.attempt);
+                } else {
+                    notice.set("无法打开系统浏览器；可取消并重试登录。".to_owned());
+                    let _ = remote.submit(RemoteOperation::CancelSignIn);
+                }
+            });
+        }
+
+        if let Some(through) = next.remote.channel_events.values().next_back() {
+            let mut log = remote_event_log.get_untracked();
+            for event in next.remote.channel_events.values() {
+                let kind = event.payload["type"].as_str().unwrap_or("event");
+                log.push(format!("{} · {}", event.computer_id, kind));
+            }
+            if log.len() > 64 {
+                log.drain(..log.len() - 64);
+            }
+            remote_event_log.set(log);
+            remote_poll.acknowledge_events(through.sequence);
+        }
+
+        let mut pending = Vec::new();
+        for (request_id, sent_text, sent_files, is_thread) in pending_send.get_untracked() {
+            if let Some(succeeded) = next.send_results.get(&request_id).copied() {
+                if succeeded {
+                    if is_thread {
+                        if thread_draft.get_untracked() == sent_text {
+                            thread_draft.set(String::new());
+                        }
+                        if thread_attachments.get_untracked() == sent_files {
+                            thread_attachments.set(Vec::new());
+                        }
+                    } else {
+                        if draft.get_untracked() == sent_text {
+                            draft.set(String::new());
+                        }
+                        if attachments.get_untracked() == sent_files {
+                            attachments.set(Vec::new());
+                        }
+                    }
+                }
+                polling.acknowledge_send(request_id);
+            } else {
+                pending.push((request_id, sent_text, sent_files, is_thread));
+            }
+        }
+        pending_send.set(pending);
+    });
+
+    let refresh_runtime = runtime.clone();
+    let start_runtime = runtime.clone();
+    let stop_runtime = runtime.clone();
+    let send_runtime = runtime.clone();
+    let content = move || {
+        let refresh = refresh_runtime.clone();
+        let start = start_runtime.clone();
+        let stop = stop_runtime.clone();
+        let sender = send_runtime.clone();
+        let create_bot = {
+            let runtime = sender.clone();
+            move || {
+                let runtime = runtime.clone();
+                spawn(async move {
+                    if let Ok(result) = alert_dialog()
+                        .title("创建 Bot")
+                        .description("使用官方 Host 默认配置创建一个 Claude Bot。其他 Backend、Model 和权限可在 Bot 设置中修改。")
+                        .input(AlertDialogInput::new().placeholder("Bot 名称").required(true))
+                        .cancel("cancel", "取消")
+                        .action("create", "创建")
+                        .show()
+                        .await
+                        && result.action.as_deref() == Some("create")
+                        && let Some(name) = result.value.map(|value| value.to_string())
+                        && !name.trim().is_empty()
+                    {
+                        runtime.create_bot(name.trim().to_owned(), "claude".into());
+                    }
+                });
+            }
+        };
+        let selected_for_action = move || snapshot.with(|state| state.selected_bot.clone());
+        let page_data = move || {
+            let key = page.get_untracked();
+            if key == "chat" {
+                return String::new();
+            }
+            snapshot
+                .with(|state| state.page_data.get(&key).cloned())
+                .unwrap_or_else(|| "正在加载官方 Host 数据…".into())
+        };
+        let navigate = |name: &'static str, body: serde_json::Value| {
+            let runtime = sender.clone();
+            move || {
+                push_page(name);
+                runtime.load_page(name, body.clone());
+            }
+        };
+        let open_bot_settings = {
+            let snapshot = snapshot;
+            let page = page;
+            let (
+                setting_id,
+                setting_name,
+                setting_description,
+                setting_backend,
+                setting_model,
+                setting_cwd,
+                setting_projects,
+                setting_permission,
+                setting_extra,
+            ) = (
+                bot_setting_id,
+                bot_setting_name,
+                bot_setting_description,
+                bot_setting_backend,
+                bot_setting_model,
+                bot_setting_cwd,
+                bot_setting_projects,
+                bot_setting_permission,
+                bot_setting_extra,
+            );
+            move || {
+                let bot = snapshot.with(|state| {
+                    state
+                        .selected_bot
+                        .as_ref()
+                        .and_then(|id| state.bots.iter().find(|bot| &bot.id == id))
+                        .cloned()
+                });
+                if let Some(bot) = bot {
+                    let config = bot.config;
+                    setting_id.set(bot.id);
+                    setting_name.set(config["name"].as_str().unwrap_or_default().to_owned());
+                    setting_description.set(
+                        config["description"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                    );
+                    setting_backend.set(config["backend"].as_str().unwrap_or_default().to_owned());
+                    setting_model.set(config["model"].as_str().unwrap_or_default().to_owned());
+                    setting_cwd.set(config["cwd"].as_str().unwrap_or_default().to_owned());
+                    setting_projects.set(
+                        config["projects"]
+                            .as_array()
+                            .map(|projects| {
+                                projects
+                                    .iter()
+                                    .filter_map(Value::as_str)
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            })
+                            .unwrap_or_default(),
+                    );
+                    setting_permission
+                        .set(config["permission"].as_str().unwrap_or_default().to_owned());
+                    setting_extra.set(config);
+                    push_page("bot-settings");
+                }
+            }
+        };
+        let sidebar_runtime = refresh.clone();
+        let bots = each(
+            move || snapshot.with(|state| state.bots.clone()),
+            |bot: &BotSummary| bot.id.clone(),
+            move |bot, _index| {
+                let runtime = sidebar_runtime.clone();
+                let bot_id = move || bot.with(|value| value.id.clone());
+                let selected = move || {
+                    snapshot.with(|state| state.selected_bot.as_deref() == Some(bot_id().as_str()))
+                };
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .py_3()
+                    .rounded(px(10.0))
+                    .bg(rgb(0xfaf9f6))
+                    .style_when(selected, |style| style.bg(rgb(0xe9e8e5)))
+                    .on_press(move || runtime.select(bot.get_untracked().id.clone()))
+                    .child(
+                        view()
+                            .w(px(34.0))
+                            .h(px(34.0))
+                            .rounded(px(11.0))
+                            .bg(rgb(0xdde8df))
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                text(move || {
+                                    bot.with(|value| {
+                                        value.name.chars().next().unwrap_or('C').to_string()
+                                    })
+                                })
+                                .font_weight(FontWeight::SEMIBOLD),
+                            ),
+                    )
+                    .child(
+                        view()
+                            .flex_1()
+                            .gap_1()
+                            .child(
+                                text(move || bot.with(|value| value.name.clone()))
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(
+                                text(move || {
+                                    bot.with(|value| {
+                                        if value.activity.is_empty() {
+                                            value.backend.clone()
+                                        } else {
+                                            value.activity.clone()
+                                        }
+                                    })
+                                })
+                                .text_xs()
+                                .text_color(move || theme().muted_foreground),
+                            ),
+                    )
+                    .child(
+                        text(move || {
+                            bot.with(|value| {
+                                if value.unread > 0 {
+                                    value.unread.to_string()
+                                } else {
+                                    String::new()
+                                }
+                            })
+                        })
+                        .text_xs()
+                        .text_color(rgb(0x66786a)),
+                    )
+            },
+        );
+
+        let page_runtime = sender.clone();
+        let remote_runtime = sender.remote().clone();
+        let bot_settings = (
+            bot_setting_id,
+            bot_setting_name,
+            bot_setting_description,
+            bot_setting_backend,
+            bot_setting_model,
+            bot_setting_cwd,
+            bot_setting_projects,
+            bot_setting_permission,
+            bot_setting_extra,
+        );
+        let page_panel = dynamic(move || {
+            if page.get() == "account" {
+                return account_page(
+                    snapshot.with(|state| state.remote.clone()),
+                    remote_runtime.clone(),
+                    remote_notice,
+                )
+                .into_element();
+            }
+            if page.get() == "phone-pairing" {
+                let (host_online, remote_state) =
+                    snapshot.with(|state| (state.online, state.remote.clone()));
+                return pairing_page(
+                    host_online,
+                    remote_state,
+                    remote_runtime.clone(),
+                    remote_notice,
+                )
+                .into_element();
+            }
+            if page.get() == "cloud" {
+                let (remote_state, host_online, host_owned, host_bind, host_notice) = snapshot
+                    .with(|state| {
+                        (
+                            state.remote.clone(),
+                            state.online,
+                            state.host_owned,
+                            state.host_bind,
+                            state.notice.clone(),
+                        )
+                    });
+                return cloud_status_page(CloudStatusPageProps {
+                    state: remote_state,
+                    host_online,
+                    host_owned,
+                    host_bind,
+                    local_runtime: page_runtime.clone(),
+                    host_notice,
+                    notice: remote_notice,
+                    event_log: remote_event_log.get(),
+                })
+                .into_element();
+            }
+            if page.get() == "settings" {
+                let (host_online, page_data, remote_state) = snapshot
+                    .with(|state| (state.online, state.page_data.clone(), state.remote.clone()));
+                return settings_page(SettingsPageProps {
+                    settings_tab,
+                    host_online,
+                    page_data,
+                    remote: remote_state,
+                    runtime: page_runtime.clone(),
+                    on_open_account: Box::new(move || push_page("account")),
+                })
+                .into_element();
+            }
+            if page.get() == "computers" {
+                let (remote_state, host_online, host_owned, host_bind) = snapshot.with(|state| {
+                    (
+                        state.remote.clone(),
+                        state.online,
+                        state.host_owned,
+                        state.host_bind,
+                    )
+                });
+                return computers_page(ComputersPageProps {
+                    state: remote_state,
+                    host_online,
+                    host_owned,
+                    host_bind,
+                    local_runtime: page_runtime.clone(),
+                    notice: remote_notice,
+                    on_open_pairing: Box::new(move || push_page("phone-pairing")),
+                })
+                .into_element();
+            }
+            if page.get() == "network" {
+                let (host_online, raw_network) = snapshot.with(|state| {
+                    (
+                        state.online,
+                        state.page_data.get("network").cloned().unwrap_or_default(),
+                    )
+                });
+                return network_page(host_online, raw_network, page_runtime.clone()).into_element();
+            }
+            if page.get() != "chat" {
+                if page.get() == "threads" {
+                    let host_online = snapshot.with(|state| state.online);
+                    let thread_rows = snapshot.with(|state| {
+                        thread_rows(
+                            &state.bots,
+                            state
+                                .page_data
+                                .get("threads")
+                                .map(String::as_str)
+                                .unwrap_or_default(),
+                        )
+                    });
+                    let thread_runtime = page_runtime.clone();
+                    let rows = each(
+                        move || thread_rows.clone(),
+                        |row: &ThreadRow| format!("{}/{}", row.bot_id, row.task_id),
+                        move |row, _index| {
+                            let runtime = thread_runtime.clone();
+                            let snapshot = snapshot;
+                            view()
+                                .flex_col()
+                                .gap_1()
+                                .p_3()
+                                .rounded(px(10.0))
+                                .bg(rgb(0xf5f4f1))
+                                .on_press(move || {
+                                    let row = row.get_untracked();
+                                    if let Some(thread_id) = row.thread_id {
+                                        runtime.load_thread(row.bot_id, row.task_id, thread_id);
+                                    }
+                                })
+                                .child(
+                                    text(move || row.with(|value| value.title.clone()))
+                                        .font_weight(FontWeight::MEDIUM),
+                                )
+                                .child(
+                                    text(move || {
+                                        row.with(|value| {
+                                            format!("{} · {}", value.status, value.activity)
+                                        })
+                                    })
+                                    .text_xs()
+                                    .text_color(move || theme().muted_foreground),
+                                )
+                                .child(
+                                    text(move || {
+                                        row.with(|value| {
+                                            if value.result.is_empty() {
+                                                String::new()
+                                            } else {
+                                                value.result.clone()
+                                            }
+                                        })
+                                    })
+                                    .text_xs(),
+                                )
+                        },
+                    );
+                    let start_text = new_thread_text;
+                    let start_runtime = page_runtime.clone();
+                    let start_new_thread = move || {
+                        let text = start_text.get_untracked();
+                        if host_online && !text.trim().is_empty() {
+                            let bot_id = snapshot.with(|state| state.selected_bot.clone());
+                            start_runtime.start_thread(text, bot_id);
+                            start_text.set(String::new());
+                        }
+                    };
+                    let detail_runtime = page_runtime.clone();
+                    let detail = dynamic(move || {
+                        let (selected, title, status, messages, thread_online, source_kind) =
+                            snapshot.with(|state| {
+                                let selected = state.selected_thread.clone();
+                                let source_kind = selected.as_ref().and_then(|selection| {
+                                    state
+                                        .bots
+                                        .iter()
+                                        .find(|bot| bot.id == selection.bot_id)
+                                        .and_then(|bot| bot.config["work"].as_array())
+                                        .and_then(|tasks| {
+                                            tasks.iter().find(|task| {
+                                                task["id"].as_str()
+                                                    == Some(selection.task_id.as_str())
+                                            })
+                                        })
+                                        .and_then(|task| task["source"]["kind"].as_str())
+                                        .map(str::to_owned)
+                                });
+                                (
+                                    selected,
+                                    state.thread_title.clone(),
+                                    state.thread_status.clone(),
+                                    state.thread_messages.clone(),
+                                    state.online,
+                                    source_kind,
+                                )
+                            });
+                        let Some(selected) = selected else {
+                            return view()
+                                .flex_1()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    text("选择已有工作线程，或在左侧创建新线程。")
+                                        .text_color(move || theme().muted_foreground),
+                                )
+                                .into_element();
+                        };
+                        let runtime = detail_runtime.clone();
+                        let items = each(
+                            move || messages.clone(),
+                            |message: &Message| message.id.clone(),
+                            move |message, _index| {
+                                let runtime = runtime.clone();
+                                dynamic(move || render_message(message.get(), runtime.clone()))
+                            },
+                        );
+                        let send_runtime = detail_runtime.clone();
+                        let send_text = thread_draft;
+                        let send_files = thread_attachments;
+                        let send_pending = pending_send;
+                        let send_thread = selected.clone();
+                        let send = move || {
+                            let (text, files) =
+                                (send_text.get_untracked(), send_files.get_untracked());
+                            if thread_online && (!text.trim().is_empty() || !files.is_empty()) {
+                                let request_id = send_runtime.send_to_thread(
+                                    text.clone(),
+                                    files.clone(),
+                                    send_thread.clone(),
+                                );
+                                let mut pending = send_pending.get_untracked();
+                                pending.push((request_id, text, files, true));
+                                send_pending.set(pending);
+                            }
+                        };
+                        let keyboard_runtime = detail_runtime.clone();
+                        let keyboard_text = thread_draft;
+                        let keyboard_files = thread_attachments;
+                        let keyboard_pending = pending_send;
+                        let keyboard_thread = selected.clone();
+                        let keyboard_send = move |_: &str| {
+                            let (text, files) = (
+                                keyboard_text.get_untracked(),
+                                keyboard_files.get_untracked(),
+                            );
+                            if thread_online && (!text.trim().is_empty() || !files.is_empty()) {
+                                let request_id = keyboard_runtime.send_to_thread(
+                                    text.clone(),
+                                    files.clone(),
+                                    keyboard_thread.clone(),
+                                );
+                                let mut pending = keyboard_pending.get_untracked();
+                                pending.push((request_id, text, files, true));
+                                keyboard_pending.set(pending);
+                            }
+                        };
+                        let thread_file_target = thread_attachments;
+                        let attach_thread_files = move || {
+                            let target = thread_file_target;
+                            spawn(async move {
+                                if let Ok(Some(paths)) = pick_paths(
+                                    OpenDialog::files()
+                                        .multiple(true)
+                                        .button_label("添加线程附件"),
+                                )
+                                .await
+                                {
+                                    let mut current = target.get_untracked();
+                                    for path in paths {
+                                        let Ok(metadata) = std::fs::metadata(&path) else {
+                                            continue;
+                                        };
+                                        if !metadata.is_file() || metadata.len() > 100 * 1024 * 1024
+                                        {
+                                            continue;
+                                        }
+                                        let Some(name) =
+                                            path.file_name().and_then(|name| name.to_str())
+                                        else {
+                                            continue;
+                                        };
+                                        if current.iter().any(|file| file.path == path) {
+                                            continue;
+                                        }
+                                        current.push(UploadFile {
+                                            name: name.to_owned(),
+                                            path,
+                                            size: metadata.len(),
+                                        });
+                                    }
+                                    target.set(current);
+                                }
+                            });
+                        };
+                        let thread_file_rows = each(
+                            move || thread_attachments.get(),
+                            |file| file.path.to_string_lossy().into_owned(),
+                            move |file, _index| {
+                                let name = move || {
+                                    file.with(|value| {
+                                        format!("{} · {}", value.name, format_size(value.size))
+                                    })
+                                };
+                                let path = file.with(|value| value.path.clone());
+                                let target = thread_attachments;
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(px(9.0))
+                                    .bg(rgb(0xf1f0ed))
+                                    .child(text(name).text_xs())
+                                    .child(action_button("×", "移除线程附件", move || {
+                                        let mut current = target.get_untracked();
+                                        current.retain(|candidate| candidate.path != path);
+                                        target.set(current);
+                                    }))
+                            },
+                        );
+                        let action_runtime = detail_runtime.clone();
+                        let action_thread = selected.clone();
+                        let stop_button = if is_live_work_status(&status) {
+                            let runtime = action_runtime.clone();
+                            let selected = action_thread.clone();
+                            let stop_title = title.clone();
+                            guarded_action_button(
+                                "停止",
+                                "停止线程任务",
+                                thread_online,
+                                "Host 未连接；不能停止线程任务。",
+                                move || {
+                                    confirm_stop_work(
+                                        runtime.clone(),
+                                        selected.bot_id.clone(),
+                                        selected.task_id.clone(),
+                                        stop_title.clone(),
+                                    )
+                                },
+                            )
+                            .into_element()
+                        } else {
+                            view().into_element()
+                        };
+                        let retry_button = if can_retry_work(&status, source_kind.as_deref()) {
+                            let runtime = action_runtime.clone();
+                            let selected = action_thread.clone();
+                            guarded_action_button(
+                                "重试",
+                                "重试线程任务",
+                                thread_online,
+                                "Host 未连接；连接后才能重试线程任务。",
+                                move || {
+                                    runtime.api_action(
+                                        "retryWork",
+                                        json!({"botId": selected.bot_id, "taskId": selected.task_id}),
+                                        "重试线程",
+                                    )
+                                },
+                            )
+                            .into_element()
+                        } else {
+                            view().into_element()
+                        };
+                        view()
+                            .flex_1()
+                            .flex_col()
+                            .gap_3()
+                            .p_4()
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        view()
+                                            .gap_1()
+                                            .child(
+                                                text(title)
+                                                    .text_size(px(18.0))
+                                                    .font_weight(FontWeight::SEMIBOLD),
+                                            )
+                                            .child(
+                                                text(format!("状态：{status}"))
+                                                    .text_xs()
+                                                    .text_color(move || theme().muted_foreground),
+                                            ),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .gap_1()
+                                            .child(stop_button)
+                                            .child(retry_button),
+                                    ),
+                            )
+                            .child(scroll().flex_1().child(view().gap_2().child(items)))
+                            .child(
+                                scroll().max_h(px(84.0)).child(
+                                    view()
+                                        .flex_row()
+                                        .flex_wrap()
+                                        .gap_2()
+                                        .child(thread_file_rows),
+                                ),
+                            )
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .gap_2()
+                                    .child(
+                                        input()
+                                            .value(thread_draft)
+                                            .on_change(move |value: &str| {
+                                                thread_draft.set(value.to_owned())
+                                            })
+                                            .on_submit(keyboard_send)
+                                            .placeholder("发送到此线程…")
+                                            .flex_1(),
+                                    )
+                                    .child(action_button("＋", "添加线程附件", attach_thread_files))
+                                    .child(guarded_action_button(
+                                        "发送",
+                                        "发送线程消息",
+                                        thread_online,
+                                        "Host 未连接；连接后才能发送线程消息。",
+                                        send,
+                                    )),
+                            )
+                            .into_element()
+                    });
+                    return view()
+                        .flex_1()
+                        .flex_row()
+                        .gap_3()
+                        .p_4()
+                        .child(
+                            view()
+                                .w(px(320.0))
+                                .flex_shrink_0()
+                                .flex_col()
+                                .gap_3()
+                                .child(
+                                    text("工作线程")
+                                        .text_size(px(22.0))
+                                        .font_weight(FontWeight::SEMIBOLD),
+                                )
+                                .child(
+                                    view()
+                                        .flex_row()
+                                        .gap_2()
+                                        .child(
+                                            input()
+                                                .value(new_thread_text)
+                                                .on_change(move |value: &str| {
+                                                    new_thread_text.set(value.to_owned())
+                                                })
+                                                .placeholder("描述要委派的工作…")
+                                                .flex_1(),
+                                        )
+                                        .child(guarded_action_button(
+                                            "新建",
+                                            "启动新线程",
+                                            host_online,
+                                            "Host 未连接；连接后才能创建线程。",
+                                            start_new_thread,
+                                        )),
+                                )
+                                .child(scroll().flex_1().child(view().gap_2().child(rows))),
+                        )
+                        .child(detail)
+                        .into_element();
+                }
+                if page.get() == "routines" {
+                    let host_online = snapshot.with(|state| state.online);
+                    let raw = page_data();
+                    let value = serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null);
+                    let routine_list = routine_rows(&value);
+                    let routines_runtime = page_runtime.clone();
+                    let rows = each(
+                        move || routine_list.clone(),
+                        |routine: &RoutineRow| routine.id.clone(),
+                        move |routine, _index| {
+                            let runtime = routines_runtime.clone();
+                            let data = routine.get_untracked();
+                            let id = data.id.clone();
+                            let bot_id = data.bot_id.clone();
+                            let display_name = data.name.clone();
+                            let reload = {
+                                let runtime = runtime.clone();
+                                move || runtime.load_page("routines", json!({}))
+                            };
+                            view().flex_col().gap_2().p_3().rounded(px(12.0)).bg(rgb(0xf5f4f1))
+                                .child(view().flex_row().items_center().justify_between()
+                                    .child(view().flex_1().gap_1()
+                                        .child(text(data.name).font_weight(FontWeight::SEMIBOLD))
+                                        .child(text(if data.enabled { "已启用" } else { "已暂停" }).text_xs()
+                                            .text_color(move || theme().muted_foreground)))
+                                    .child(view().flex_row().gap_1()
+                                        .child(guarded_action_button(if data.enabled { "暂停" } else { "启用" }, "切换例行任务状态", host_online,
+                                            "Host 未连接；连接后才能修改例行任务。", {
+                                            let runtime = runtime.clone();
+                                            let reload = reload.clone();
+                                            let id = id.clone();
+                                            let bot_id = bot_id.clone();
+                                            move || {
+                                                runtime.api_action("setRoutineEnabled", json!({"botId": bot_id, "id": id, "enabled": !data.enabled}), "更新例行任务");
+                                                reload();
+                                            }
+                                        }))
+                                        .child(guarded_action_button("立即运行", "运行例行任务", host_online,
+                                            "Host 未连接；连接后才能立即运行。", {
+                                            let runtime = runtime.clone();
+                                            let reload = reload.clone();
+                                            let id = id.clone();
+                                            let bot_id = bot_id.clone();
+                                            move || {
+                                                runtime.api_action("runRoutine", json!({"botId": bot_id, "id": id}), "运行例行任务");
+                                                reload();
+                                            }
+                                        }))
+                                        .child(guarded_action_button("删除", "删除例行任务", host_online,
+                                            "Host 未连接；连接后才能删除例行任务。", {
+                                            let runtime = runtime.clone();
+                                            let id = id.clone();
+                                            let bot_id = bot_id.clone();
+                                            let display_name = display_name.clone();
+                                            move || confirm_delete_action(
+                                                runtime.clone(),
+                                                "routines",
+                                                "deleteRoutine",
+                                                json!({"botId": bot_id, "id": id}),
+                                                "删除例行任务",
+                                                format!("确定删除例行任务“{display_name}”吗？"),
+                                            )
+                                        }))
+                                    ))
+                                .child(text(if data.instruction.is_empty() { "（无说明）".to_owned() } else { data.instruction })
+                                    .text_sm().text_color(move || theme().muted_foreground))
+                                .child(text(data.trigger_description).text_xs().text_color(move || theme().muted_foreground))
+                        },
+                    );
+                    let routine_name = new_routine_name;
+                    let routine_instruction = new_routine_instruction;
+                    let selected = selected_for_action();
+                    let create_disabled_reason = if !host_online {
+                        "Host 未连接；连接后才能创建例行任务。"
+                    } else if selected.is_none() {
+                        "先选择一个 Bot，才能为它创建例行任务。"
+                    } else {
+                        "例行任务创建条件暂不可用。"
+                    };
+                    let can_create = host_online && selected.is_some();
+                    let create_runtime = page_runtime.clone();
+                    let create = move || {
+                        let (name, instruction, bot) = (
+                            routine_name.get_untracked(),
+                            routine_instruction.get_untracked(),
+                            selected.clone(),
+                        );
+                        if !name.trim().is_empty()
+                            && !instruction.trim().is_empty()
+                            && let Some(bot_id) = bot
+                        {
+                            create_runtime.api_action("saveRoutine", json!({
+                                "botId": bot_id,
+                                "id": null,
+                                "name": name,
+                                "instruction": instruction,
+                                "schedule": {"kind":"cron", "calendarStyle":"daily", "hour":9, "minute":0, "zone":"UTC"}
+                            }), "创建例行任务");
+                            create_runtime.load_page("routines", json!({}));
+                            routine_name.set(String::new());
+                            routine_instruction.set(String::new());
+                        }
+                    };
+                    return view().flex_1().flex_col().gap_3().p_5()
+                        .child(view().flex_row().items_center().justify_between()
+                            .child(text("例行任务").text_size(px(22.0)).font_weight(FontWeight::SEMIBOLD))
+                            .child(action_button("刷新", "刷新例行任务", {
+                                let runtime = page_runtime.clone();
+                                move || runtime.load_page("routines", json!({}))
+                            })))
+                        .child(view().flex_col().gap_2().p_3().rounded(px(12.0)).bg(rgb(0xf5f4f1))
+                            .child(input().value(new_routine_name)
+                                .on_change(move |value: &str| new_routine_name.set(value.to_owned()))
+                                .placeholder("任务名称"))
+                            .child(input().value(new_routine_instruction)
+                                .on_change(move |value: &str| new_routine_instruction.set(value.to_owned()))
+                                .placeholder("每次运行时要完成的指令"))
+                            .child(text("默认每天 UTC 09:00 运行；可在官方桌面端编辑更复杂的触发条件。")
+                                .text_xs().text_color(move || theme().muted_foreground))
+                            .child(guarded_action_button(
+                                "创建每日任务",
+                                "创建每日例行任务",
+                                can_create,
+                                create_disabled_reason,
+                                create,
+                            )))
+                        .child(scroll().flex_1().child(view().gap_2().child(rows))).into_element();
+                }
+                if page.get() == "workflows" {
+                    let host_online = snapshot.with(|state| state.online);
+                    let raw = page_data();
+                    let value = serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null);
+                    let workflow_list = workflow_rows(&value);
+                    let workflows_runtime = page_runtime.clone();
+                    let rows = each(
+                        move || workflow_list.clone(),
+                        |workflow: &WorkflowRow| workflow.id.clone(),
+                        move |workflow, _index| {
+                            let runtime = workflows_runtime.clone();
+                            let data = workflow.get_untracked();
+                            let id = data.id.clone();
+                            let display_name = data.title.clone();
+                            let reload = {
+                                let runtime = runtime.clone();
+                                move || runtime.load_page("workflows", json!({}))
+                            };
+                            view().flex_col().gap_2().p_3().rounded(px(12.0)).bg(rgb(0xf5f4f1))
+                                .child(view().flex_row().items_center().justify_between()
+                                    .child(view().gap_1()
+                                        .child(text(data.title).font_weight(FontWeight::SEMIBOLD))
+                                        .child(text(format!("{} · revision {}", if data.enabled { "已启用" } else { "已停用" }, data.revision))
+                                            .text_xs().text_color(move || theme().muted_foreground)))
+                                    .child(view().flex_row().gap_1()
+                                        .child(guarded_action_button(if data.enabled { "停用" } else { "启用" }, "切换工作流状态", host_online,
+                                            "Host 未连接；连接后才能更改工作流。", {
+                                            let runtime = runtime.clone();
+                                            let reload = reload.clone();
+                                            let id = id.clone();
+                                            move || {
+                                                runtime.api_action("setWorkflowEnabled", json!({"id": id, "enabled": !data.enabled}), "更新工作流");
+                                                reload();
+                                            }
+                                        }))
+                                        .child(guarded_action_button("运行", "运行工作流", host_online,
+                                            "Host 未连接；连接后才能运行工作流。", {
+                                            let runtime = runtime.clone();
+                                            let id = id.clone();
+                                            let reload = reload.clone();
+                                            move || {
+                                                runtime.api_action("startWorkflowRun", json!({"id": id, "requestId": unique_request_id(), "input": ""}), "运行工作流");
+                                                reload();
+                                            }
+                                        }))
+                                        .child(guarded_action_button("删除", "删除工作流", host_online,
+                                            "Host 未连接；连接后才能删除工作流。", {
+                                            let runtime = runtime.clone();
+                                            let id = id.clone();
+                                            let display_name = display_name.clone();
+                                            move || confirm_delete_action(
+                                                runtime.clone(),
+                                                "workflows",
+                                                "deleteWorkflow",
+                                                json!({"id": id}),
+                                                "删除工作流",
+                                                format!("确定删除工作流“{display_name}”吗？"),
+                                            )
+                                        }))
+                                    ))
+                                .child(text(format!("ID：{}", data.id)).text_xs().text_color(move || theme().muted_foreground))
+                        },
+                    );
+                    return view()
+                        .flex_1()
+                        .flex_col()
+                        .gap_3()
+                        .p_5()
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    text("工作流")
+                                        .text_size(px(22.0))
+                                        .font_weight(FontWeight::SEMIBOLD),
+                                )
+                                .child(action_button("刷新", "刷新工作流", {
+                                    let runtime = page_runtime.clone();
+                                    move || runtime.load_page("workflows", json!({}))
+                                })),
+                        )
+                        .child(
+                            view()
+                                .gap_2()
+                                .child(text("新建与编辑工作流画布尚未迁移；为避免创建无法配置的空白记录，此操作已禁用。")
+                                    .text_sm().text_color(move || theme().muted_foreground))
+                                .child(disabled_action_button(
+                                    "新建空白工作流",
+                                    "工作流画布未迁移，暂不可创建",
+                                    "NSH 尚未迁移官方节点画布和编辑流程；禁用创建以避免留下无法配置的空白工作流。",
+                                )),
+                        )
+                        .child(scroll().flex_1().child(view().gap_2().child(rows)))
+                        .into_element();
+                }
+                if page.get() == "bot-settings" {
+                    let (
+                        setting_id,
+                        setting_name,
+                        setting_description,
+                        setting_backend,
+                        setting_model,
+                        setting_cwd,
+                        setting_projects,
+                        setting_permission,
+                        setting_extra,
+                    ) = bot_settings;
+                    let runtime = page_runtime.clone();
+                    let delete_runtime = runtime.clone();
+                    return scroll().flex_1().p_5().child(
+                        view().gap_3()
+                            .child(text("Bot 设置").text_size(px(22.0)).font_weight(FontWeight::SEMIBOLD))
+                            .child(text("通过官方 updateBot Host API 保存；字段只补丁已编辑的基础配置。")
+                                .text_xs().text_color(move || theme().muted_foreground))
+                            .child(setting_field("名称", setting_name, "Bot 名称"))
+                            .child(setting_field("说明", setting_description, "Bot 用途说明"))
+                            .child(setting_field("Backend", setting_backend, "官方 agent backend id"))
+                            .child(setting_field("Model", setting_model, "模型 ID；留空清除"))
+                            .child(setting_field("工作目录", setting_cwd, "绝对路径"))
+                            .child(setting_field("项目目录", setting_projects, "多个路径用逗号分隔"))
+                            .child(setting_field("权限策略", setting_permission, "ask 或 auto"))
+                            .child(extra_setting_field("自定义命令", setting_extra, "command", "Backend command"))
+                            .child(extra_setting_field("登录配置", setting_extra, "loginProfile", "Login profile ID；留空使用默认"))
+                            .child(extra_setting_field("Agent 模式", setting_extra, "mode", "例如 auto / plan"))
+                            .child(extra_setting_field("头像颜色", setting_extra, "avatarColor", "官方 avatarColor"))
+                            .child(extra_setting_field("头像形状", setting_extra, "avatarShape", "官方 avatarShape"))
+                            .child(extra_setting_field("分组", setting_extra, "section", "可留空"))
+                            .child(extra_setting_list_field("Skills", setting_extra, "skills", "skill id，用逗号分隔"))
+                            .child(extra_setting_list_field("Connectors", setting_extra, "connectors", "connector id，用逗号分隔"))
+                            .child(setting_toggle("Fast mode", setting_extra, "fastMode"))
+                            .child(setting_toggle("固定在列表", setting_extra, "pinned"))
+                            .child(setting_toggle("隐藏 Bot", setting_extra, "hidden"))
+                            .child(setting_toggle("桌面操作权限", setting_extra, "computer"))
+                            .child(setting_toggle("团队管理权限", setting_extra, "manageTeam"))
+                            .child(setting_toggle("共享记忆", setting_extra, "sharedMemory"))
+                            .child(setting_toggle("Harness 记忆", setting_extra, "harnessMemory"))
+                            .child(action_button("保存 Bot 设置", "保存 Bot 设置", move || {
+                                let id = setting_id.get_untracked();
+                                if id.is_empty() { return; }
+                                let projects = setting_projects.get_untracked().split(',')
+                                    .map(str::trim).filter(|value| !value.is_empty())
+                                    .map(str::to_owned).collect::<Vec<_>>();
+                                let extra = setting_extra.get_untracked();
+                                let model = setting_model.get_untracked();
+                                runtime.api_action("updateBot", json!({
+                                    "id": id,
+                                    "name": setting_name.get_untracked(),
+                                    "description": setting_description.get_untracked(),
+                                    "backend": setting_backend.get_untracked(),
+                                    "model": if model.trim().is_empty() { Value::Null } else { json!(model.trim()) },
+                                    "cwd": setting_cwd.get_untracked(),
+                                    "projects": projects,
+                                    "permission": setting_permission.get_untracked(),
+                                    "command": nullable_text(&extra["command"]),
+                                    "loginProfile": nullable_text(&extra["loginProfile"]),
+                                    "mode": nullable_text(&extra["mode"]),
+                                    "avatarColor": extra["avatarColor"].as_str().unwrap_or("blue"),
+                                    "avatarShape": extra["avatarShape"].as_str().unwrap_or("blob"),
+                                    "section": nullable_text(&extra["section"]),
+                                    "skills": string_array(&extra["skills"]),
+                                    "connectors": string_array(&extra["connectors"]),
+                                    "fastMode": extra["fastMode"].as_bool().unwrap_or(false),
+                                    "pinned": extra["pinned"].as_bool().unwrap_or(false),
+                                    "hidden": extra["hidden"].as_bool().unwrap_or(false),
+                                    "notify": extra["notify"].clone(),
+                                    "computer": extra["computer"].as_bool().unwrap_or(false),
+                                    "manageTeam": extra["manageTeam"].as_bool().unwrap_or(false),
+                                    "sharedMemory": extra["sharedMemory"].as_bool().unwrap_or(false),
+                                    "harnessMemory": extra["harnessMemory"].as_bool().unwrap_or(false),
+                                    "modelOptions": extra["modelOptions"].as_object().cloned().unwrap_or_default(),
+                                    "fallbacks": extra["fallbacks"].as_array().cloned().unwrap_or_default(),
+                                    "maxThreads": extra["maxThreads"].clone(),
+                                    "threadWorktrees": extra["threadWorktrees"].clone(),
+                                    "slowNearLimit": extra["slowNearLimit"].clone(),
+                                    "worktreeMode": extra["worktreeMode"].clone()
+                                }), "保存 Bot 设置");
+                            }))
+                            .child(action_button("删除 Bot", "删除当前 Bot", {
+                                let page = page;
+                                let id_state = setting_id;
+                                let runtime = delete_runtime.clone();
+                                move || {
+                                    let id = id_state.get_untracked();
+                                    if id.is_empty() { return; }
+                                    let runtime = runtime.clone();
+                                    let page = page;
+                                    spawn(async move {
+                                        if let Ok(result) = alert_dialog()
+                                            .title("删除 Bot？")
+                                            .description("此操作会通过官方 Host 删除 Bot 与本地对话记录，无法撤销。")
+                                            .cancel("cancel", "取消")
+                                            .destructive("delete", "删除")
+                                            .show().await
+                                            && result.action.as_deref() == Some("delete")
+                                        {
+                                            runtime.api_action("deleteBot", json!({"botId": id}), "删除 Bot");
+                                            push_page("chat");
+                                        }
+                                    });
+                                }
+                            }))
+                            .into_element(),
+                    ).into_element();
+                }
+                return migration_gap_panel(page.get().as_str()).into_element();
+            }
+            let selected_bot_id = snapshot.with(|state| state.selected_bot.clone());
+            let chat_host_online = snapshot.with(|state| state.online);
+            if selected_bot_id.is_none() {
+                let empty_title = if chat_host_online {
+                    "选择或创建一个 Bot 开始协作"
+                } else {
+                    "等待连接本机 Host…"
+                };
+                let empty_subtitle = if chat_host_online {
+                    "从左侧选择一个 Bot，或新建一个 Bot 并指定工作目录。"
+                } else {
+                    "本机 Host 尚未连接。请启动 Host，或连接后创建你的第一个 Bot。"
+                };
+                let start_empty = page_runtime.clone();
+                let create_empty = {
+                    let runtime = page_runtime.clone();
+                    move || {
+                        let runtime = runtime.clone();
+                        spawn(async move {
+                            if let Ok(result) = alert_dialog()
+                                .title("创建 Bot")
+                                .description("使用官方 Host 默认配置创建一个 Claude Bot。其他 Backend、Model 和权限可在 Bot 设置中修改。")
+                                .input(AlertDialogInput::new().placeholder("Bot 名称").required(true))
+                                .cancel("cancel", "取消")
+                                .action("create", "创建")
+                                .show()
+                                .await
+                                && result.action.as_deref() == Some("create")
+                                && let Some(name) = result.value.map(|value| value.to_string())
+                                && !name.trim().is_empty()
+                            {
+                                runtime.create_bot(name.trim().to_owned(), "claude".into());
+                            }
+                        });
+                    }
+                };
+                return view()
+                    .flex_1()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .p_8()
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                view()
+                                    .w(px(52.0))
+                                    .h(px(52.0))
+                                    .rounded(px(18.0))
+                                    .bg(rgb(0x4b74d1))
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        text("c")
+                                            .text_size(px(22.0))
+                                            .text_color(rgb(0xffffff))
+                                            .font_weight(FontWeight::BOLD),
+                                    ),
+                            )
+                            .child(
+                                view()
+                                    .w(px(52.0))
+                                    .h(px(52.0))
+                                    .rounded(px(16.0))
+                                    .bg(rgb(0xd96b27))
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        text("o")
+                                            .text_size(px(22.0))
+                                            .text_color(rgb(0xffffff))
+                                            .font_weight(FontWeight::BOLD),
+                                    ),
+                            )
+                            .child(
+                                view()
+                                    .w(px(52.0))
+                                    .h(px(52.0))
+                                    .rounded(px(20.0))
+                                    .bg(rgb(0x7c5bc6))
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        text("d")
+                                            .text_size(px(22.0))
+                                            .text_color(rgb(0xffffff))
+                                            .font_weight(FontWeight::BOLD),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        text(empty_title)
+                            .text_size(px(20.0))
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(
+                        text(empty_subtitle)
+                            .text_sm()
+                            .text_color(move || theme().muted_foreground),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .mt_2()
+                            .child(guarded_action_button(
+                                "新建 Bot",
+                                "新建 Bot",
+                                chat_host_online,
+                                "Host 未连接；连接后才能新建 Bot。",
+                                create_empty,
+                            ))
+                            .child(if !chat_host_online {
+                                action_button(
+                                    "启动本机 Host",
+                                    "尝试启动本机官方 Host",
+                                    move || start_empty.start_host(),
+                                )
+                                .into_element()
+                            } else {
+                                view().into_element()
+                            }),
+                    )
+                    .into_element();
+            }
+            let messages_runtime = page_runtime.clone();
+            let message_rows = each(
+                move || snapshot.with(|state| state.messages.clone()),
+                |message: &Message| message.id.clone(),
+                move |message, _index| {
+                    let runtime = messages_runtime.clone();
+                    dynamic(move || render_message(message.get(), runtime.clone()))
+                },
+            );
+            let messages = scroll()
+                .flex_1()
+                .min_h(px(0.0))
+                .max_w(px(900.0))
+                .w_full()
+                .child(view().flex_col().gap_2().p_4().child(message_rows));
+            let composer_draft = draft;
+            let keyboard_draft = draft;
+            let composer_attachments = attachments;
+            let keyboard_attachments = attachments;
+            let chat_host_online = snapshot.with(|state| state.online);
+            let keyboard_sender = page_runtime.clone();
+            let keyboard_pending = pending_send;
+            let keyboard_send = move |_: &str| {
+                let (text, files) = (
+                    keyboard_draft.get_untracked(),
+                    keyboard_attachments.get_untracked(),
+                );
+                if chat_host_online && (!text.trim().is_empty() || !files.is_empty()) {
+                    let request_id = keyboard_sender.send_with_files(text.clone(), files.clone());
+                    let mut pending = keyboard_pending.get_untracked();
+                    pending.push((request_id, text, files, false));
+                    keyboard_pending.set(pending);
+                }
+            };
+            let button_pending = pending_send;
+            let send_runtime = page_runtime.clone();
+            let send_message = move || {
+                let (text, files) = (
+                    composer_draft.get_untracked(),
+                    composer_attachments.get_untracked(),
+                );
+                if chat_host_online && (!text.trim().is_empty() || !files.is_empty()) {
+                    let request_id = send_runtime.send_with_files(text.clone(), files.clone());
+                    let mut pending = button_pending.get_untracked();
+                    pending.push((request_id, text, files, false));
+                    button_pending.set(pending);
+                }
+            };
+            let picker_files = attachments;
+            let attach_files = move || {
+                let target = picker_files;
+                spawn(async move {
+                    if let Ok(Some(paths)) =
+                        pick_paths(OpenDialog::files().multiple(true).button_label("添加附件"))
+                            .await
+                    {
+                        let mut current = target.get_untracked();
+                        for path in paths {
+                            let Ok(metadata) = std::fs::metadata(&path) else {
+                                continue;
+                            };
+                            if !metadata.is_file() || metadata.len() > 100 * 1024 * 1024 {
+                                continue;
+                            }
+                            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                                continue;
+                            };
+                            current.push(UploadFile {
+                                name: name.to_owned(),
+                                path,
+                                size: metadata.len(),
+                            });
+                        }
+                        target.set(current);
+                    }
+                });
+            };
+            let remove_files = each(
+                move || attachments.get(),
+                |file| file.path.to_string_lossy().into_owned(),
+                move |file, _index| {
+                    let name = move || {
+                        file.with(|value| format!("{} · {}", value.name, format_size(value.size)))
+                    };
+                    let path = file.with(|value| value.path.clone());
+                    let target = attachments;
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(9.0))
+                        .bg(rgb(0xf1f0ed))
+                        .child(text(name).text_xs())
+                        .child(action_button("×", "移除附件", move || {
+                            let mut current = target.get_untracked();
+                            current.retain(|candidate| candidate.path != path);
+                            target.set(current);
+                        }))
+                },
+            );
+            let composer = view()
+                .flex_col()
+                .flex_shrink_0()
+                .gap_2()
+                .p_4()
+                .border_t_1()
+                .border_color(rgb(0xe9e7e2))
+                .child(
+                    scroll()
+                        .max_h(px(84.0))
+                        .child(view().flex_row().flex_wrap().gap_2().child(remove_files)),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            input()
+                                .value(draft)
+                                .on_change(move |value: &str| composer_draft.set(value.to_owned()))
+                                .on_submit(keyboard_send)
+                                .placeholder(
+                                    "给 Bot 发送消息…（支持 Markdown、附件、审批和排队消息）",
+                                )
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .px_4()
+                                .py_3()
+                                .rounded(px(12.0))
+                                .border_1()
+                                .border_color(rgb(0xe1dfda)),
+                        )
+                        .child(action_button("＋", "添加附件", attach_files))
+                        .child(guarded_action_button(
+                            "发送",
+                            "发送消息",
+                            chat_host_online,
+                            "Host 未连接；连接后才能发送消息。",
+                            send_message,
+                        )),
+                );
+            view()
+                .flex_1()
+                .flex_col()
+                .items_center()
+                .w_full()
+                .child(messages)
+                .child(composer.max_w(px(900.0)).w_full())
+                .into_element()
+        });
+        view()
+            .flex_1()
+            .flex_col()
+            .bg(move || theme().background)
+            .text_color(move || theme().foreground)
+            .child(
+                view()
+                    .h(px(46.0))
+                    .flex_shrink_0()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .px_4()
+                    .border_b_1()
+                    .border_color(rgb(0xe9e7e2))
+                    .child(dynamic(move || {
+                        let hist = visit_history.get();
+                        let idx = visit_index.get();
+                        let can_back = idx > 0;
+                        let can_forward = idx + 1 < hist.len();
+                        let show_sidebar_toggle = page.get() == "chat";
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .child(guarded_action_button(
+                                "‹",
+                                "后退",
+                                can_back,
+                                "没有上一页历史记录",
+                                move || {
+                                    let current = visit_index.get_untracked();
+                                    if current > 0 {
+                                        let next_idx = current - 1;
+                                        if let Some(target) = visit_history.get_untracked().get(next_idx).cloned() {
+                                            visit_index.set(next_idx);
+                                            page.set(target);
+                                        }
+                                    }
+                                },
+                            ))
+                            .child(guarded_action_button(
+                                "›",
+                                "前进",
+                                can_forward,
+                                "没有下一页历史记录",
+                                move || {
+                                    let current = visit_index.get_untracked();
+                                    let hist = visit_history.get_untracked();
+                                    if current + 1 < hist.len()
+                                        && let Some(target) = hist.get(current + 1).cloned()
+                                    {
+                                        visit_index.set(current + 1);
+                                        page.set(target);
+                                    }
+                                },
+                            ))
+                            .child(if show_sidebar_toggle {
+                                action_button("☰", "切换侧边栏", move || {
+                                    sidebar_hidden.set(!sidebar_hidden.get_untracked());
+                                })
+                                .into_element()
+                            } else {
+                                view().into_element()
+                            })
+                    }))
+                    .child(
+                        text(move || page_title(&page.get()).to_owned())
+                            .text_sm()
+                            .text_color(move || theme().muted_foreground),
+                    ),
+            )
+            .child(
+                dynamic(move || {
+                    let active_page = page.get();
+                    if !matches!(active_page.as_str(), "threads" | "workflows" | "routines" | "bot-settings") {
+                        return view().into_element();
+                    }
+                    let notice = snapshot.with(|state| state.notice.clone());
+                    if notice.trim().is_empty() {
+                        view().into_element()
+                    } else {
+                        view()
+                            .flex_shrink_0()
+                            .px_5()
+                            .py_2()
+                            .bg(rgb(0xfff8e9))
+                            .child(text(notice).text_sm().text_color(rgb(0x765d2d)))
+                            .into_element()
+                    }
+                }),
+            )
+            .child(
+                view()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .flex_row()
+                    .bg(move || theme().background)
+                    .text_color(move || theme().foreground)
+                    .child(
+                        view()
+                            .w(px(64.0))
+                            .flex_shrink_0()
+                            .flex_col()
+                            .items_center()
+                            .gap_1()
+                            .py_2()
+                            .bg(rgb(0xf8f8f6))
+                            .child(rail_nav_button(
+                                "B",
+                                "Bots",
+                                move || page.get() == "chat",
+                                {
+                                    let runtime = sender.clone();
+                                    move || {
+                                        push_page("chat");
+                                        if let Some(id) =
+                                            snapshot.with(|state| state.selected_bot.clone())
+                                        {
+                                            runtime.select(id);
+                                        }
+                                    }
+                                },
+                            ))
+                            .child(rail_nav_button(
+                                "T",
+                                "Threads",
+                                move || page.get() == "threads",
+                                {
+                                    let runtime = sender.clone();
+                                    move || {
+                                        push_page("threads");
+                                        runtime.load_page("threads", json!({"before": null}));
+                                    }
+                                },
+                            ))
+                            .child(rail_nav_button(
+                                "W",
+                                "Workflows",
+                                move || page.get() == "workflows",
+                                {
+                                    let runtime = sender.clone();
+                                    move || {
+                                        push_page("workflows");
+                                        runtime.load_page("workflows", json!({}));
+                                    }
+                                },
+                            ))
+                            .child(rail_nav_button(
+                                "C",
+                                "Computers",
+                                move || page.get() == "computers",
+                                {
+                                    let runtime = sender.remote().clone();
+                                    move || {
+                                        push_page("computers");
+                                        let _ = runtime.submit(RemoteOperation::RefreshLocal);
+                                        let _ = runtime.submit(RemoteOperation::RefreshComputers);
+                                    }
+                                },
+                            ))
+                            .child(rail_nav_button(
+                                "N",
+                                "Network",
+                                move || page.get() == "network",
+                                {
+                                    let runtime = sender.clone();
+                                    move || {
+                                        push_page("network");
+                                        runtime.load_page("network", json!({}));
+                                    }
+                                },
+                            ))
+                            .child(disabled_rail_nav_button(
+                                "E",
+                                "Extensions",
+                                "尚未迁移：Agents、Logins、Connectors、Skills 目录及安装/授权流程。",
+                            ))
+                            .child(disabled_rail_nav_button(
+                                "U",
+                                "Usage",
+                                "尚未迁移：Provider 用量、重置时间、登录配置和显示排序。",
+                            ))
+                            .child(view().flex_1())
+                            .child(rail_nav_button(
+                                "⚙",
+                                "Settings",
+                                move || page.get() == "settings",
+                                move || push_page("settings"),
+                            ))
+                            .child(action_button("👤", "Account", move || {
+                                account_menu_open.set(!account_menu_open.get_untracked());
+                            }))
+                            .child(text("灰色入口暂不可用")
+                                .text_xs()
+                                .text_color(move || theme().muted_foreground)),
+                    )
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .min_h(px(0.0))
+                            .flex_row()
+                            .mb(px(8.0))
+                            .mr(px(8.0))
+                            .rounded(px(12.0))
+                            .overflow_hidden()
+                            .bg(move || theme().background)
+                            .child(
+                                view()
+                                    .w(px(264.0))
+                                    .flex_shrink_0()
+                                    .flex_col()
+                                    .gap_3()
+                                    .p_4()
+                                    .border_r_1()
+                                    .border_color(rgb(0xe9e7e2))
+                                    .bg(rgb(0xf8f8f6))
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_3()
+                                            .px_1()
+                                            .py_2()
+                                            .child(
+                                                view()
+                                                    .w(px(34.0))
+                                                    .h(px(34.0))
+                                                    .rounded(px(11.0))
+                                                    .bg(rgb(0x26352b))
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(
+                                                        text("c")
+                                                            .text_color(rgb(0xffffff))
+                                                            .font_weight(FontWeight::BOLD),
+                                                    ),
+                                            )
+                                            .child(
+                                                view()
+                                                    .gap_0()
+                                                    .child(
+                                                        text("Codync")
+                                                            .text_size(px(19.0))
+                                                            .font_weight(FontWeight::SEMIBOLD),
+                                                    )
+                                                    .child(text("DESKTOP").text_xs().text_color(
+                                                        move || theme().muted_foreground,
+                                                    )),
+                                            ),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .px_3()
+                                            .py_2()
+                                            .rounded(px(9.0))
+                                            .bg(rgb(0xecefeb))
+                                            .on_press({
+                                                let runtime = sender.clone();
+                                                move || {
+                                                    push_page("chat");
+                                                    if let Some(id) = snapshot
+                                                        .with(|state| state.selected_bot.clone())
+                                                    {
+                                                        runtime.select(id);
+                                                    }
+                                                }
+                                            })
+                                            .child(text("◉").text_color(rgb(0x4f785d)))
+                                            .child(
+                                                text("对话")
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::MEDIUM),
+                                            )
+                                            .flex_shrink_0(),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_col()
+                                            .gap_1()
+                                            .child(
+                                                text("账号与设备")
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(move || theme().muted_foreground),
+                                            )
+                                            .child(sidebar_nav_button(
+                                                "账户",
+                                                move || page.get() == "account",
+                                                move || push_page("account"),
+                                            ))
+                                            .child(sidebar_nav_button(
+                                                "手机配对",
+                                                move || page.get() == "phone-pairing",
+                                                {
+                                                    let runtime = sender.remote().clone();
+                                                    move || {
+                                                        push_page("phone-pairing");
+                                                        let _ = runtime
+                                                            .submit(RemoteOperation::RefreshLocal);
+                                                    }
+                                                },
+                                            ))
+                                            .child(sidebar_nav_button(
+                                                "Cloud / Relay",
+                                                move || page.get() == "cloud",
+                                                {
+                                                    let runtime = sender.remote().clone();
+                                                    move || {
+                                                        push_page("cloud");
+                                                        let _ = runtime
+                                                            .submit(RemoteOperation::RefreshLocal);
+                                                        let _ = runtime.submit(
+                                                            RemoteOperation::RefreshComputers,
+                                                        );
+                                                    }
+                                                },
+                                            )),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_between()
+                                            .px_2()
+                                            .pt_2()
+                                            .child(
+                                                text(move || match page.get().as_str() {
+                                                    "threads" => "THREADS",
+                                                    "workflows" => "WORKFLOWS",
+                                                    "chat" => "BOTS",
+                                                    _ => "CODEYNC",
+                                                })
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(move || theme().muted_foreground),
+                                            )
+                                            .child(dynamic({
+                                                let snapshot = snapshot;
+                                                let create_bot = create_bot.clone();
+                                                move || {
+                                                    if snapshot.with(|state| state.online) {
+                                                        action_button("＋", "创建 Bot", {
+                                                            let create_bot = create_bot.clone();
+                                                            move || create_bot()
+                                                        })
+                                                        .into_element()
+                                                    } else {
+                                                        disabled_action_button(
+                                                            "＋",
+                                                            "创建 Bot（Host 未连接）",
+                                                            "创建 Bot 需要可用的官方 Host；连接后此控件才会启用。",
+                                                        )
+                                                        .into_element()
+                                                    }
+                                                }
+                                            })),
+                                    )
+                                    .child(scroll().flex_1().child(view().gap_1().child(bots)))
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .px_2()
+                                            .py_2()
+                                            .child(
+                                                view().w(px(8.0)).h(px(8.0)).rounded(px(4.0)).bg(
+                                                    move || {
+                                                        if snapshot.with(|state| state.online) {
+                                                            rgb(0x459361)
+                                                        } else {
+                                                            rgb(0xb0aca4)
+                                                        }
+                                                    },
+                                                ),
+                                            )
+                                            .child(
+                                                text(move || {
+                                                    snapshot.with(|state| {
+                                                        if state.online {
+                                                            format!(
+                                                                "Host 已连接 · {}",
+                                                                state.host_version
+                                                            )
+                                                        } else {
+                                                            "Host 未连接".into()
+                                                        }
+                                                    })
+                                                })
+                                                .text_xs()
+                                                .text_color(move || theme().muted_foreground)
+                                                .flex_1(),
+                                            )
+                                            .child(action_button(
+                                                "↻",
+                                                "刷新 Host 与 Bot 列表",
+                                                {
+                                                    let runtime = refresh.clone();
+                                                    move || runtime.refresh()
+                                                },
+                                            ))
+                                            .child(dynamic(move || {
+                                                let (host_online, host_owned) = snapshot
+                                                    .with(|state| (state.online, state.host_owned));
+                                                if host_stop_available(host_online, host_owned) {
+                                                    let runtime = stop.clone();
+                                                    action_button(
+                                                        "停止",
+                                                        "停止本客户端启动的 Host",
+                                                        move || runtime.stop_host(),
+                                                    )
+                                                    .into_element()
+                                                } else if host_online {
+                                                    disabled_action_button(
+                                                        "外部 Host",
+                                                        "外部管理 Host（不可由 NSH 停止）",
+                                                        "此 Host 不是由当前 NSH Runtime 启动；NSH 仅允许刷新状态，不会停止或接管它。",
+                                                    )
+                                                    .into_element()
+                                                } else {
+                                                    let runtime = start.clone();
+                                                    action_button(
+                                                        "启动",
+                                                        "启动本机 Host",
+                                                        move || runtime.start_host(),
+                                                    )
+                                                    .into_element()
+                                                }
+                                            })),
+                                    )
+                                    .child(
+                                        text(move || snapshot.with(|state| state.notice.clone()))
+                                            .text_xs()
+                                            .text_color(move || theme().muted_foreground)
+                                            .px_2(),
+                                    )
+                                    .style_when(
+                                        move || page.get() != "chat" || sidebar_hidden.get(),
+                                        |style| style.hidden(),
+                                    ),
+                            )
+                            .child(
+                                view()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex_col()
+                                    .child(
+                                        view()
+                                            .h(px(62.0))
+                                            .flex_shrink_0()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_between()
+                                            .px_6()
+                                            .border_b_1()
+                                            .border_color(rgb(0xe9e7e2))
+                                            .child(
+                                                text(move || {
+                                                    snapshot.with(|state| {
+                                                        state
+                                                            .selected_bot
+                                                            .as_deref()
+                                                            .and_then(|id| {
+                                                                state
+                                                                    .bots
+                                                                    .iter()
+                                                                    .find(|bot| bot.id == id)
+                                                            })
+                                                            .map(|bot| bot.name.clone())
+                                                            .unwrap_or_else(|| "Codync".to_owned())
+                                                    })
+                                                })
+                                                .text_size(px(18.0))
+                                                .font_weight(FontWeight::SEMIBOLD),
+                                            )
+                                            .child(
+                                                view()
+                                                    .flex_row()
+                                                    .flex_wrap()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(action_button(
+                                                        "线程",
+                                                        "打开工作线程",
+                                                        {
+                                                            let runtime = sender.clone();
+                                                            move || {
+                                                                push_page("threads");
+                                                                runtime.load_page(
+                                                                    "threads",
+                                                                    json!({"before": null}),
+                                                                )
+                                                            }
+                                                        },
+                                                    ))
+                                                    .child(action_button(
+                                                        "详情",
+                                                        "切换 Bot 详情面板",
+                                                        move || {
+                                                            details_open.set(
+                                                                !details_open.get_untracked(),
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child(action_button(
+                                                        "Bot 设置",
+                                                        "编辑当前 Bot 的基础设置",
+                                                        open_bot_settings,
+                                                    ))
+                                                    .child(action_button(
+                                                        "更早",
+                                                        "加载更早消息",
+                                                        {
+                                                            let runtime = sender.clone();
+                                                            move || runtime.load_older()
+                                                        },
+                                                    ))
+                                                    .child(
+                                                        view()
+                                                            .flex_row()
+                                                            .items_center()
+                                                            .gap_2()
+                                                            .child(
+                                                                view()
+                                                                    .w(px(8.0))
+                                                                    .h(px(8.0))
+                                                                    .rounded(px(4.0))
+                                                                    .bg(move || {
+                                                                        if snapshot.with(|state| {
+                                                                            state.online
+                                                                        }) {
+                                                                            rgb(0x459361)
+                                                                        } else {
+                                                                            rgb(0xb0aca4)
+                                                                        }
+                                                                    }),
+                                                            )
+                                                            .child(
+                                                                text(move || {
+                                                                    snapshot.with(|state| {
+                                                                        let state_label =
+                                                                            match state
+                                                                                .response_state
+                                                                                .as_str()
+                                                                            {
+                                                                                "thinking" => {
+                                                                                    "正在回复…"
+                                                                                }
+                                                                                "replied" => {
+                                                                                    "已回复"
+                                                                                }
+                                                                                "failed" => {
+                                                                                    "发送失败"
+                                                                                }
+                                                                                _ if state
+                                                                                    .online =>
+                                                                                {
+                                                                                    "已连接"
+                                                                                }
+                                                                                _ => "未连接",
+                                                                            };
+                                                                        format!(
+                                                                            "{} · {}",
+                                                                            state_label,
+                                                                            if state
+                                                                                .host_version
+                                                                                .is_empty()
+                                                                            {
+                                                                                "Host".into()
+                                                                            } else {
+                                                                                format!(
+                                                                            "Host {}",
+                                                                            state.host_version
+                                                                        )
+                                                                            }
+                                                                        )
+                                                                    })
+                                                                })
+                                                                .text_xs()
+                                                                .text_color(move || {
+                                                                    theme().muted_foreground
+                                                                }),
+                                                            ),
+                                                    ),
+                                            )
+                                            .style_when(
+                                                move || page.get() != "chat",
+                                                |style| style.hidden(),
+                                            ),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_1()
+                                            .min_h(px(0.0))
+                                            .flex_row()
+                                            .child(page_panel)
+                                            .child(dynamic(move || {
+                                                if page.get() != "chat" || !details_open.get() {
+                                                    return view().into_element();
+                                                }
+                                                let (selected_bot, host_online, library_raw) =
+                                                    snapshot.with(|state| {
+                                                        let bot = state
+                                                            .selected_bot
+                                                            .as_deref()
+                                                            .and_then(|id| {
+                                                                state
+                                                                    .bots
+                                                                    .iter()
+                                                                    .find(|item| item.id == id)
+                                                            })
+                                                            .cloned();
+                                                        let lib = state
+                                                            .page_data
+                                                            .get("library")
+                                                            .cloned()
+                                                            .unwrap_or_default();
+                                                        (bot, state.online, lib)
+                                                    });
+                                                details_panel(DetailsPanelProps {
+                                                    bot: selected_bot,
+                                                    host_online,
+                                                    tab: details_tab,
+                                                    library_raw,
+                                                    runtime: sender.clone(),
+                                                    on_close: Box::new(move || {
+                                                        details_open.set(false);
+                                                    }),
+                                                    on_open_bot_settings: Box::new(
+                                                        open_bot_settings,
+                                                    ),
+                                                })
+                                                .into_element()
+                                            })),
+                                    )
+                                    .child(dynamic(move || {
+                                        if !account_menu_open.get() {
+                                            return view().into_element();
+                                        }
+                                        let remote_state =
+                                            snapshot.with(|state| state.remote.clone());
+                                        view()
+                                            .p_2()
+                                            .child(account_popover(
+                                                remote_state,
+                                                remote_notice,
+                                                Box::new(move || {
+                                                    account_menu_open.set(false);
+                                                }),
+                                                Box::new(move || push_page("account")),
+                                            ))
+                                            .into_element()
+                                    })),
+                            ),
+                    ),
+            )
+    };
+
+    app_window()
+        .id("main")
+        .default_size(size(px(1200.0), px(800.0)))
+        .content(content)
+}
+
+fn render_message(message: Message, runtime: Runtime) -> impl IntoElement {
+    let mine = message.kind == "user";
+    let is_permission = message.kind == "permission";
+    let is_decision = message.kind == "notice" && message.data["decision"] == true;
+    let is_tool = message.kind == "tool";
+    let entry_id = message.id.clone();
+    let bot_id = message.bot_id.clone();
+    let data = message.data.clone();
+    let body_text = message.text.clone();
+    let streaming = message.kind == "agent" && data["final"] != true;
+    let options = data["options"].as_array().cloned().unwrap_or_default();
+    let choices = data["choices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let attachments = data["attachments"].as_array().cloned().unwrap_or_default();
+    let reactions = data["reactions"].as_array().cloned().unwrap_or_default();
+    let queued = data["status"] == "queued" && mine;
+    let role = if mine {
+        "你"
+    } else if is_permission {
+        "需要批准"
+    } else if is_decision {
+        "需要选择"
+    } else if is_tool {
+        "工具"
+    } else {
+        "Bot"
+    };
+    let status = message.status.clone();
+    let status_label = match status.as_str() {
+        "pending" => "等待处理",
+        "answered" => "已完成",
+        "expired" => "已过期",
+        "cancelled" => "已取消",
+        _ => "",
+    };
+    let title = data["title"].as_str().unwrap_or("工具操作").to_owned();
+    let output = data["output"].as_str().unwrap_or_default().to_owned();
+    let thread_title = data["thread"]["title"].as_str().map(str::to_owned);
+    let approval_title = data["title"]
+        .as_str()
+        .unwrap_or("需要批准的操作")
+        .to_owned();
+    let approval_detail = data["detail"]
+        .as_str()
+        .or_else(|| data["command"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    let decision_question = data["question"].as_str().unwrap_or(&body_text).to_owned();
+
+    let file_cards = each(
+        move || attachments.clone(),
+        |file| file["id"].as_str().unwrap_or_default().to_owned(),
+        {
+            let runtime = runtime.clone();
+            let bot_id = bot_id.clone();
+            move |file, _index| {
+                let upload_id =
+                    file.with(|value: &Value| value["id"].as_str().unwrap_or_default().to_owned());
+                let name =
+                    file.with(|value: &Value| value["name"].as_str().unwrap_or("附件").to_owned());
+                let size = file.with(|value: &Value| value["size"].as_u64().unwrap_or(0));
+                let runtime = runtime.clone();
+                let owner = bot_id.clone();
+                let save_name = name.clone();
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(9.0))
+                    .bg(rgb(0xe8e9e6))
+                    .child(text(format!("📎 {name} · {}", format_size(size))).text_xs())
+                    .child(action_button("保存", "保存附件", move || {
+                        let runtime = runtime.clone();
+                        let owner = owner.clone();
+                        let upload_id = upload_id.clone();
+                        let name = save_name.clone();
+                        spawn(async move {
+                            if let Ok(Some(path)) = pick_save_path(
+                                SaveDialog::new()
+                                    .file_name(name.clone())
+                                    .button_label("保存附件"),
+                            )
+                            .await
+                            {
+                                runtime.save_upload(owner, upload_id, name, path);
+                            }
+                        });
+                    }))
+            }
+        },
+    );
+    let reaction_rows = each(
+        move || reactions.clone(),
+        |reaction| reaction.as_str().unwrap_or_default().to_owned(),
+        {
+            let runtime = runtime.clone();
+            let entry_id = entry_id.clone();
+            move |reaction, _index| {
+                let emoji =
+                    reaction.with(|value: &Value| value.as_str().unwrap_or_default().to_owned());
+                let label = emoji.clone();
+                let runtime = runtime.clone();
+                let entry_id = entry_id.clone();
+                view().child(action_button(label, "切换表情反应", move || {
+                    runtime.api_action(
+                        "react",
+                        json!({"entryId": entry_id, "emoji": emoji}),
+                        "更新表情反应",
+                    );
+                }))
+            }
+        },
+    );
+    let quick_reactions = ["👍", "❤️", "🎉", "👀"].into_iter().map({
+        let runtime = runtime.clone();
+        let entry_id = entry_id.clone();
+        move |emoji| {
+            let runtime = runtime.clone();
+            let entry_id = entry_id.clone();
+            action_button(emoji, "添加表情反应", move || {
+                runtime.api_action(
+                    "react",
+                    json!({"entryId": entry_id, "emoji": emoji}),
+                    "更新表情反应",
+                );
+            })
+        }
+    });
+    let queue_controls = if queued {
+        let now_runtime = runtime.clone();
+        let now_bot = bot_id.clone();
+        let now_entry = message.id.clone();
+        let remove_runtime = runtime.clone();
+        let remove_bot = bot_id.clone();
+        let remove_entry = message.id.clone();
+        view()
+            .flex_row()
+            .gap_2()
+            .child(action_button(
+                "现在处理",
+                "立即处理排队消息",
+                move || {
+                    now_runtime.api_action(
+                        "steer",
+                        json!({"botId": now_bot, "entryId": now_entry}),
+                        "立即处理排队消息",
+                    );
+                },
+            ))
+            .child(action_button("撤回", "撤回排队消息", move || {
+                remove_runtime.api_action(
+                    "unqueue",
+                    json!({"botId": remove_bot, "entryId": remove_entry}),
+                    "撤回排队消息",
+                );
+            }))
+    } else {
+        view()
+    };
+    let content = if is_permission {
+        let runtime = runtime.clone();
+        let entry_id = entry_id.clone();
+        let options = options.clone();
+        let buttons = each(
+            move || options.clone(),
+            |option| option["optionId"].as_str().unwrap_or_default().to_owned(),
+            move |option, _index| {
+                let option_id = option.with(|value: &Value| {
+                    value["optionId"].as_str().unwrap_or_default().to_owned()
+                });
+                let label = option.with(permission_option_label);
+                let runtime = runtime.clone();
+                let entry_id = entry_id.clone();
+                view().child(action_button(label, "回复权限请求", move || {
+                    runtime.api_action(
+                        "respondPermission",
+                        json!({"entryId": entry_id, "optionId": option_id}),
+                        "回复权限请求",
+                    );
+                }))
+            },
+        );
+        view()
+            .gap_2()
+            .child(text(approval_title).font_weight(FontWeight::SEMIBOLD))
+            .child(text(approval_detail).text_sm())
+            .child(if status_label.is_empty() {
+                view().into_element()
+            } else {
+                text(status_label)
+                    .text_xs()
+                    .text_color(move || theme().muted_foreground)
+                    .into_element()
+            })
+            .child(if status == "pending" {
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(buttons)
+                    .into_element()
+            } else {
+                view().into_element()
+            })
+            .into_element()
+    } else if is_decision {
+        let runtime = runtime.clone();
+        let entry_id = entry_id.clone();
+        let choices = choices.clone();
+        let buttons = each(
+            move || choices.clone(),
+            |choice| choice.clone(),
+            move |choice, _index| {
+                let selected = choice.with(|value: &String| value.clone());
+                let label = selected.clone();
+                let runtime = runtime.clone();
+                let entry_id = entry_id.clone();
+                view().child(action_button(label, "提交选择", move || {
+                    runtime.api_action(
+                        "respondDecision",
+                        json!({"entryId": entry_id, "option": selected}),
+                        "提交选择",
+                    );
+                }))
+            },
+        );
+        view()
+            .gap_2()
+            .child(text(decision_question).font_weight(FontWeight::SEMIBOLD))
+            .child(if status_label.is_empty() {
+                view().into_element()
+            } else {
+                text(status_label)
+                    .text_xs()
+                    .text_color(move || theme().muted_foreground)
+                    .into_element()
+            })
+            .child(if status == "pending" {
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(buttons)
+                    .into_element()
+            } else {
+                view().into_element()
+            })
+            .into_element()
+    } else if is_tool {
+        let tool_status = if status.is_empty() {
+            "进行中".to_owned()
+        } else {
+            status.clone()
+        };
+        view()
+            .gap_2()
+            .child(text(title.clone()).font_weight(FontWeight::SEMIBOLD))
+            .child(
+                text(tool_status)
+                    .text_xs()
+                    .text_color(move || theme().muted_foreground),
+            )
+            .child(if output.is_empty() {
+                view().into_element()
+            } else {
+                text(output.clone()).text_sm().into_element()
+            })
+            .into_element()
+    } else if body_text.is_empty() {
+        view().into_element()
+    } else {
+        text_view()
+            .markdown(body_text.clone())
+            .selectable(true)
+            .links(nsh_base::text_view::TextViewLinks::Open)
+            .options(nsh_base::text_view::MarkdownOptions {
+                streaming,
+                ..Default::default()
+            })
+            .into_element()
+    };
+    let reactions_panel = view()
+        .flex_row()
+        .flex_wrap()
+        .gap_1()
+        .child(reaction_rows)
+        .children(quick_reactions);
+    view()
+        .flex_row()
+        .justify_between()
+        .child(
+            view()
+                .max_w(relative(0.9))
+                .gap_2()
+                .px_4()
+                .py_3()
+                .rounded(px(14.0))
+                .bg(if mine { rgb(0xe8efe9) } else { rgb(0xf3f2ef) })
+                .child(
+                    text(role)
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().muted_foreground),
+                )
+                .child(if let Some(title) = thread_title {
+                    text(format!("线程 · {title}"))
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground)
+                        .into_element()
+                } else {
+                    view().into_element()
+                })
+                .child(content)
+                .child(view().gap_1().child(file_cards))
+                .child(if queued {
+                    text("等待处理")
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground)
+                        .into_element()
+                } else {
+                    view().into_element()
+                })
+                .child(queue_controls)
+                .child(reactions_panel),
+        )
+        .into_element()
+}
+
+fn permission_option_label(option: &Value) -> String {
+    match option["kind"].as_str().unwrap_or_default() {
+        "allow_once" => "允许一次".into(),
+        "allow_always" => "始终允许".into(),
+        "reject_once" => "拒绝".into(),
+        "reject_always" => "始终拒绝".into(),
+        _ => option["name"].as_str().unwrap_or("回复").to_owned(),
+    }
+}
+
+fn format_size(size: u64) -> String {
+    if size < 1024 {
+        format!("{size} B")
+    } else if size < 1024 * 1024 {
+        format!("{:.1} KiB", size as f64 / 1024.0)
+    } else {
+        format!("{:.1} MiB", size as f64 / (1024.0 * 1024.0))
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct RoutineRow {
+    id: String,
+    bot_id: String,
+    name: String,
+    instruction: String,
+    enabled: bool,
+    trigger_description: String,
+}
+
+fn routine_rows(value: &Value) -> Vec<RoutineRow> {
+    value["routines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|routine| {
+            Some(RoutineRow {
+                id: routine["id"].as_str()?.to_owned(),
+                bot_id: routine["botId"].as_str()?.to_owned(),
+                name: routine["name"].as_str().unwrap_or("例行任务").to_owned(),
+                instruction: routine["instruction"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                enabled: routine["enabled"].as_bool().unwrap_or(false),
+                trigger_description: routine["triggerDescriptions"]
+                    .as_array()
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(" · ")
+                    })
+                    .unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
+#[derive(Clone, PartialEq)]
+struct WorkflowRow {
+    id: String,
+    title: String,
+    enabled: bool,
+    revision: i64,
+}
+
+fn workflow_rows(value: &Value) -> Vec<WorkflowRow> {
+    value["workflows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|workflow| {
+            Some(WorkflowRow {
+                id: workflow["id"].as_str()?.to_owned(),
+                title: workflow["title"].as_str().unwrap_or("Workflow").to_owned(),
+                enabled: workflow["enabled"].as_bool().unwrap_or(false),
+                revision: workflow["revision"].as_i64().unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+fn unique_request_id() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    format!(
+        "nsh-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
+}
+
+#[derive(Clone, PartialEq)]
+struct ThreadRow {
+    bot_id: String,
+    task_id: String,
+    thread_id: Option<String>,
+    title: String,
+    status: String,
+    activity: String,
+    result: String,
+}
+
+fn thread_rows(bots: &[BotSummary], older_raw: &str) -> Vec<ThreadRow> {
+    fn from_value(bot_id: &str, task: &Value) -> Option<ThreadRow> {
+        let task_id = task["id"].as_str()?.to_owned();
+        Some(ThreadRow {
+            bot_id: bot_id.to_owned(),
+            task_id,
+            thread_id: task["thread"].as_str().map(str::to_owned),
+            title: task["title"].as_str().unwrap_or("未命名工作").to_owned(),
+            status: task["status"].as_str().unwrap_or("unknown").to_owned(),
+            activity: task["activity"].as_str().unwrap_or_default().to_owned(),
+            result: task["result"].as_str().unwrap_or_default().to_owned(),
+        })
+    }
+
+    let mut rows = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for bot in bots {
+        if let Some(tasks) = bot.config["work"].as_array() {
+            for task in tasks {
+                if let Some(row) = from_value(&bot.id, task)
+                    && seen.insert(format!("{}/{}", row.bot_id, row.task_id))
+                {
+                    rows.push(row);
+                }
+            }
+        }
+    }
+    if let Ok(page) = serde_json::from_str::<Value>(older_raw)
+        && let Some(tasks) = page["threads"].as_array()
+    {
+        for task in tasks {
+            if let Some(bot_id) = task["botId"].as_str()
+                && let Some(row) = from_value(bot_id, task)
+                && seen.insert(format!("{}/{}", row.bot_id, row.task_id))
+            {
+                rows.push(row);
+            }
+        }
+    }
+    rows.sort_by(|left, right| right.task_id.cmp(&left.task_id));
+    rows
+}
+
+fn extra_setting_field(
+    label: &'static str,
+    state: Signal<Value>,
+    key: &'static str,
+    placeholder: &'static str,
+) -> impl IntoElement {
+    let shown = move || state.with(|draft| draft[key].as_str().unwrap_or_default().to_owned());
+    view()
+        .gap_1()
+        .child(text(label).text_xs().font_weight(FontWeight::SEMIBOLD))
+        .child(
+            input()
+                .value(shown)
+                .on_change(move |value: &str| {
+                    let mut draft = state.get_untracked();
+                    draft[key] = if value.trim().is_empty() {
+                        Value::Null
+                    } else {
+                        json!(value)
+                    };
+                    state.set(draft);
+                })
+                .placeholder(placeholder)
+                .px_3()
+                .py_2()
+                .rounded(px(9.0))
+                .border_1()
+                .border_color(rgb(0xe1dfda)),
+        )
+}
+
+fn extra_setting_list_field(
+    label: &'static str,
+    state: Signal<Value>,
+    key: &'static str,
+    placeholder: &'static str,
+) -> impl IntoElement {
+    let shown = move || {
+        state.with(|draft| {
+            draft[key]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default()
+        })
+    };
+    view()
+        .gap_1()
+        .child(text(label).text_xs().font_weight(FontWeight::SEMIBOLD))
+        .child(
+            input()
+                .value(shown)
+                .on_change(move |value: &str| {
+                    let values = value
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|item| !item.is_empty())
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>();
+                    let mut draft = state.get_untracked();
+                    draft[key] = json!(values);
+                    state.set(draft);
+                })
+                .placeholder(placeholder)
+                .px_3()
+                .py_2()
+                .rounded(px(9.0))
+                .border_1()
+                .border_color(rgb(0xe1dfda)),
+        )
+}
+
+fn setting_toggle(
+    label: &'static str,
+    state: Signal<Value>,
+    key: &'static str,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .px_3()
+        .py_2()
+        .rounded(px(9.0))
+        .bg(rgb(0xf5f4f1))
+        .on_press(move || {
+            let mut draft = state.get_untracked();
+            draft[key] = json!(!draft[key].as_bool().unwrap_or(false));
+            state.set(draft);
+        })
+        .child(text(label).text_sm())
+        .child(
+            text(move || {
+                if state.with(|draft| draft[key].as_bool().unwrap_or(false)) {
+                    "开启"
+                } else {
+                    "关闭"
+                }
+            })
+            .text_xs()
+            .text_color(move || theme().muted_foreground),
+        )
+}
+
+fn nullable_text(value: &Value) -> Value {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map_or(Value::Null, |text| json!(text))
+}
+
+fn string_array(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn setting_field(
+    label: &'static str,
+    state: Signal<String>,
+    placeholder: &'static str,
+) -> impl IntoElement {
+    view()
+        .gap_1()
+        .child(text(label).text_xs().font_weight(FontWeight::SEMIBOLD))
+        .child(
+            input()
+                .value(state)
+                .on_change(move |value: &str| state.set(value.to_owned()))
+                .placeholder(placeholder)
+                .px_3()
+                .py_2()
+                .rounded(px(9.0))
+                .border_1()
+                .border_color(rgb(0xe1dfda)),
+        )
+}
+
+fn migration_gap_panel(page: &str) -> impl IntoElement {
+    let title = page_title(page);
+    let (official_view, sections) = match page {
+        "computers" | "devices" => (
+            "official-electron/apps/desktop/src/renderer/views/settings/ComputersView.tsx",
+            "本机与 SSH 电脑卡片、账户电脑、配对与授权设备、Cloud 管理、SSH profiles、语音设置与设备状态",
+        ),
+        "network" => (
+            "official-electron/apps/desktop/src/renderer/views/settings/NetworkView.tsx",
+            "网络设置分组、Relay/邀请与成员管理、网络列表、状态行和确认弹窗",
+        ),
+        "extensions" | "marketplace" | "skills" => (
+            "official-electron/apps/desktop/src/renderer/views/marketplace/MarketplaceView.tsx",
+            "电脑选择、Agents/Logins/Connectors/Skills 标签、搜索栏、列表与加载/错误状态、凭据/安装 sheet",
+        ),
+        "usage" => (
+            "official-electron/apps/desktop/src/renderer/views/settings/UsageLimits.tsx",
+            "按 provider 分组的限额条、登录状态、用量窗口与排序/显示设置",
+        ),
+        "settings" | "updates" | "access" => (
+            "official-electron/apps/desktop/src/renderer/views/settings/SettingsView.tsx",
+            "Settings 分组侧栏与标题栏；General、Computers & devices、Network、Computer access、Voice chat、Usage、Updates 页面",
+        ),
+        "library" => (
+            "official-electron/apps/desktop/src/renderer/views/library/LibraryView.tsx",
+            "按日期分组的 Artifacts / 文件 / 附件行、打开/重命名/下载操作与空/错状态",
+        ),
+        "screen" => (
+            "official-electron/apps/desktop/src/renderer/views/screen/ScreenViewer.tsx",
+            "远程屏幕画面、输入控制、连接状态与空闲暂停状态",
+        ),
+        "voice" | "call" => (
+            "official-electron/apps/desktop/src/renderer/views/call/CallView.tsx",
+            "通话状态、输入/输出音频、搜索结果、结束/恢复控件与设置",
+        ),
+        "routines" => (
+            "official-electron/apps/desktop/src/renderer/views/routines/RoutinesView.tsx",
+            "Later follow-ups、例程列表/编辑 sheet、触发计划、运行历史、加载/错误/空状态",
+        ),
+        "workflows" => (
+            "official-electron/apps/desktop/src/renderer/views/workflows/WorkflowsView.tsx",
+            "工作流列表、可编辑画布/节点/HUD、运行详情/历史版本、伴随聊天侧栏",
+        ),
+        _ => (
+            "official-electron/apps/desktop/src/renderer/views/ChatWindow.tsx",
+            "需按官方路由和相应 renderer view 建立专属 UI；当前没有对应 NSH 页面实现",
+        ),
+    };
+    scroll().flex_1().p_6().child(
+        view()
+            .max_w(px(860.0))
+            .flex_col()
+            .gap_4()
+            .child(text(title).text_size(px(24.0)).font_weight(FontWeight::SEMIBOLD))
+            .child(text("页面迁移差距 · 尚未实现").text_size(px(16.0)).font_weight(FontWeight::SEMIBOLD))
+            .child(
+                view()
+                    .flex_col()
+                    .gap_2()
+                    .p_5()
+                    .rounded(px(14.0))
+                    .border_1()
+                    .border_color(rgb(0xe7e5df))
+                    .bg(rgb(0xffffff))
+                    .child(text("此处不以通用 Host 数据字段面板冒充官方页面。NSH 原生页面结构和交互仍待迁移。")
+                        .text_sm()
+                        .text_color(move || theme().muted_foreground)),
+            )
+            .child(
+                view()
+                    .flex_col()
+                    .gap_2()
+                    .p_5()
+                    .rounded(px(14.0))
+                    .bg(rgb(0xf5f4f1))
+                    .child(text("官方页面结构基准").font_weight(FontWeight::SEMIBOLD))
+                    .child(text(official_view).text_xs().text_color(move || theme().muted_foreground))
+                    .child(text(sections).text_sm()),
+            )
+            .child(text("此迁移差距卡片不是 90+ 结构相似度验收；需要完成页面、空/加载/错误/主状态，并提供同尺寸截图对照后再评分。")
+                .text_xs()
+                .text_color(move || theme().muted_foreground)),
+    )
+}
+
+fn rail_nav_button(
+    glyph: &'static str,
+    title: &'static str,
+    selected: impl Fn() -> bool + 'static,
+    action: impl Fn() + 'static,
+) -> impl IntoElement {
+    view()
+        .w(px(40.0))
+        .h(px(40.0))
+        .rounded(px(10.0))
+        .items_center()
+        .justify_center()
+        .bg(rgb(0xf8f8f6))
+        .style_when(selected, |style| style.bg(rgb(0xe7e6e2)))
+        .on_press(action)
+        .label(title)
+        .child(
+            view()
+                .w(px(18.0))
+                .h(px(18.0))
+                .flex_shrink_0()
+                .child(svg(ImageSrc::svg_markup(rail_icon_svg(glyph)))),
+        )
+}
+
+fn disabled_rail_nav_button(
+    glyph: &'static str,
+    title: &'static str,
+    reason: &'static str,
+) -> impl IntoElement {
+    view()
+        .w(px(40.0))
+        .h(px(40.0))
+        .rounded(px(10.0))
+        .items_center()
+        .justify_center()
+        .bg(rgb(0xf8f8f6))
+        .disabled(true)
+        .disabled_style(|style| style.opacity(0.42))
+        .tooltip(text(reason).text_xs().into_element())
+        .on_press(|| {})
+        .label(format!("{title}（尚未迁移，暂不可用）"))
+        .child(
+            view()
+                .w(px(18.0))
+                .h(px(18.0))
+                .flex_shrink_0()
+                .child(svg(ImageSrc::svg_markup(rail_icon_svg(glyph)))),
+        )
+}
+
+fn rail_icon_svg(glyph: &str) -> &'static str {
+    match glyph {
+        "B" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.2c0-2.4 1.9-4.2 4.5-4.2s4.5 1.8 4.5 4.2v5.2c0 1.5-1.2 2.6-2.7 2.6H7.2c-1.5 0-2.7-1.1-2.7-2.6z"/><path d="M6.8 8.3h.1m4.2 0h.1M7 11.3c1.2 1 2.8 1 4 0M9 3V1.8m-2.8 1L5.4 2"/></svg>"#
+        }
+        "T" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 4h8M6.5 9h8m-8 5h8"/><circle cx="3.2" cy="4" r=".8"/><circle cx="3.2" cy="9" r=".8"/><circle cx="3.2" cy="14" r=".8"/></svg>"#
+        }
+        "W" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="6.4" width="4" height="4" rx="1"/><rect x="12.2" y="1.8" width="4" height="4" rx="1"/><rect x="12.2" y="12.2" width="4" height="4" rx="1"/><path d="M5.8 8.4h2.1a2 2 0 0 0 2-2v-1a2 2 0 0 1 2-2.1m-4 5.1a2 2 0 0 1 2 2v1.7a2 2 0 0 0 2 2.1"/></svg>"#
+        }
+        "C" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.4" width="14" height="9.5" rx="1.2"/><path d="M6.2 15.6h5.6m-2.8-3.7v3.7"/></svg>"#
+        }
+        "N" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="3.3" r="1.8"/><circle cx="3.4" cy="13.8" r="1.8"/><circle cx="14.6" cy="13.8" r="1.8"/><path d="m8.2 5-3.9 7m5.5-7 3.9 7M5.2 13.8h7.6"/></svg>"#
+        }
+        "E" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="5.2" height="5.2" rx="1"/><rect x="10.8" y="2" width="5.2" height="5.2" rx="1"/><rect x="2" y="10.8" width="5.2" height="5.2" rx="1"/><rect x="10.8" y="10.8" width="5.2" height="5.2" rx="1"/></svg>"#
+        }
+        "U" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13.8a6 6 0 1 1 12 0M9 9l3-2.5M5 15.8h8"/></svg>"#
+        }
+        _ => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="2.7"/><path d="M9 1.5v1.3m0 12.4v1.3m7.5-7.5h-1.3M2.8 9H1.5m12.8-5.3-.9.9M4.6 13.9l-.9.9m10.6 0-.9-.9M4.6 4.1l-.9-.9"/></svg>"#
+        }
+    }
+}
+
+fn sidebar_nav_button(
+    label: &'static str,
+    selected: impl Fn() -> bool + 'static,
+    action: impl Fn() + 'static,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .px_3()
+        .py_2()
+        .rounded(px(9.0))
+        .bg(rgb(0xfaf9f6))
+        .style_when(selected, |style| style.bg(rgb(0xe9e8e5)))
+        .on_press(action)
+        .child(text(label).text_sm().font_weight(FontWeight::MEDIUM))
+}
+
+fn disabled_control(label: &'static str) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .px_4()
+        .py_3()
+        .rounded(px(10.0))
+        .bg(rgb(0xf0efec))
+        .child(text(label).text_sm().text_color(rgb(0x817f79)))
+}
+
+fn account_page(
+    state: RemoteSnapshot,
+    runtime: RemoteRuntime,
+    notice: Signal<String>,
+) -> impl IntoElement {
+    let configured = state.account_phase != AccountPhase::Unconfigured;
+    let signed_in = state.account_phase == AccountPhase::SignedIn;
+    let user = state.user.clone();
+    let email = user
+        .as_ref()
+        .and_then(|user| {
+            user.primary_email_address_id
+                .as_deref()
+                .and_then(|id| user.email_addresses.iter().find(|email| email.id == id))
+                .or_else(|| user.email_addresses.first())
+        })
+        .map(|email| email.email_address.clone())
+        .unwrap_or_else(|| {
+            if signed_in {
+                "已登录账户".into()
+            } else {
+                String::new()
+            }
+        });
+    let phase = account_phase_label(state.account_phase);
+    let controls = if signed_in {
+        let remote = runtime.clone();
+        view()
+            .flex_row()
+            .flex_wrap()
+            .gap_2()
+            .child(action_button("注册此 NSH 设备", "将此设备登记到 Codync 账户", {
+                let remote = remote.clone();
+                move || submit_remote(
+                    remote.clone(),
+                    notice,
+                    RemoteOperation::RegisterDevice { name: "Codync NSH on this Mac".into() },
+                )
+            }))
+            .child(action_button("刷新账户电脑", "刷新已登记电脑", {
+                let remote = remote.clone();
+                move || submit_remote(remote.clone(), notice, RemoteOperation::RefreshComputers)
+            }))
+            .child(action_button("退出并撤销此设备", "退出 Codync 账户", move || {
+                let remote = remote.clone();
+                spawn(async move {
+                    if let Ok(result) = alert_dialog()
+                        .title("退出 Codync 账户")
+                        .description("退出会撤销此 NSH 安装的账户设备密钥；已配对的本机手机不会因此自动获得新权限。")
+                        .cancel("cancel", "取消")
+                        .action("sign-out", "退出并撤销")
+                        .show()
+                        .await
+                        && result.action.as_deref() == Some("sign-out")
+                    {
+                        submit_remote(remote, notice, RemoteOperation::SignOut);
+                    }
+                });
+            }))
+            .into_element()
+    } else if configured {
+        view()
+            .flex_row()
+            .flex_wrap()
+            .gap_2()
+            .child(sign_in_button(
+                "Apple 登录",
+                Provider::Apple,
+                runtime.clone(),
+                notice,
+            ))
+            .child(sign_in_button(
+                "Google 登录",
+                Provider::Google,
+                runtime.clone(),
+                notice,
+            ))
+            .child(sign_in_button(
+                "GitHub 登录",
+                Provider::GitHub,
+                runtime.clone(),
+                notice,
+            ))
+            .child(if state.account_phase == AccountPhase::WaitingForBrowser {
+                let remote = runtime.clone();
+                action_button(
+                    "取消登录",
+                    "取消待处理的账户登录",
+                    move || submit_remote(remote.clone(), notice, RemoteOperation::CancelSignIn),
+                )
+                .into_element()
+            } else {
+                view().into_element()
+            })
+            .into_element()
+    } else {
+        view()
+            .flex_row()
+            .flex_wrap()
+            .gap_2()
+            .child(disabled_control("Apple 登录（未配置）"))
+            .child(disabled_control("Google 登录（未配置）"))
+            .child(disabled_control("GitHub 登录（未配置）"))
+            .into_element()
+    };
+    let account_detail = if signed_in {
+        format!("当前账户：{email}。访问令牌和设备私钥不会进入 NSH 页面或诊断信息。")
+    } else if state.account_phase == AccountPhase::VerificationRequired {
+        "服务端要求额外验证；当前安装不会将未验证会话标记为已登录。".into()
+    } else if state.account_phase == AccountPhase::WaitingForBrowser {
+        "请在系统浏览器完成登录；只有回到本 NSH callback 并通过当前登录尝试校验后才会建立会话。"
+            .into()
+    } else if configured {
+        "账户服务已配置。首次登录需浏览器完成 OAuth；NSH callback scheme 尚未做真实账户端到端验收。"
+            .into()
+    } else {
+        "账户配置不可用或尚未初始化；本机 Host 与聊天仍可独立使用。".into()
+    };
+    let notice_text = notice.get();
+    let notice_element = if notice_text.is_empty() {
+        view().into_element()
+    } else {
+        text(notice_text)
+            .text_sm()
+            .text_color(rgb(0x8a5c32))
+            .into_element()
+    };
+    scroll().flex_1().p_6().child(
+        view()
+            .max_w(px(840.0))
+            .gap_4()
+            .child(text("Codync 账户").text_size(px(24.0)).font_weight(FontWeight::SEMIBOLD))
+            .child(text("账户身份、手机授权和远程访问是不同的安全边界。页面不显示或持久化访问令牌、私钥。")
+                .text_sm().text_color(move || theme().muted_foreground))
+            .child(
+                view()
+                    .flex_col()
+                    .gap_3()
+                    .p_5()
+                    .rounded(px(16.0))
+                    .border_1()
+                    .border_color(rgb(0xe7e5df))
+                    .bg(rgb(0xffffff))
+                    .child(view().flex_row().items_center().justify_between()
+                        .child(view().gap_1()
+                            .child(text("登录状态").text_xs().text_color(move || theme().muted_foreground))
+                            .child(text(phase).text_size(px(18.0)).font_weight(FontWeight::SEMIBOLD)))
+                        .child(text(if signed_in { "账户已登录" } else if configured { "官方账户 API" } else { "未配置" })
+                            .text_xs().text_color(if signed_in { rgb(0x34764b) } else { rgb(0x8a5c32) })))
+                    .child(text(account_detail).text_sm().text_color(move || theme().muted_foreground))
+                    .child(controls)
+                    .child(notice_element),
+            )
+            .child(
+                view()
+                    .gap_2()
+                    .p_5()
+                    .rounded(px(16.0))
+                    .bg(rgb(0xf5f4f1))
+                    .child(text("账户与设备密钥").font_weight(FontWeight::SEMIBOLD))
+                    .child(text("NSH 使用与官方桌面版相同的 Clerk Frontend API 流程和 Cloud 客户端；账户不会自动授权手机。首次使用应在本页显式登录并登记此安装。")
+                        .text_sm().text_color(move || theme().muted_foreground)),
+            ),
+    )
+}
+
+fn sign_in_button(
+    label: &'static str,
+    provider: Provider,
+    runtime: RemoteRuntime,
+    notice: Signal<String>,
+) -> impl IntoElement {
+    action_button(label, "使用系统浏览器登录 Codync", move || {
+        submit_remote(
+            runtime.clone(),
+            notice,
+            RemoteOperation::BeginSignIn(provider),
+        );
+    })
+}
+
+fn account_phase_label(phase: AccountPhase) -> &'static str {
+    match phase {
+        AccountPhase::Unconfigured => "未初始化",
+        AccountPhase::SignedOut => "尚未登录",
+        AccountPhase::WaitingForBrowser => "等待浏览器验证",
+        AccountPhase::VerificationRequired => "需要额外验证",
+        AccountPhase::SignedIn => "已登录",
+    }
+}
+
+fn pairing_page(
+    host_online: bool,
+    state: RemoteSnapshot,
+    runtime: RemoteRuntime,
+    notice: Signal<String>,
+) -> impl IntoElement {
+    let offer_view = if let Some(offer) = state
+        .pairing_offer
+        .clone()
+        .filter(|offer| pairing_offer_is_current_at(offer.expires_at, unix_now_ms()))
+    {
+        let qr = pairing_qr_svg(&offer.pairing_url)
+            .map(svg)
+            .map(IntoElement::into_element)
+            .unwrap_or_else(|| {
+                text("二维码生成失败；请不要手动复制或分享配对凭据。").into_element()
+            });
+        view()
+            .flex_col()
+            .items_center()
+            .gap_3()
+            .child(
+                view()
+                    .w(px(240.0))
+                    .h(px(240.0))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(14.0))
+                    .bg(rgb(0xffffff))
+                    .child(qr),
+            )
+            .child(
+                text(offer.short_code.unwrap_or_else(|| "短码不可用".into()))
+                    .text_size(px(24.0))
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+            .child(
+                text(format!(
+                    "一次性配对凭据 · {}",
+                    expiry_label(offer.expires_at)
+                ))
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+            )
+            .child(action_button(
+                "从此界面清除配对码",
+                "仅清除此设备上的二维码显示；Host 端凭据仍按到期时间失效",
+                {
+                    let runtime = runtime.clone();
+                    move || confirm_clear_pairing_offer(runtime.clone(), notice)
+                },
+            ))
+            .into_element()
+    } else if state.pairing_offer.is_some() {
+        view()
+            .gap_2()
+            .p_4()
+            .rounded(px(12.0))
+            .bg(rgb(0xf5f4f1))
+            .child(text("配对凭据已过期").font_weight(FontWeight::SEMIBOLD))
+            .child(text("已停止显示过期二维码。Host 端配对凭据按其到期时间失效；本地清除不会提前撤销它。")
+                .text_sm().text_color(move || theme().muted_foreground))
+            .child(action_button(
+                "清除过期提示",
+                "仅从此设备界面移除过期配对状态",
+                {
+                    let runtime = runtime.clone();
+                    move || confirm_clear_pairing_offer(runtime.clone(), notice)
+                },
+            ))
+            .into_element()
+    } else {
+        view()
+            .flex_col()
+            .items_center()
+            .gap_3()
+            .child(
+                view()
+                    .w(px(240.0))
+                    .h(px(240.0))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(14.0))
+                    .bg(rgb(0xf5f4f1))
+                    .child(
+                        text("尚未生成配对码")
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM),
+                    ),
+            )
+            .child(if host_online {
+                action_button(
+                    "生成一次性配对二维码",
+                    "通过官方 Host 生成短时配对二维码",
+                    {
+                        let runtime = runtime.clone();
+                        move || {
+                            submit_remote(
+                                runtime.clone(),
+                                notice,
+                                RemoteOperation::PairingOffer { short_code: true },
+                            )
+                        }
+                    },
+                )
+                .into_element()
+            } else {
+                disabled_control("Host 未连接，暂不能生成配对码").into_element()
+            })
+            .into_element()
+    };
+    let requests = state.pairing_requests.clone();
+    let signed_in = state.account_phase == AccountPhase::SignedIn;
+    let request_runtime = runtime.clone();
+    let request_rows = each(
+        move || requests.clone(),
+        |request: &PairingRequest| request.request_id.clone(),
+        move |request, _index| {
+            pairing_request_card(
+                request.get_untracked(),
+                request_runtime.clone(),
+                notice,
+                signed_in,
+            )
+        },
+    );
+    let devices = state.devices.clone();
+    let device_runtime = runtime.clone();
+    let device_rows = each(
+        move || devices.clone(),
+        |device: &Value| device["key"].as_str().unwrap_or_default().to_owned(),
+        move |device, _index| {
+            paired_device_card(device.get_untracked(), device_runtime.clone(), notice)
+        },
+    );
+    let request_empty = state.pairing_requests.is_empty();
+    let device_empty = state.devices.is_empty();
+    let notice_text = notice.get();
+    let notice_element = if notice_text.is_empty() {
+        view().into_element()
+    } else {
+        text(notice_text)
+            .text_sm()
+            .text_color(rgb(0x8a5c32))
+            .into_element()
+    };
+    scroll().flex_1().p_6().child(
+        view()
+            .max_w(px(900.0))
+            .gap_4()
+            .child(text("连接手机").text_size(px(24.0)).font_weight(FontWeight::SEMIBOLD))
+            .child(text("二维码和短码由当前官方 Host 生成；批准前检查设备、六位码与将被移除的设备。配对成功不等于 Cloud Relay 已连接。")
+                .text_sm().text_color(move || theme().muted_foreground))
+            .child(view().flex_row().flex_wrap().items_center().gap_2()
+                .child(if host_online { text("本机 Host 已连接").text_sm().into_element() } else { text("本机 Host 未连接").text_sm().text_color(rgb(0x8a5c32)).into_element() })
+                .child(action_button("刷新 Host 配对状态", "刷新配对请求和已授权设备", {
+                    let runtime = runtime.clone();
+                    move || submit_remote(runtime.clone(), notice, RemoteOperation::RefreshLocal)
+                })))
+            .child(view().flex_col().items_center().gap_3().p_5().rounded(px(18.0))
+                .border_1().border_color(rgb(0xe7e5df)).bg(rgb(0xffffff)).child(offer_view))
+            .child(view().gap_3().p_5().rounded(px(16.0)).border_1()
+                .border_color(rgb(0xe7e5df)).bg(rgb(0xffffff))
+                .child(text("待批准请求").font_weight(FontWeight::SEMIBOLD))
+                .child(if request_empty { text("当前没有待批准请求；Host 会在此显示手机设备、配对码及设备移除清单。").text_sm().text_color(move || theme().muted_foreground).into_element() } else { view().into_element() })
+                .child(view().gap_2().child(request_rows)))
+            .child(view().gap_3().p_5().rounded(px(16.0)).border_1()
+                .border_color(rgb(0xe7e5df)).bg(rgb(0xffffff))
+                .child(text("此 Host 已授权的设备").font_weight(FontWeight::SEMIBOLD))
+                .child(if device_empty { text("尚未读取设备列表，或当前没有已授权设备。").text_sm().text_color(move || theme().muted_foreground).into_element() } else { view().into_element() })
+                .child(view().gap_2().child(device_rows)))
+            .child(text("NSH 与真实 iPhone 的扫码、审批、密钥校验、加密请求、重连和撤销仍需实机验收；页面状态不会代替该验收。")
+                .text_xs().text_color(rgb(0x8a5c32)))
+            .child(notice_element),
+    )
+}
+
+fn pairing_request_card(
+    request: PairingRequest,
+    runtime: RemoteRuntime,
+    notice: Signal<String>,
+    signed_in: bool,
+) -> impl IntoElement {
+    let request_name = request.device_name.clone();
+    let removes = if request.removes.is_empty() {
+        "没有已知设备会被移除".to_owned()
+    } else {
+        format!("批准并加入账号将移除：{}", request.removes.join("、"))
+    };
+    let code = request.code.clone();
+    let detail = format!(
+        "{} · {} · 配对码 {} · {}",
+        request.device_name,
+        request.platform,
+        request.code,
+        expiry_label(request.expires_at)
+    );
+    let can_phone = request.phone_only;
+    let can_join = request.can_join && signed_in;
+
+    let decline_runtime = runtime.clone();
+    let decline_request = request.clone();
+    let decline_name = request_name.clone();
+    let decline_code = code.clone();
+    let phone_runtime = runtime.clone();
+    let phone_request = request.clone();
+    let phone_name = request_name.clone();
+    let phone_code = code.clone();
+    let join_runtime = runtime;
+    let join_request = request;
+    let join_name = request_name;
+    let join_code = code;
+    let join_impact = removes.clone();
+
+    view()
+        .gap_2()
+        .p_4()
+        .rounded(px(12.0))
+        .bg(rgb(0xf5f4f1))
+        .child(text(detail).font_weight(FontWeight::MEDIUM))
+        .child(
+            text(removes)
+                .text_sm()
+                .text_color(move || theme().muted_foreground),
+        )
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_2()
+                .child(action_button(
+                    "拒绝",
+                    "拒绝此手机配对请求",
+                    move || {
+                        confirm_pairing_decision(
+                            decline_runtime.clone(),
+                            notice,
+                            decline_request.clone(),
+                            PairingDecision::Decline,
+                            decline_name.clone(),
+                            decline_code.clone(),
+                            "拒绝这次手机配对？".into(),
+                        );
+                    },
+                ))
+                .child(if can_phone {
+                    action_button(
+                        "仅批准手机",
+                        "仅授权手机，不加入账户",
+                        move || {
+                            confirm_pairing_decision(
+                                phone_runtime.clone(),
+                                notice,
+                                phone_request.clone(),
+                                PairingDecision::PhoneOnly,
+                                phone_name.clone(),
+                                phone_code.clone(),
+                                "仅批准此手机？".into(),
+                            );
+                        },
+                    )
+                    .into_element()
+                } else {
+                    view().into_element()
+                })
+                .child(if can_join {
+                    action_button(
+                        "批准并加入当前账户",
+                        "批准设备并加入已登录账户",
+                        move || {
+                            confirm_pairing_decision(
+                                join_runtime.clone(),
+                                notice,
+                                join_request.clone(),
+                                PairingDecision::JoinAccount,
+                                join_name.clone(),
+                                join_code.clone(),
+                                join_impact.clone(),
+                            );
+                        },
+                    )
+                    .into_element()
+                } else {
+                    view().into_element()
+                }),
+        )
+}
+
+fn paired_device_card(
+    device: Value,
+    runtime: RemoteRuntime,
+    notice: Signal<String>,
+) -> impl IntoElement {
+    let name = device["name"].as_str().unwrap_or("已授权设备").to_owned();
+    let platform = device["platform"].as_str().unwrap_or("unknown").to_owned();
+    let source = device["source"].as_str().unwrap_or("local").to_owned();
+    let connected = device["connected"].as_bool().unwrap_or(false);
+    let key = device["key"].as_str().unwrap_or_default().to_owned();
+    let label = if connected {
+        "Host reports connected"
+    } else {
+        "Not connected"
+    };
+    let revoke_name = name.clone();
+    view()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .p_3()
+        .rounded(px(10.0))
+        .bg(rgb(0xf5f4f1))
+        .child(
+            view()
+                .gap_1()
+                .child(text(name).font_weight(FontWeight::MEDIUM))
+                .child(
+                    text(format!("{platform} · {source} · {label}"))
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground),
+                ),
+        )
+        .child(action_button(
+            "撤销",
+            "撤销此设备在本机 Host 的授权",
+            move || {
+                let runtime = runtime.clone();
+                let notice = notice;
+                let key = key.clone();
+                let name = revoke_name.clone();
+                spawn(async move {
+                    if let Ok(result) = alert_dialog()
+                        .title("撤销设备授权")
+                        .description(format!("确定撤销“{name}”在此 Host 的设备授权吗？"))
+                        .cancel("cancel", "取消")
+                        .action("revoke", "撤销授权")
+                        .show()
+                        .await
+                        && result.action.as_deref() == Some("revoke")
+                    {
+                        submit_remote(runtime, notice, RemoteOperation::RevokeDevice { key });
+                    }
+                });
+            },
+        ))
+}
+
+fn host_stop_available(host_online: bool, host_owned: bool) -> bool {
+    host_online && host_owned
+}
+
+fn host_bind_status_label(
+    host_online: bool,
+    host_owned: bool,
+    host_bind: Option<HostBind>,
+) -> &'static str {
+    match (host_online, host_owned, host_bind) {
+        (true, true, Some(HostBind::PhoneAllInterfaces)) => {
+            "Host 已连接 · 监听所有 IPv4 网络接口（本次运行）"
+        }
+        (true, true, Some(HostBind::Loopback)) => "Host 已连接 · 仅监听本机回环地址",
+        (false, true, Some(HostBind::PhoneAllInterfaces)) => {
+            "Host 尚未确认就绪 · 最近请求的监听范围为所有 IPv4 接口"
+        }
+        (false, true, Some(HostBind::Loopback)) => {
+            "Host 尚未确认就绪 · 最近请求的监听范围为本机回环地址"
+        }
+        _ => "Host 监听范围未知；可能由外部进程管理，NSH 不会修改它",
+    }
+}
+
+struct CloudStatusPageProps {
+    state: RemoteSnapshot,
+    host_online: bool,
+    host_owned: bool,
+    host_bind: Option<HostBind>,
+    local_runtime: Runtime,
+    host_notice: String,
+    notice: Signal<String>,
+    event_log: Vec<String>,
+}
+
+fn cloud_status_page(props: CloudStatusPageProps) -> impl IntoElement {
+    let CloudStatusPageProps {
+        state,
+        host_online,
+        host_owned,
+        host_bind,
+        local_runtime,
+        host_notice,
+        notice,
+        event_log,
+    } = props;
+    let runtime = local_runtime.remote().clone();
+    let cloud = state.cloud.clone();
+    let cloud_rows = if let Some(cloud) = cloud.as_ref() {
+        view()
+            .gap_1()
+            .child(cloud_status_row(
+                "Cloud Relay 启用",
+                status_text(Some(cloud.enabled)),
+            ))
+            .child(cloud_status_row(
+                "Relay 注册",
+                status_text(Some(cloud.registered)),
+            ))
+            .child(cloud_status_row(
+                "Host 到 Cloud 服务",
+                status_text(Some(cloud.connected)),
+            ))
+            .child(cloud_status_row(
+                "Host 保存了 Relay 凭据",
+                status_text(Some(cloud.token_set)),
+            ))
+            .child(cloud_status_row(
+                "关联账户",
+                if cloud.owner.is_some() {
+                    "已关联".into()
+                } else {
+                    "未关联".into()
+                },
+            ))
+            .child(cloud_status_row(
+                "Relay 地址",
+                cloud.url.clone().unwrap_or_else(|| "未配置".into()),
+            ))
+            .into_element()
+    } else {
+        text("尚无 Cloud 状态数据；确认本机 Host 已连接后刷新。")
+            .text_sm()
+            .into_element()
+    };
+    let cloud_toggle = if host_online {
+        if let Some(status) = cloud.as_ref() {
+            let enabled = status.enabled;
+            action_button(
+                if enabled {
+                    "关闭 Cloud Relay"
+                } else {
+                    "启用 Cloud Relay"
+                },
+                "更改本机 Host 的 Cloud Relay 启用状态",
+                {
+                    let runtime = runtime.clone();
+                    move || confirm_cloud_toggle(runtime.clone(), notice, !enabled)
+                },
+            )
+            .into_element()
+        } else {
+            disabled_control("Cloud 状态尚未读取").into_element()
+        }
+    } else {
+        disabled_control("Host 未连接").into_element()
+    };
+    let direct_access = match host_bind {
+        Some(HostBind::Loopback) if host_owned => {
+            let runtime = local_runtime.clone();
+            action_button(
+                "启用手机直连",
+                "确认后将 Host 绑定到所有 IPv4 网络接口",
+                move || {
+                    confirm_host_bind(runtime.clone(), notice, HostBind::PhoneAllInterfaces);
+                },
+            )
+            .into_element()
+        }
+        Some(HostBind::PhoneAllInterfaces) if host_owned => {
+            let runtime = local_runtime.clone();
+            action_button(
+                "关闭手机直连",
+                "将 Host 恢复为仅本机访问",
+                move || {
+                    confirm_host_bind(runtime.clone(), notice, HostBind::Loopback);
+                },
+            )
+            .into_element()
+        }
+        Some(HostBind::Loopback) => disabled_control("Host 仅监听本机").into_element(),
+        Some(HostBind::PhoneAllInterfaces) => {
+            disabled_control("Host 允许网络接口直连").into_element()
+        }
+        None => disabled_control("Host 由外部进程管理，NSH 不会重启或修改它").into_element(),
+    };
+    let direct_label = host_bind_status_label(host_online, host_owned, host_bind);
+    let claim = if state.account_phase == AccountPhase::SignedIn
+        && cloud.as_ref().is_some_and(|status| status.can_join_account)
+    {
+        if let Some(preview) = state.join_preview.clone() {
+            let detail = if preview.names.is_empty() {
+                "预览结果：没有已知手机将被移除。".to_owned()
+            } else {
+                format!("加入后将移除：{}", preview.names.join("、"))
+            };
+            let expected = preview.clone();
+            let runtime = runtime.clone();
+            view()
+                .gap_2()
+                .child(text(detail).text_sm().text_color(rgb(0x8a5c32)))
+                .child(action_button(
+                    "确认加入当前账户",
+                    "确认加入账户并按预览处理设备",
+                    move || {
+                        let runtime = runtime.clone();
+                        let expected = expected.clone();
+                        spawn(async move {
+                            if let Ok(result) = alert_dialog()
+                                .title("加入 Codync 账户")
+                                .description(format!(
+                                    "请再次核对：{}。官方 Host 会按照此预览处理已有手机设备。",
+                                    if expected.names.is_empty() {
+                                        "没有已知设备将被移除".to_owned()
+                                    } else {
+                                        expected.names.join("、")
+                                    }
+                                ))
+                                .cancel("cancel", "取消")
+                                .action("claim", "确认加入")
+                                .show()
+                                .await
+                                && result.action.as_deref() == Some("claim")
+                            {
+                                submit_remote(
+                                    runtime,
+                                    notice,
+                                    RemoteOperation::ClaimLocalHost { expected },
+                                );
+                            }
+                        });
+                    },
+                ))
+                .into_element()
+        } else {
+            let runtime = runtime.clone();
+            action_button(
+                "预览加入账户的设备影响",
+                "先读取加入账户会移除哪些手机",
+                move || {
+                    submit_remote(runtime.clone(), notice, RemoteOperation::PreviewJoin);
+                },
+            )
+            .into_element()
+        }
+    } else {
+        text(if state.account_phase != AccountPhase::SignedIn {
+            "先登录账户，Host 才能安全预览加入账户的影响。"
+        } else {
+            "当前 Host 状态不允许加入账户。"
+        })
+        .text_sm()
+        .text_color(move || theme().muted_foreground)
+        .into_element()
+    };
+    let computer_rows = state
+        .computers
+        .as_ref()
+        .and_then(|value| value["computers"].as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|value| {
+            Some(CloudComputerRow {
+                id: value["computerId"].as_str()?.to_owned(),
+                name: value["name"]
+                    .as_str()
+                    .unwrap_or("Codync computer")
+                    .to_owned(),
+                platform: value["platform"].as_str().unwrap_or("unknown").to_owned(),
+                sign_key: value["signKey"].as_str()?.to_owned(),
+                online: value["online"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect::<Vec<_>>();
+    let connected_id = state.connected_computer.clone();
+    let row_runtime = runtime.clone();
+    let rows = each(
+        move || computer_rows.clone(),
+        |computer: &CloudComputerRow| computer.id.clone(),
+        move |computer, _index| {
+            let row = computer.get_untracked();
+            let is_connected = connected_id.as_deref() == Some(row.id.as_str());
+            cloud_computer_card(row, row_runtime.clone(), notice, is_connected)
+        },
+    );
+    let computer_notice = if state.computers.is_none() {
+        "账户电脑尚未加载。登录后刷新设备目录。"
+    } else if state
+        .computers
+        .as_ref()
+        .and_then(|value| value["computers"].as_array())
+        .is_none_or(|items| items.is_empty())
+    {
+        "当前账户没有可连接的电脑。"
+    } else {
+        "电脑公钥来自已登录账户的 Cloud 列表；连接前仍会校验电脑 ID 与固定公钥一致。"
+    };
+    let channel_status = match (state.connected_computer.as_deref(), state.channel_route) {
+        (Some(_), Some(route)) => format!(
+            "已建立加密通道 · {}",
+            match route {
+                codync_nshm::remote::runtime::ChannelRoute::Direct => "Direct",
+                codync_nshm::remote::runtime::ChannelRoute::Relay => "Relay",
+            }
+        ),
+        _ if state.channel_needs_resync => "通道已断开；本机尚未完成远程数据补齐。".into(),
+        _ => "未连接远程电脑".into(),
+    };
+    let notice_text = notice.get();
+    let notice_element = if notice_text.is_empty() {
+        view().into_element()
+    } else {
+        text(notice_text)
+            .text_sm()
+            .text_color(rgb(0x8a5c32))
+            .into_element()
+    };
+    let host_notice_element = if host_notice.trim().is_empty() {
+        view().into_element()
+    } else {
+        text(host_notice)
+            .text_xs()
+            .text_color(rgb(0x8a5c32))
+            .into_element()
+    };
+    scroll().flex_1().p_6().child(
+        view()
+            .max_w(px(920.0))
+            .gap_4()
+            .child(text("Cloud / Relay 与加密通道").text_size(px(24.0)).font_weight(FontWeight::SEMIBOLD))
+            .child(text("Cloud 可达状态、配对授权和端到端通道分别显示；密钥不匹配或通道异常时不会降级到未验证连接。")
+                .text_sm().text_color(move || theme().muted_foreground))
+            .child(view().flex_row().flex_wrap().gap_2()
+                .child(action_button("刷新本机 Cloud 与设备", "查询官方 Host 的 Cloud、配对和设备状态", {
+                    let runtime = runtime.clone();
+                    move || submit_remote(runtime.clone(), notice, RemoteOperation::RefreshLocal)
+                }))
+                .child(action_button("刷新账户电脑", "刷新 Cloud 账户电脑目录", {
+                    let runtime = runtime.clone();
+                    move || submit_remote(runtime.clone(), notice, RemoteOperation::RefreshComputers)
+                }))
+                .child(cloud_toggle))
+            .child(view().gap_2().p_5().rounded(px(16.0)).border_1()
+                .border_color(rgb(0xe7e5df)).bg(rgb(0xffffff))
+                .child(text("本机 Host 与 Codync Cloud").font_weight(FontWeight::SEMIBOLD))
+                .child(cloud_rows)
+                .child(cloud_status_row("手机直连模式", direct_label.to_owned()))
+                .child(direct_access)
+                .child(host_notice_element)
+                .child(claim))
+            .child(view().gap_3().p_5().rounded(px(16.0)).border_1()
+                .border_color(rgb(0xe7e5df)).bg(rgb(0xffffff))
+                .child(view().flex_row().items_center().justify_between()
+                    .child(text("账户电脑 · 加密 Relay").font_weight(FontWeight::SEMIBOLD))
+                    .child(text(channel_status.clone()).text_xs().text_color(move || theme().muted_foreground)))
+                .child(text(computer_notice).text_sm().text_color(move || theme().muted_foreground))
+                .child(view().gap_2().child(rows))
+                .child(if state.connected_computer.is_some() {
+                    action_button("断开远程电脑", "关闭当前端到端加密通道", {
+                        let runtime = runtime.clone();
+                        move || submit_remote(runtime.clone(), notice, RemoteOperation::Disconnect)
+                    }).into_element()
+                } else { view().into_element() })
+                .child(if state.channel_needs_resync { text("断线不会重放请求；重连会从新握手返回的 Host revision 开始订阅后续事件，当前 NSH 尚未实现断线期间的事件补齐或完整聊天同步。")
+                    .text_xs().text_color(rgb(0x8a5c32)).into_element() } else { view().into_element() }))
+            .child(view().gap_2().p_5().rounded(px(16.0)).bg(rgb(0xf5f4f1))
+                .child(text("远程事件（仅显示事件类型）").font_weight(FontWeight::SEMIBOLD))
+                .child(text("当前切片不传输聊天历史、消息和附件，也不执行远程命令；事件载荷不会写入诊断日志。真实手机端到端仍未验收。")
+                    .text_xs().text_color(move || theme().muted_foreground))
+                .child(if event_log.is_empty() { text("连接后会订阅官方 Host 事件流；事件载荷不会写入诊断日志。").text_sm().text_color(move || theme().muted_foreground).into_element() } else {
+                    view().gap_1().children(event_log.into_iter().map(|line| text(line).text_xs().into_element())).into_element()
+                }))
+            .child(text(if host_online { "本机 Host 可用。账号、配对和 Cloud 状态来自官方 Rust Host；真实手机互通仍需实机验收。" } else { "本机 Host 当前未连接；远程电脑连接仍可在账户有效时单独工作。" })
+                .text_xs().text_color(rgb(0x8a5c32)))
+            .child(notice_element),
+    )
+}
+
+#[derive(Clone, PartialEq)]
+struct CloudComputerRow {
+    id: String,
+    name: String,
+    platform: String,
+    sign_key: String,
+    online: bool,
+}
+
+fn cloud_computer_card(
+    computer: CloudComputerRow,
+    runtime: RemoteRuntime,
+    notice: Signal<String>,
+    connected: bool,
+) -> impl IntoElement {
+    let id = computer.id.clone();
+    let sign_key = computer.sign_key.clone();
+    let label = format!(
+        "{} · {} · {}",
+        computer.name,
+        computer.platform,
+        if computer.online {
+            "Cloud 在线"
+        } else {
+            "Cloud 离线"
+        }
+    );
+    if connected {
+        view()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .p_3()
+            .rounded(px(10.0))
+            .bg(rgb(0xe8efe9))
+            .child(text(label).font_weight(FontWeight::MEDIUM))
+            .child(text("已连接").text_xs().font_weight(FontWeight::SEMIBOLD))
+            .into_element()
+    } else {
+        view()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .p_3()
+            .rounded(px(10.0))
+            .bg(rgb(0xf5f4f1))
+            .child(text(label).font_weight(FontWeight::MEDIUM))
+            .child(action_button(
+                "建立 / 重建加密通道",
+                "验证固定电脑公钥并连接加密 Relay",
+                move || {
+                    let computer = match PinnedComputer::new(&id, &sign_key) {
+                        Ok(computer) => computer,
+                        Err(_) => {
+                            notice.set("电脑公钥与其 ID 校验失败；已拒绝连接。".to_owned());
+                            return;
+                        }
+                    };
+                    submit_remote(
+                        runtime.clone(),
+                        notice,
+                        RemoteOperation::ConnectRelay { computer },
+                    );
+                },
+            ))
+            .into_element()
+    }
+}
+
+fn confirm_pairing_decision(
+    runtime: RemoteRuntime,
+    notice: Signal<String>,
+    request: PairingRequest,
+    decision: PairingDecision,
+    device: String,
+    code: String,
+    impact: String,
+) {
+    spawn(async move {
+        if let Ok(result) = alert_dialog()
+            .title("审核手机配对请求")
+            .description(format!(
+                "设备：{device}\n配对码：{code}\n{impact}\n请确认这正是你正在配对的手机。"
+            ))
+            .cancel("cancel", "返回检查")
+            .action("confirm", "确认")
+            .show()
+            .await
+            && result.action.as_deref() == Some("confirm")
+        {
+            submit_remote(
+                runtime,
+                notice,
+                RemoteOperation::DecidePairing {
+                    expected: request,
+                    decision,
+                },
+            );
+        }
+    });
+}
+
+fn confirm_clear_pairing_offer(runtime: RemoteRuntime, notice: Signal<String>) {
+    spawn(async move {
+        if let Ok(result) = alert_dialog()
+            .title("清除本机配对码显示？")
+            .description("这只会从此 NSH 界面移除二维码和短码，不会提前撤销 Host 端凭据；Host 端凭据仍按官方到期时间失效。")
+            .cancel("cancel", "保留")
+            .action("clear", "清除本机显示")
+            .show()
+            .await
+        {
+            if result.action.as_deref() == Some("clear") {
+                submit_remote(runtime, notice, RemoteOperation::ClearPairingOffer);
+            } else {
+                notice.set("已保留本机配对码显示；Host 端凭据未被修改。".into());
+            }
+        } else {
+            notice.set("无法显示确认对话框；本机配对码显示未清除。".into());
+        }
+    });
+}
+
+fn confirm_cloud_toggle(runtime: RemoteRuntime, notice: Signal<String>, enabled: bool) {
+    spawn(async move {
+        let action = if enabled { "启用" } else { "关闭" };
+        if let Ok(result) = alert_dialog()
+            .title(format!("{action} Codync Cloud Relay？"))
+            .description("这会更改官方 Host 的 Cloud 注册与 Relay 状态。确认只在当前 Host 页面执行；不会显示或更改保存的 Relay 凭据。")
+            .cancel("cancel", "取消")
+            .action("confirm", action)
+            .show()
+            .await
+            && result.action.as_deref() == Some("confirm")
+        {
+            submit_remote(runtime, notice, RemoteOperation::SetCloud { enabled });
+        }
+    });
+}
+
+fn confirm_host_bind(runtime: Runtime, notice: Signal<String>, bind: HostBind) {
+    let enabling = bind == HostBind::PhoneAllInterfaces;
+    let description = if enabling {
+        PHONE_ACCESS_CONFIRMATION.to_owned()
+    } else {
+        "将重启此客户端启动的 Host，并恢复为仅监听 127.0.0.1；已有任务可能中断。此设置仅对本次运行有效。".to_owned()
+    };
+    spawn(async move {
+        if let Ok(result) = alert_dialog()
+            .title(if enabling {
+                "启用手机直连？"
+            } else {
+                "关闭手机直连？"
+            })
+            .description(description)
+            .cancel("cancel", "取消")
+            .action("confirm", "确认并重启 Host")
+            .show()
+            .await
+        {
+            if result.action.as_deref() == Some("confirm") {
+                runtime.set_host_bind(bind);
+                notice.set(
+                    "手机直连监听设置已提交；若 Host 重启失败，侧栏会显示实际错误状态。".into(),
+                );
+            } else {
+                notice.set("已取消手机直连监听变更；Host 未因本次操作重启。".into());
+            }
+        } else {
+            notice.set("无法显示确认对话框；手机直连监听设置未更改。".into());
+        }
+    });
+}
+
+fn is_live_work_status(status: &str) -> bool {
+    matches!(status, "working" | "needsYou")
+}
+
+fn can_retry_work(status: &str, source_kind: Option<&str>) -> bool {
+    matches!(status, "failed" | "stopped") && source_kind != Some("request")
+}
+
+fn confirm_stop_work(runtime: Runtime, bot_id: String, task_id: String, title: String) {
+    spawn(async move {
+        if let Ok(result) = alert_dialog()
+            .title("停止线程任务")
+            .description(format!("确定停止“{title}”吗？正在运行的工作可能会中断。"))
+            .cancel("cancel", "取消")
+            .action("stop", "停止")
+            .show()
+            .await
+            && result.action.as_deref() == Some("stop")
+        {
+            runtime.api_action(
+                "stopWork",
+                json!({"botId": bot_id, "taskId": task_id}),
+                "停止线程",
+            );
+        }
+    });
+}
+
+fn confirm_delete_action(
+    runtime: Runtime,
+    page: &'static str,
+    method: &'static str,
+    body: Value,
+    label: &'static str,
+    description: String,
+) {
+    spawn(async move {
+        if let Ok(result) = alert_dialog()
+            .title("确认删除")
+            .description(description)
+            .cancel("cancel", "取消")
+            .action("delete", "删除")
+            .show()
+            .await
+            && result.action.as_deref() == Some("delete")
+        {
+            runtime.api_action(method, body, label);
+            runtime.load_page(page, json!({}));
+        }
+    });
+}
+
+fn submit_remote(runtime: RemoteRuntime, notice: Signal<String>, operation: RemoteOperation) {
+    match runtime.submit(operation) {
+        Ok(_) => notice.set("操作已提交给官方协议 worker。".to_owned()),
+        Err(error) => notice.set(error.to_string()),
+    }
+}
+
+fn remote_action_success(action: RemoteAction) -> &'static str {
+    match action {
+        RemoteAction::RefreshLocal => "已刷新本机 Host 状态。",
+        RemoteAction::PairingOffer => "Host 已生成短时配对凭据。",
+        RemoteAction::ClearPairingOffer => {
+            "配对码已从本机界面移除；Host 端凭据仍按其到期时间失效。"
+        }
+        RemoteAction::DecidePairing => "配对请求已处理。",
+        RemoteAction::RevokeDevice => "设备授权已撤销。",
+        RemoteAction::SetCloud => "Cloud Relay 设置已更新。",
+        RemoteAction::SetRelay => "Relay 地址设置已更新。",
+        RemoteAction::ConfigureAccount => "账户协议已配置。",
+        RemoteAction::RestoreAccount => "账户会话检查已完成。",
+        RemoteAction::BeginSignIn => "正在系统浏览器继续登录。",
+        RemoteAction::FinishSignIn => "浏览器回调已验证。",
+        RemoteAction::CancelSignIn => "登录尝试已取消。",
+        RemoteAction::SignOut => "已退出账户并撤销此安装的设备密钥。",
+        RemoteAction::RegisterDevice => "NSH 安装已提交设备登记。",
+        RemoteAction::RefreshComputers => "账户电脑目录已刷新。",
+        RemoteAction::PreviewJoin => "加入账户的设备影响预览已更新。",
+        RemoteAction::ClaimLocalHost => "本机 Host 已提交账户登记。",
+        RemoteAction::ConnectDirect | RemoteAction::ConnectRelay => "已完成远程加密握手。",
+        RemoteAction::Disconnect => "远程加密通道已断开。",
+        RemoteAction::ChannelCall => "远程操作已完成。",
+        RemoteAction::SubscribeEvents => "已订阅远程 Host 事件流。",
+    }
+}
+
+fn pairing_qr_svg(url: &str) -> Option<String> {
+    if url.len() > 4096 {
+        return None;
+    }
+    let qr = QrCode::encode_text(url, QrCodeEcc::Medium).ok()?;
+    let size = qr.size();
+    let border = 4;
+    let mut path = String::new();
+    for y in 0..size {
+        for x in 0..size {
+            if qr.get_module(x, y) {
+                use std::fmt::Write as _;
+                let _ = write!(path, "M{x},{y}h1v1h-1z");
+            }
+        }
+    }
+    Some(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-4 -4 {} {}\"><rect x=\"-4\" y=\"-4\" width=\"{}\" height=\"{}\" fill=\"white\"/><path d=\"{}\" fill=\"black\"/></svg>",
+        size + border * 2,
+        size + border * 2,
+        size + border * 2,
+        size + border * 2,
+        path,
+    ))
+}
+
+fn expiry_label(expires_at: i64) -> String {
+    let now = unix_now_ms();
+    let seconds = expires_at.saturating_sub(now).max(0) / 1000;
+    format!("剩余 {seconds} 秒")
+}
+
+fn pairing_offer_is_current_at(expires_at: i64, now_ms: i64) -> bool {
+    expires_at > now_ms
+}
+
+fn unix_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+fn account_config() -> Option<AccountConfig> {
+    let built: Value = serde_json::from_str(include_str!("../account-config.json")).ok()?;
+    let key = std::env::var("CODYNC_CLERK_PUBLISHABLE_KEY")
+        .ok()
+        .or_else(|| built["clerkPublishableKey"].as_str().map(str::to_owned))?;
+    let cloud = std::env::var("CODYNC_CLOUD_URL")
+        .ok()
+        .or_else(|| built["cloudURL"].as_str().map(str::to_owned))?;
+    AccountConfig::new(&key, &cloud, ACCOUNT_CALLBACK_URL, NSH_BUNDLE_ID).ok()
+}
+
+fn is_account_callback(url: &str) -> bool {
+    url.len() <= 4096
+        && (url == ACCOUNT_CALLBACK_URL
+            || url
+                .strip_prefix(ACCOUNT_CALLBACK_URL)
+                .is_some_and(|tail| tail.starts_with('?')))
+}
+
+fn cloud_status_row(label: &'static str, status: String) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .py_2()
+        .child(text(label).text_sm())
+        .child(text(status).text_sm().font_weight(FontWeight::MEDIUM))
+}
+
+fn status_text(value: Option<bool>) -> String {
+    match value {
+        Some(true) => "已启用".to_owned(),
+        Some(false) => "未启用".to_owned(),
+        None => "未知 / 尚未加载".to_owned(),
+    }
+}
+
+fn page_title(page: &str) -> &'static str {
+    match page {
+        "account" => "账户",
+        "phone-pairing" => "手机配对",
+        "bot-settings" => "Bot 设置",
+        "threads" => "线程",
+        "workflows" => "工作流",
+        "routines" => "例程",
+        "library" => "Library",
+        "usage" => "用量",
+        "computers" | "devices" => "电脑与设备",
+        "cloud" => "Cloud / Relay",
+        "network" => "网络",
+        "access" => "电脑访问权限",
+        "pairing" => "配对",
+        "screen" => "远程屏幕",
+        "voice" | "call" => "语音与通话",
+        "extensions" | "marketplace" | "skills" => "扩展",
+        "settings" => "设置",
+        "updates" => "更新",
+        _ => "Codync",
+    }
+}
+
+fn disabled_action_button(
+    label: impl Into<String>,
+    accessibility_label: impl Into<String>,
+    reason: &'static str,
+) -> impl IntoElement {
+    view()
+        .px_3()
+        .py_2()
+        .rounded(px(9.0))
+        .bg(rgb(0xf0efec))
+        .disabled(true)
+        .disabled_style(|style| style.opacity(0.5))
+        .tooltip(text(reason).text_xs().into_element())
+        .on_press(|| {})
+        .label(accessibility_label.into())
+        .child(text(label.into()).text_sm().text_color(rgb(0x817f79)))
+}
+
+fn guarded_action_button(
+    label: impl Into<String>,
+    accessibility_label: &'static str,
+    enabled: bool,
+    reason: &'static str,
+    action: impl Fn() + 'static,
+) -> impl IntoElement {
+    if enabled {
+        action_button(label, accessibility_label, action).into_element()
+    } else {
+        disabled_action_button(label, accessibility_label, reason).into_element()
+    }
+}
+
+fn action_button(
+    label: impl Into<String>,
+    accessibility_label: &'static str,
+    action: impl Fn() + 'static,
+) -> impl IntoElement {
+    view()
+        .px_3()
+        .py_2()
+        .rounded(px(9.0))
+        .bg(rgb(0xf1f0ed))
+        .active(|style| style.opacity(0.65))
+        .on_press(action)
+        .label(accessibility_label)
+        .child(
+            text(label.into())
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn external_host_stop_is_never_available_to_the_nsh_runtime() {
+        assert!(super::host_stop_available(true, true));
+        assert!(!super::host_stop_available(true, false));
+        assert!(!super::host_stop_available(false, true));
+        assert!(!super::host_stop_available(false, false));
+    }
+
+    #[test]
+    fn host_bind_label_does_not_claim_a_failed_start_is_listening() {
+        assert_eq!(
+            super::host_bind_status_label(false, true, Some(super::HostBind::PhoneAllInterfaces),),
+            "Host 尚未确认就绪 · 最近请求的监听范围为所有 IPv4 接口"
+        );
+        assert!(super::host_bind_status_label(false, false, None).contains("外部进程管理"));
+        assert!(
+            super::host_bind_status_label(true, true, Some(super::HostBind::Loopback))
+                .contains("仅监听本机回环地址")
+        );
+    }
+
+    #[test]
+    fn pairing_offer_expiry_uses_a_strict_deadline() {
+        assert!(super::pairing_offer_is_current_at(101, 100));
+        assert!(!super::pairing_offer_is_current_at(100, 100));
+        assert!(!super::pairing_offer_is_current_at(99, 100));
+    }
+
+    #[test]
+    fn desktop_root_is_registered_in_the_native_module() {
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.1.0");
+    }
+}

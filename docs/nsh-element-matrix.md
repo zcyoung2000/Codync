@@ -1,0 +1,69 @@
+# Codync NSH 逐元素行为矩阵（Element Behavior Matrix）
+
+> 基线对照：`official-electron/`（2.56.0, commit `4e24cd9faf3fdf8fffb6799e88dbc61d128b535b`）vs `nsh-client/src/lib.rs`。
+> 本文档独立跟踪**每个交互元素**的行为、状态、权限边界、副作用与测试证据；不允许仅凭“外观存在”认定对齐，未实现功能必须明确禁用并说明原因。
+
+## 1. 顶部窗口栏（WindowBar）与全局导航轨（NavRail）
+
+| 页面/区域 | 官方元素与源文件 | 官方触发行为与副作用 | NSH 控件与当前实现 | 权限 / 禁用 / 确认保护 | 测试与验证证据 | 差距 / 下一步 |
+|---|---|---|---|---|---|---|
+| WindowBar | `Back` (`WindowBar.tsx:27`) | 回退到上一访问页面/Bot（`travel(-1)`） | `‹` (`label:后退`, `nsh-client/src/lib.rs`)；操作 `visit_history`/`visit_index` | 无历史时禁用（`guarded_action_button`） | `cargo check/test`, `UiVisual.test.tsx` | 尚未记录同页内切换不同 Bot 的子历史 |
+| WindowBar | `Forward` (`WindowBar.tsx:28`) | 前进到下一访问页面/Bot（`travel(1)`） | `›` (`label:前进`) | 无前进历史时禁用 | `cargo check/test` | 同上 |
+| WindowBar | `Toggle Sidebar` (`WindowBar.tsx:29`) | 折叠/展开左侧列表栏（`setListHidden`） | `☰` (`label:切换侧边栏`)，切换 `sidebar_hidden` | 仅 `chat` 页显示 | `nsh-01-bots.png` 视觉确认 | Threads/Workflows 尚未接侧边栏折叠 |
+| NavRail | `Bots` (`NavRail.tsx:25`) | 切到 `bots` 页；重复点击可切换列表 | `rail_nav_button("B", "Bots")`；切到 `"chat"` 并重选当前 Bot | 始终可用 | `App.test.tsx`, `UiVisual.test.tsx` | 缺未读/审批红点与重复点击折叠 |
+| NavRail | `Threads` (`NavRail.tsx:26`) | 切到 `threads` 页并加载线程列表 | `rail_nav_button("T", "Threads")`；`push_page("threads")` + `load_page("threads")` | 始终可用；离线时显示 Host 提示 | `UiVisual.test.tsx` (`nsh-02-threads.png`) | 缺线程角标计数 |
+| NavRail | `Workflows` (`NavRail.tsx:27`) | 按 `hello.workflows` 能力显示/隐藏；切到 `workflows` | `rail_nav_button("W", "Workflows")`；`push_page("workflows")` + `load_page("workflows")` | 始终显示 | `UiVisual.test.tsx` (`nsh-03-workflows.png`) | 需按 Host 能力 gating 显示 |
+| NavRail | `Computers` (`NavRail.tsx:28`) | 切到 `SettingsView('computers')` | `rail_nav_button("C", "Computers")`；切到 `"computers"` 并刷新本地与账户电脑 | 始终可用；内部未迁移项禁用 | `App.test.tsx`, `UiVisual.test.tsx` (`nsh-07-computers.png`) | 缺 SSH profile 增删改与电脑移除二次确认弹窗 |
+| NavRail | `Network` (`NavRail.tsx:29`) | 切到 `SettingsView('network')` | `rail_nav_button("N", "Network")`；切到 `"network"` 并加载 `networkView` | 始终可用；离线时刷新禁用 | `App.test.tsx`, `UiVisual.test.tsx` (`nsh-08-network.png`) | 缺 `NetworkSetupSheet` 创建/加入/规则编辑 |
+| NavRail | `Extensions` (`NavRail.tsx:30`) | 切到 `MarketplaceView` | `disabled_rail_nav_button("E", "Extensions", ...)` | **明确禁用** | `App.test.tsx` 断言 `enabled === false` | 下一轮迁移 `MarketplaceView` |
+| NavRail | `Usage` (`NavRail.tsx:31`) | 切到 `SettingsView('usage')` | `disabled_rail_nav_button("U", "Usage", ...)` | **明确禁用** | `App.test.tsx` 断言 `enabled === false` | 下一轮迁移 `UsageLimits` |
+| NavRail | `Settings` (`NavRail.tsx:58`) | 切到 `SettingsView('general')` | `rail_nav_button("⚙", "Settings")`；切到 `"settings"` | 始终可用 | `App.test.tsx`, `UiVisual.test.tsx` (`nsh-09-settings.png`) | 缺 prefs 持久化与原生语音引擎 |
+| NavRail | `AccountButton` (`NavRail.tsx:67`) | 弹出账户头像菜单（登录/退出/删号） | `👤` (`label:Account`) 切换 `account_popover` | 按 `AccountPhase` 展示已登录/未登录/未初始化入口 | `App.test.tsx` 验证弹出 `查看账户状态` | 待补齐弹窗内直接触发 OAuth/退出/删号 |
+
+## 2. Bots 侧栏与空态 / 对话主区（ChatWindow / ChatView / Composer）
+
+| 页面/区域 | 官方元素与源文件 | 官方触发行为与副作用 | NSH 控件与当前实现 | 权限 / 禁用 / 确认保护 | 测试与验证证据 | 差距 / 下一步 |
+|---|---|---|---|---|---|---|
+| Bots 侧栏 | `＋` 新建 (`ChatWindow.tsx:524`) | 打开菜单：New bot / New group chat / Import bots | `＋` 按钮弹出 `alert_dialog` 输入名称并调用 `create_bot` | Host 离线时禁用（`label:创建 Bot（Host 未连接）`） | `App.test.tsx` 断言离线禁用 | 缺群聊、模板、导入和电脑选择器 |
+| Bots 侧栏 | Bot 行 (`BotRow.tsx`) | 点击选中 Bot 并加载对话；右键菜单 | `on_press` 调用 `runtime.select(bot_id)` | 仅 Host 在线有数据时显示 | `cargo check` | 缺右键菜单、拖拽排序、分组折叠、状态点 |
+| Bots 侧栏 | 刷新 / 启动 / 停止 Host | 刷新本地 Host 状态；启动/停止托管 Host | `↻` / `启动` / `停止` / `外部 Host`（禁用） | 仅 `host_owned && host_online` 允许停止 | `host_stop_available` 单测 | 对齐 `StartupRecovery` 卡片 |
+| Chat 空态 | `.empty-detail` (`ChatWindow.tsx:502`) | 无选中 Bot 时展示角色徽标、引导语、New bot 按钮 | 展示 `c/o/d` 徽标、Host 连接提示、禁用/可用 `新建 Bot`、离线时 `启动本机 Host` | Host 离线时 `新建 Bot` 禁用 | `nsh-01-bots.png` 视觉确认 | 真实 Host 在线有 Bot 时待截图验证 |
+| Chat 顶栏 | `线程` 按钮 | 打开当前 Bot/全局线程视图 | `push_page("threads")` + `load_page("threads")` | 始终可用 | `cargo check` | 本轮已修复此前未切页的 bug |
+| Chat 顶栏 | `详情` (`ChatView`) | 打开右侧 `DetailsPanel` | `详情` (`label:切换 Bot 详情面板`) 切换右侧 `details_panel`（Details/Computer/Library/Memory/Settings 5 标签） | 未选中 Bot 时显示提示；未迁移子能力（Memory 文件编辑、Terminal/Browser 分屏）明确禁用 | `App.test.tsx` 验证切换与标签、`cargo test` | 待补齐分屏多窗格、WorkTimeline 与 Artifact 预览 |
+| Chat 顶栏 | `Bot 设置` | 打开 `BotEditorView` sheet | 切到 `"bot-settings"` 页并回填字段 | 无选中 Bot 时点击无副作用 | `cargo check` | 需改为 Modal Sheet 并补全字段 |
+| Chat 顶栏 | `更早` | 向上分页加载历史消息 | `runtime.load_older()` | 无更多历史/离线时由 Host 忽略 | `cargo check` | 需改为滚动顶部自动加载或显式状态 |
+| Chat 消息区 | 审批 / Decision 卡 (`PermissionCard`, `DecisionCard`) | 批准/拒绝工具权限或选择 Decision 选项 | `render_message` 内置审批与选项按钮并提交 Host | 仅待处理状态可点 | `cargo test` | 缺 Markdown 富文本、Trace 折叠与附件预览 |
+| Composer | 输入框 / `＋` 附件 / `发送` | 回车或点击发送；系统文件选择器选附件（≤100MiB） | `input().on_submit` + `OpenDialog` + `send_with_files` | Host 离线时 `发送` 禁用 | `cargo test` | 仅选中 Bot 时渲染；缺语音听写、运行选项菜单 |
+
+## 3. 工作线程（Threads）与工作流（Workflows）
+
+| 页面/区域 | 官方元素与源文件 | 官方触发行为与副作用 | NSH 控件与当前实现 | 权限 / 禁用 / 确认保护 | 测试与验证证据 | 差距 / 下一步 |
+|---|---|---|---|---|---|---|
+| Threads | 创建线程输入框 + `新建` (`ThreadsPage.tsx`) | 选择 Bot/电脑并启动新线程 | 输入描述 + `新建`（仅选中可用 Bot 时启用） | Host 离线/无 Bot 时禁用 | `nsh-02-threads.png` | 缺 Bot 选择器、文件夹分组、搜索、排序 |
+| Threads | 线程列表行 / 详情操作 | 查看 transcript、停止、恢复、继续对话 | 选中行展示消息流与回复框；停止/删除带 `alert_dialog` 确认 | 运行中/离线状态按 Host 状态禁用 | `cargo test` | 缺工作树状态、附件预览与右栏联动 |
+| Workflows | `刷新` / 列表行操作 (`WorkflowsView.tsx`) | 刷新、运行、停止、删除工作流 | `刷新`、运行、停止、删除（带确认弹窗） | Host 离线或无权限时禁用 | `nsh-03-workflows.png` | 缺节点画布 `WorkflowCanvas`、HUD、运行历史 |
+| Workflows | `新建空白工作流` | 打开新建工作流流程 | `disabled_action_button("新建空白工作流", ...)` | **明确禁用**，防创建不可配置空记录 | `nsh-03-workflows.png` | 画布迁移后解锁 |
+
+## 4. 账户（Account）、手机配对（Phone Pairing）、Cloud / Relay
+
+| 页面/区域 | 官方元素与源文件 | 官方触发行为与副作用 | NSH 控件与当前实现 | 权限 / 禁用 / 确认保护 | 测试与验证证据 | 差距 / 下一步 |
+|---|---|---|---|---|---|---|
+| Account | Apple / Google / GitHub 登录 | 打开系统浏览器完成 Clerk OAuth 并通过 `dev.codync.desktop.nsh://callback` 回传 | `BeginSignIn(Provider)`；未配置时渲染 `disabled_control` | 未配置禁用；等待浏览器时显示 `取消登录` | `App.test.tsx`（未配置态）、`nsh-04-account.png`（已配置未登录态） | 真实 Clerk OAuth 端到端未实机验收 |
+| Account | 注册此 NSH 设备 / 刷新 / 退出并撤销 | 登记当前设备密钥 / 刷新电脑 / 撤销本地设备密钥 | `RegisterDevice` / `RefreshComputers` / `SignOut`（带确认弹窗） | 仅 `SignedIn` 显示；退出带破坏性确认 | `cargo test` | 需实机 Clerk + Keychain 验收 |
+| Phone Pairing | 生成一次性配对二维码 / 清除 | 调用 Host 生成配对 URL 与 6 位短码并渲染 SVG QR；支持清除本地显示 | `PairingOffer { short_code: true }` / `confirm_clear_pairing_offer` | Host 离线时禁用（`Host 未连接，暂不能生成配对码`）；过期自动隐藏 QR | `App.test.tsx`、`nsh-05-pairing.png` | 需真实 iPhone 扫码实机验收 |
+| Phone Pairing | 待批准请求（拒绝 / 仅批准手机 / 批准并加入账户） | 展示设备名、平台、6 位码、将移除的旧设备列表，二次确认后提交 Host | `confirm_pairing_decision` 带 `alert_dialog` 展示设备与移除清单 | `批准并加入当前账户` 需 `can_join && signed_in` | `cargo test` | 需真实 iPhone 配对审批验收 |
+| Phone Pairing | 已授权设备 -> `撤销` | 从 Host 撤销指定已授权手机 | `paired_device_card` -> `alert_dialog` 确认后 `RevokeDevice` | 破坏性操作二次确认 | `cargo test` | 需真实设备撤销验收 |
+| Cloud / Relay | 刷新 / 启用或关闭 Cloud Relay / 手机直连 | 切换 Host Cloud Relay 开关或切换 IPv4 监听范围（重启托管 Host） | `confirm_cloud_toggle` / `confirm_host_bind` | 外部 Host 禁用直连切换；直连与 Cloud 变更带确认 | `App.test.tsx`、`nsh-06-cloud-relay.png` | 需真实 Cloud Relay 互通验收 |
+| Cloud / Relay | 预览并加入当前账户 | 预览将移除的本地手机后认领 Host 到账户 | `PreviewJoin` -> 二次确认 `ClaimLocalHost` | 需 `SignedIn && can_join_account` | `cargo test` | 需真实账户合并验收 |
+| Cloud / Relay | 账户电脑列表 -> 连接 / 断开 | 校验证书公钥后建立 Direct/Relay 加密通道并订阅事件类型 | `ConnectDirect` / `ConnectRelay` / `Disconnect` | 公钥不匹配拒绝降级；不传输消息历史 | `App.test.tsx` | 断线补齐与远程消息同步待阶段二实现 |
+
+## 5. Computers、Network 与 Settings 子页
+
+| 页面/区域 | 官方元素与源文件 | 官方触发行为与副作用 | NSH 控件与当前实现 | 权限 / 禁用 / 确认保护 | 测试与验证证据 | 差距 / 下一步 |
+|---|---|---|---|---|---|---|
+| Computers | `刷新电脑与设备` (`ComputersView.tsx`) | 刷新本机 Host 与 Cloud 账户电脑 | 提交 `RefreshLocal` + `RefreshComputers` | 始终可用 | `App.test.tsx`, `nsh-07-computers.png` | 无 |
+| Computers | `This Mac` 直连/配对/设备撤销 | 切换直连绑定、跳往配对二维码、撤销授权设备 | `confirm_host_bind` / `on_open_pairing` / `paired_device_card` | 外部 Host 禁用直连；撤销与直连变更带确认 | `App.test.tsx`, `nsh-07-computers.png` | 缺 `McpAccessSection` / `ResetSection` |
+| Computers | `Over SSH` 添加按钮 | 打开 `SSHProfileEditor` sheet | `disabled_action_button("添加 SSH 电脑（尚未迁移）", ...)` | **明确禁用** | `App.test.tsx` 断言 `enabled === false` | 待迁移 SSH 配置文件管理 |
+| Network | `刷新网络` (`NetworkSection.tsx`) | 调用 `networkView` 读取本机网络与成员 | `load_page("network", {})` 并渲染网络卡片 | Host 离线时禁用 | `App.test.tsx`, `nsh-08-network.png` | 缺成员规则卡片编辑 |
+| Network | `创建网络` / `加入网络` | 打开 `NetworkSetupSheet` | `disabled_action_button` 明确禁用 | **明确禁用** | `App.test.tsx` 断言 `enabled === false` | 待迁移向导弹窗 |
+| Settings | 左侧栏 (`General` / `Voice chat` / `Computer access` / `Updates`) | 切换设置子页并按需向 Host 拉取状态 | `settings_tab` 切换 + `load_page("voice"/"access"/"updates")` | 离线时子页刷新按钮禁用 | `App.test.tsx`, `nsh-09-settings.png` | 缺 `prefs` 持久化与 `RuleSheet` |

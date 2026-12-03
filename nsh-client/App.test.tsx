@@ -1,0 +1,105 @@
+// NSH's headless runner exercises the Rust desktop root in this compatibility test.
+import { expect, open, test } from "nsh/test";
+
+test("account screen reports the isolated, unconfigured state without claiming a login", async () => {
+  const app = await open(".");
+  await app.press("账户");
+  const texts = app.texts();
+  expect(texts).toContain("登录状态");
+  expect(texts).toContain("未初始化");
+  expect(texts).toContain("Apple 登录（未配置）");
+});
+
+test("phone pairing screen reports the isolated Host as disconnected and shows no fake QR", async () => {
+  const app = await open(".");
+  await app.press("手机配对");
+  const texts = app.texts();
+  expect(texts).toContain("尚未生成配对码");
+  expect(texts).toContain("Host 未连接，暂不能生成配对码");
+  expect(texts).toContain("NSH 与真实 iPhone 的扫码、审批、密钥校验、加密请求、重连和撤销仍需实机验收；页面状态不会代替该验收。");
+  expect(texts).not.toContain("已配对");
+});
+
+test("cloud page exposes the unfinished sync boundary instead of claiming phone chat works", async () => {
+  const app = await open(".");
+  await app.press("Cloud / Relay");
+  const texts = app.texts();
+  expect(texts).toContain("未连接远程电脑");
+  expect(texts).toContain("Host 监听范围未知；可能由外部进程管理，NSH 不会修改它");
+  expect(texts).toContain("Cloud / Relay 与加密通道");
+  expect(texts).not.toContain("已建立加密通道");
+});
+
+test("unmigrated official navigation entries are disabled and explain their status", async () => {
+  const app = await open(".");
+  const disabledRoutes = ["Extensions", "Usage"];
+  for (const route of disabledRoutes) {
+    const selector = `label:${route}（尚未迁移，暂不可用）`;
+    expect(app.enabled(selector)).toBe(false);
+    await expect(() => app.press(selector)).rejects.toMatchObject({
+      code: "ERR_NSH_TEST_DISABLED",
+    });
+  }
+  expect(app.texts()).toContain("灰色入口暂不可用");
+  expect(app.texts()).toContain("BOTS");
+});
+
+test("computers, network, settings, details panel and account popover render migrated UI with honest disabled states", async () => {
+  const app = await open(".");
+
+  await app.press("Computers");
+  let texts = app.texts();
+  expect(texts).toContain("Computers & devices");
+  expect(texts).toContain("This Mac（本机 Host）");
+  expect(texts).toContain("Over SSH");
+  expect(texts).toContain("Codync Cloud");
+  expect(app.enabled("label:添加 SSH 电脑暂不可用")).toBe(false);
+
+  await app.press("Network");
+  texts = app.texts();
+  expect(texts).toContain("Network");
+  expect(texts).toContain("Connect your computers so bots on one can message bots on another.");
+  expect(app.enabled("label:创建网络暂不可用")).toBe(false);
+  expect(app.enabled("label:加入网络暂不可用")).toBe(false);
+
+  await app.press("Settings");
+  texts = app.texts();
+  expect(texts).toContain("Personal");
+  expect(texts).toContain("This Mac");
+  expect(texts).toContain("General");
+  expect(app.enabled("label:通用偏好设置暂不可修改")).toBe(false);
+
+  await app.press("label:设置:Voice chat");
+  expect(app.texts()).toContain("语音引擎与密钥");
+  await app.press("label:设置:Computer access");
+  expect(app.texts()).toContain("本机访问规则");
+  await app.press("label:设置:Updates");
+  expect(app.texts()).toContain("NSH 客户端版本");
+
+  await app.press("Bots");
+  await app.press("label:切换侧边栏");
+  await app.press("label:切换 Bot 详情面板");
+  texts = app.texts();
+  expect(texts).toContain("Details");
+  expect(texts).toContain("Library");
+  expect(texts).toContain("Memory");
+  expect(texts).toContain("请先选择一个 Bot 查看详情。");
+
+  await app.press("Account");
+  expect(app.texts()).toContain("查看账户状态");
+});
+
+test("renders the NSH desktop shell with the primary Bot roster and chat controls", async () => {
+  const app = await open(".");
+  const texts = app.texts();
+  expect(texts).toContain("Codync");
+  expect(texts).toContain("BOTS");
+  expect(texts).toContain("对话");
+  expect(texts).toContain("账户");
+  expect(texts).toContain("手机配对");
+  expect(texts).toContain("Cloud / Relay");
+  expect(texts).toContain("灰色入口暂不可用");
+  expect(app.enabled("label:创建 Bot（Host 未连接）")).toBe(false);
+  expect(app.count("text:＋")).toBeGreaterThan(0);
+  expect(texts).not.toContain("Count: 0");
+});

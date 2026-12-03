@@ -1,0 +1,9 @@
+{
+  "name": "Codync NSH",
+  "id": "dev.codync.desktop.nsh",
+  "version": "1.0.0",
+  "build": 1,
+  "rust": ".",
+  "root": "App",
+  "schemes": ["dev.codync.desktop.nsh"]
+}

@@ -1,0 +1,3 @@
+[workspace]
+members = ["nshm", "nsh-client"]
+resolver = "3"

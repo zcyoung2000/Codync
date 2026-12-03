@@ -1,0 +1,9 @@
+# Local builds / generated output
+/target/
+/.nsh/
+/nsh-client/.nsh/
+/nsh-client/target/
+/nshm/target/
+__pycache__/
+*.py[cod]
+/official-electron/
