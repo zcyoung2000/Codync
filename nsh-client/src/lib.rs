@@ -3,6 +3,8 @@ mod chat_chrome;
 mod chat_ui;
 mod local_files;
 mod pages;
+pub mod remote_chat;
+mod remote_chat_ui;
 use chat_ui::{bot_form, filtered_bots, fresh_bot, model_controls, native_menu, roster_preview};
 use nsh_base::MenuButtonItem;
 use pages::{
@@ -47,6 +49,32 @@ pub fn App() -> impl IntoElement {
     let remote_notice = signal(String::new());
     let browser_opening = signal(None::<u64>);
     let remote_event_log = signal(Vec::<String>::new());
+    let remote_chat_state = signal(remote_chat::RemoteChat::default());
+    let remote_chat_draft = signal(String::new());
+    let cloud_context = computed(move || {
+        snapshot.with(|s| {
+            (
+                s.remote.clone(),
+                s.online,
+                s.host_owned,
+                s.host_bind,
+                s.notice.clone(),
+            )
+        })
+    });
+    let pairing_refreshed = signal(std::time::Instant::now());
+    let automatic_pairing_refresh = signal(None::<u64>);
+    let pairing_context = computed(move || {
+        snapshot.with(|s| {
+            (
+                s.online,
+                s.remote.account_phase,
+                s.remote.pairing_offer.clone(),
+                s.remote.pairing_requests.clone(),
+                s.remote.devices.clone(),
+            )
+        })
+    });
     let draft = signal(String::new());
     let composer_height = signal(28.0_f32);
     let chat_scroll = element_ref();
@@ -270,21 +298,56 @@ pub fn App() -> impl IntoElement {
                 polling.api_action("markRead", json!({"botId":bot.id}), "标记已读");
             }
         }
+        if page.get_untracked() == "phone-pairing"
+            && next.online
+            && pairing_refreshed.get_untracked().elapsed() >= Duration::from_secs(2)
+            && !next
+                .remote
+                .pending
+                .values()
+                .any(|action| *action == RemoteAction::RefreshLocal)
+        {
+            pairing_refreshed.set(std::time::Instant::now());
+            if let Ok(id) = remote_poll.submit(RemoteOperation::RefreshLocal) {
+                automatic_pairing_refresh.set(Some(id));
+            }
+        }
         let replies = next.remote.replies.values().cloned().collect::<Vec<_>>();
         for reply in replies {
+            if automatic_pairing_refresh.get_untracked() == Some(reply.id) {
+                automatic_pairing_refresh.set(None);
+                if reply.succeeded {
+                    remote_poll.acknowledge(reply.id);
+                    continue;
+                }
+            }
+            if remote_chat_state.with_untracked(|state| state.owns(reply.id)) {
+                let mut state = remote_chat_state.get_untracked();
+                if let Some((bot, text)) = state.complete(&reply)
+                    && state.selected.as_deref() == Some(bot.as_str())
+                    && remote_chat_draft.get_untracked() == text
+                {
+                    remote_chat_draft.set(String::new());
+                }
+                remote_chat_state.set(state);
+                remote_poll.acknowledge(reply.id);
+                continue;
+            }
             if reply.succeeded {
                 if matches!(
                     reply.action,
                     RemoteAction::ConnectDirect | RemoteAction::ConnectRelay
-                ) {
-                    let since = reply
-                        .value
-                        .as_ref()
-                        .and_then(|value| value.get("rev"))
-                        .and_then(Value::as_i64)
-                        .filter(|rev| *rev >= 0)
-                        .unwrap_or(0);
-                    let _ = remote_poll.submit(RemoteOperation::SubscribeEvents { since });
+                ) && let Some(hello) = &reply.value
+                    && let Some(computer) = hello["computerId"].as_str()
+                    && remote_poll.snapshot().connected_computer.as_deref() == Some(computer)
+                {
+                    remote_chat_state.update(|state| state.begin(computer, hello));
+                    remote_chat_draft.set(String::new());
+                    remote_chat_ui::submit(
+                        &remote_poll,
+                        remote_chat_state,
+                        remote_chat::Call::Subscribe,
+                    );
                 }
                 remote_notice.set(remote_action_success(reply.action).to_owned());
             } else if let Some(error) = reply.error {
@@ -312,7 +375,10 @@ pub fn App() -> impl IntoElement {
         if let Some(through) = next.remote.channel_events.values().next_back() {
             let mut log = remote_event_log.get_untracked();
             for event in next.remote.channel_events.values() {
-                let kind = event.payload["type"].as_str().unwrap_or("event");
+                remote_chat_state.update(|state| {
+                    state.apply(&event.computer_id, &event.payload);
+                });
+                let kind = event.payload["ev"]["type"].as_str().unwrap_or("event");
                 log.push(format!("{} · {}", event.computer_id, kind));
             }
             if log.len() > 64 {
@@ -320,6 +386,17 @@ pub fn App() -> impl IntoElement {
             }
             remote_event_log.set(log);
             remote_poll.acknowledge_events(through.sequence);
+        }
+
+        if next.remote.account_phase != AccountPhase::SignedIn {
+            if remote_chat_state.with_untracked(|state| state.computer.is_some()) {
+                remote_chat_state.update(remote_chat::RemoteChat::clear);
+                remote_chat_draft.set(String::new());
+            }
+        } else if remote_chat_state.with_untracked(|state| {
+            state.computer != next.remote.connected_computer && state.connected
+        }) {
+            remote_chat_state.update(remote_chat::RemoteChat::disconnected);
         }
 
         let mut pending = Vec::new();
@@ -672,6 +749,22 @@ pub fn App() -> impl IntoElement {
                 )
                 .into_element();
             }
+            if page.get() == "remote-chat" {
+                return view()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(view().flex_row().p_3().child(action_button(
+                        "Cloud / Relay 与连接",
+                        "返回远程连接管理",
+                        move || push_page("cloud"),
+                    )))
+                    .child(remote_chat_ui::remote_view(
+                        remote_chat_state,
+                        remote_chat_draft,
+                        remote_runtime.clone(),
+                    ))
+                    .into_element();
+            }
             if page.get() == "account" {
                 return account_page(
                     snapshot.with(|state| state.remote.clone()),
@@ -681,8 +774,15 @@ pub fn App() -> impl IntoElement {
                 .into_element();
             }
             if page.get() == "phone-pairing" {
-                let (host_online, remote_state) =
-                    snapshot.with(|state| (state.online, state.remote.clone()));
+                let (host_online, account_phase, pairing_offer, pairing_requests, devices) =
+                    pairing_context.get();
+                let remote_state = RemoteSnapshot {
+                    account_phase,
+                    pairing_offer,
+                    pairing_requests,
+                    devices,
+                    ..RemoteSnapshot::default()
+                };
                 return pairing_page(
                     host_online,
                     remote_state,
@@ -692,16 +792,8 @@ pub fn App() -> impl IntoElement {
                 .into_element();
             }
             if page.get() == "cloud" {
-                let (remote_state, host_online, host_owned, host_bind, host_notice) = snapshot
-                    .with(|state| {
-                        (
-                            state.remote.clone(),
-                            state.online,
-                            state.host_owned,
-                            state.host_bind,
-                            state.notice.clone(),
-                        )
-                    });
+                let (remote_state, host_online, host_owned, host_bind, host_notice) =
+                    cloud_context.get();
                 return cloud_status_page(CloudStatusPageProps {
                     state: remote_state,
                     host_online,
@@ -711,6 +803,7 @@ pub fn App() -> impl IntoElement {
                     host_notice,
                     notice: remote_notice,
                     event_log: remote_event_log.get(),
+                    open_remote: Box::new(move || push_page("remote-chat")),
                 })
                 .into_element();
             }
@@ -3268,8 +3361,12 @@ pub fn App() -> impl IntoElement {
                                         move |id| match id {
                                             "refresh" => runtime.refresh(), "start" => runtime.start_host(),
                                             "stop" if snapshot.with(|state| state.online && state.host_owned) => runtime.stop_host(),
-                                            "pairing" => { push_page("phone-pairing"); let _ = runtime.remote().submit(RemoteOperation::RefreshLocal); },
-                                            "cloud" => { push_page("cloud"); let _ = runtime.remote().submit(RemoteOperation::RefreshLocal); let _ = runtime.remote().submit(RemoteOperation::RefreshComputers); },
+                                            "pairing" => { push_page("phone-pairing"); if snapshot.get_untracked().online { let _ = runtime.remote().submit(RemoteOperation::RefreshLocal); } },
+                                            "cloud" => {
+                                                push_page("cloud");
+                                                if snapshot.get_untracked().online { let _ = runtime.remote().submit(RemoteOperation::RefreshLocal); }
+                                                if runtime.remote().snapshot().account_phase == AccountPhase::SignedIn { let _ = runtime.remote().submit(RemoteOperation::RefreshComputers); }
+                                            },
                                             "account" => push_page("account"), "computers" => push_page("computers"), _ => (),
                                         }
                                     }))
@@ -5118,6 +5215,7 @@ struct CloudStatusPageProps {
     host_notice: String,
     notice: Signal<String>,
     event_log: Vec<String>,
+    open_remote: Box<dyn Fn()>,
 }
 
 fn cloud_status_page(props: CloudStatusPageProps) -> impl IntoElement {
@@ -5130,6 +5228,7 @@ fn cloud_status_page(props: CloudStatusPageProps) -> impl IntoElement {
         host_notice,
         notice,
         event_log,
+        open_remote,
     } = props;
     let runtime = local_runtime.remote().clone();
     let cloud = state.cloud.clone();
@@ -5367,6 +5466,7 @@ fn cloud_status_page(props: CloudStatusPageProps) -> impl IntoElement {
             .child(text("Cloud / Relay 与加密通道").text_size(px(24.0)).font_weight(FontWeight::SEMIBOLD))
             .child(text("Cloud 可达状态、配对授权和端到端通道分别显示；密钥不匹配或通道异常时不会降级到未验证连接。")
                 .text_sm().text_color(move || theme().muted_foreground))
+            .child(action_button("打开远程对话", "打开远程对话", open_remote))
             .child(view().flex_row().flex_wrap().gap_2()
                 .child(action_button("刷新本机 Cloud 与设备", "查询官方 Host 的 Cloud、配对和设备状态", {
                     let runtime = runtime.clone();
@@ -5398,11 +5498,11 @@ fn cloud_status_page(props: CloudStatusPageProps) -> impl IntoElement {
                         move || submit_remote(runtime.clone(), notice, RemoteOperation::Disconnect)
                     }).into_element()
                 } else { view().into_element() })
-                .child(if state.channel_needs_resync { text("断线不会重放请求；重连会从新握手返回的 Host revision 开始订阅后续事件，当前 NSH 尚未实现断线期间的事件补齐或完整聊天同步。")
+                .child(if state.channel_needs_resync { text("断线不会重放消息。显式重连将从零 revision 获取受限快照与 catch-up，完成前禁用远程发送；更早历史按所选 Bot 分页。")
                     .text_xs().text_color(rgb(0x8a5c32)).into_element() } else { view().into_element() }))
             .child(view().gap_2().p_5().rounded(px(16.0)).bg(rgb(0xf5f4f1))
                 .child(text("远程事件（仅显示事件类型）").font_weight(FontWeight::SEMIBOLD))
-                .child(text("当前切片不传输聊天历史、消息和附件，也不执行远程命令；事件载荷不会写入诊断日志。真实手机端到端仍未验收。")
+                .child(text("远程对话通过当前已验证加密通道接收消息、加载历史及发送文字；不使用本机 HTTP 回退，消息载荷不写入诊断日志。附件与真实手机端到端仍未验收。")
                     .text_xs().text_color(move || theme().muted_foreground))
                 .child(if event_log.is_empty() { text("连接后会订阅官方 Host 事件流；事件载荷不会写入诊断日志。").text_sm().text_color(move || theme().muted_foreground).into_element() } else {
                     view().gap_1().children(event_log.into_iter().map(|line| text(line).text_xs().into_element())).into_element()
@@ -5768,6 +5868,7 @@ fn page_title(page: &str) -> &'static str {
         "usage" => "用量",
         "computers" | "devices" => "电脑与设备",
         "cloud" => "Cloud / Relay",
+        "remote-chat" => "远程对话",
         "network" => "网络",
         "access" => "电脑访问权限",
         "pairing" => "配对",

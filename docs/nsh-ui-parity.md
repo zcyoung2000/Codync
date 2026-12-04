@@ -111,3 +111,7 @@ NSH 原生截图由隔离 `nsh test nsh-client/UiVisual.test.tsx --target macos`
 阶段划分用于长期跟踪，不阻止 Bot/聊天 UI 与功能交错交付；未验证项不记为整体完成。全量迁移仍按照 [`nsh-migration-inventory.md`](nsh-migration-inventory.md) 的每个官方文件及 [`nsh-migration-plan.md`](nsh-migration-plan.md) 的功能 ID 逐行展开验收，至少覆盖 WIN/NAV/BOT/CHAT/THREAD/WORK/EXT/ROUT/LIB/SETTINGS/SCREEN/ISLAND/TRAY/SYS/DATA/DIST。当前首批明确未完成项包括：完整 Chat Entry/流式处理、完整 Bot roster/editor/import/memory、Threads 搜索/过滤/详情、Workflows canvas/runs、Extensions 向导、Routines schedule/records、Library/artifacts、Settings/Access/Voice/Usage/Updates、SSH、Screen/Call/Island、tray、文件剪贴板/拖放/通知/更新、状态恢复/多平台安装。
 
 账户和手机安全验证按独立验收层次记录，不互相代替：隔离单测与临时 Host；macOS native UI 测试；开发 `.app` 签名/启动 smoke；真实 Clerk OAuth 与 Keychain 会话；真实 iPhone 扫码/审批/撤销；真实 Cloud Relay/端到端消息和断线恢复；正式 Developer ID 签名/公证/安装升级/卸载。后几类如缺凭据、设备、服务端 callback allowlist 或 Apple 签名环境，标为环境阻塞，不把前几类结果提升为真实设备通过。
+
+## 加密远程对话与配对轮询增量
+
+本批补齐真正的远程 Bot/历史初始回放、按认证电脑与连接世代隔离的加密文字/历史/停止、显式重连与不重放策略，以及配对请求自动刷新。新增 macOS native 配对发现/确认 + 真实隔离 Host/加密协议 peer/客户端镜像整合；另跑隔离私有 Relay。完整步骤、证据分层及仍缺的 Clerk/Keychain/真实手机/生产 Cloud 验收见 [专项记录](nsh-remote-access-validation.md)。native 测试截图为 SDK 进程内 render，不能当 WindowServer 实拍或官方同状态对照；没有相似度分数。系统 picker/general clipboard 启动审批仍未验收，未换通道或重试卡片。

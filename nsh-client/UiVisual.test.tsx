@@ -26,4 +26,7 @@ test("capture isolated NSH main routes for visual review", async () => {
     await app.screenshot(`.nsh/visual/${image}`);
   }
   expect(app.texts()).toContain("Cloud / Relay 与加密通道");
+  await app.press("打开远程对话");
+  expect(app.texts()).toContain("未连接；请先在 Cloud / Relay 选择电脑");
+  await app.screenshot(".nsh/visual/remote-conversation-offline.png");
 });

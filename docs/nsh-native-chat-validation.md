@@ -81,3 +81,7 @@ arm64 可执行文件 SHA-256：`eed9f120d9da594e3d77a8e31e5f7e5c9d81b66d3c9200d
 仍需：系统 picker/系统粘贴板实操、@ 补全键盘操作、完整 Bot 编辑字段/模板库、真实模型多 Agent/审批、活跃群未读处理及更多 Entry/大历史压力。Workflows/SSH 本批未扩展。
 
 账号/设备下一步的具体前置条件：允许隔离原生工作台；可用的 Clerk 测试登录与允许 `dev.codync.desktop.nsh://callback` 的回调配置；用户在系统浏览器自行完成认证；只操作测试会话的 Keychain 登记/撤销；一台可运行客户端并确认扫码/六位码的真实 iPhone；用户明确允许隔离测试 Host 的 LAN 或测试 Cloud/Relay 路径。不得改生产 Host 绑定、读取生产 Keychain/会话、虚构设备或把内存协议测试当手机互通。**这些真实 Clerk/Keychain/iPhone/Cloud/Relay/手机消息验收仍未完成。**
+
+## 加密远程对话与配对轮询增量
+
+本批补齐真正的远程 Bot/历史初始回放、按认证电脑与连接世代隔离的加密文字/历史/停止、显式重连与不重放策略，以及配对请求自动刷新。新增 macOS native 配对发现/确认 + 真实隔离 Host/加密协议 peer/客户端镜像整合；另跑隔离私有 Relay。完整步骤、证据分层及仍缺的 Clerk/Keychain/真实手机/生产 Cloud 验收见 [专项记录](nsh-remote-access-validation.md)。native 测试截图为 SDK 进程内 render，不能当 WindowServer 实拍或官方同状态对照；没有相似度分数。系统 picker/general clipboard 启动审批仍未验收，未换通道或重试卡片。

@@ -2492,7 +2492,9 @@ dependencies = [
  "nsh-platform-macos",
  "nsh-platform-windows",
  "qrcodegen",
+ "reqwest",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

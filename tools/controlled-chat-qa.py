@@ -105,7 +105,7 @@ def agent():
                 chat(scene['reply'])
                 emit({'jsonrpc': '2.0', 'id': ident, 'result': {'stopReason': 'end_turn'}})
                 return
-            markers = re.findall(r'NSH_(?:LONG|QUEUED|APPROVE|DENY|MODEL)[A-Z0-9_]*', text)
+            markers = re.findall(r'NSH_(?:LONG|QUEUED|APPROVE|DENY|MODEL|REMOTE)[A-Z0-9_]*', text)
             marker = markers[-1] if markers else 'NSH_MODEL'
             record('prompt', marker=marker, model=session['model'], thinking=session['thinking'])
             for index in range(24 if marker.startswith('NSH_LONG') else 2):
