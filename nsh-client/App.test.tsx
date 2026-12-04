@@ -130,8 +130,10 @@ test("renders the NSH desktop shell with the primary Bot roster and chat control
   const app = await open(".", { platform: "macos", width: 1200, height: 800 });
   const texts = app.texts();
   expect(texts).toContain("Codync");
-  expect(texts).toContain("BOTS");
-  expect(app.shows("搜索 Bot")).toBe(true);
+  expect(texts).toContain("对话");
+  expect(app.shows("label:展开 Bot 搜索")).toBe(true);
+  await app.press("label:展开 Bot 搜索");
+  expect(app.shows("label:搜索 Bot")).toBe(true);
   expect(texts).not.toContain("账号与设备");
   await app.press("新建 Bot 或群聊");
   const menu = app.menu() ?? [];

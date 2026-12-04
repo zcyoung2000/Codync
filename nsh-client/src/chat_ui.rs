@@ -16,7 +16,12 @@ pub fn native_menu(
         .px_2()
         .py_1()
         .rounded(px(7.0))
-        .child(text(label.into()).text_sm())
+        .child(
+            text(label.into())
+                .text_size(px(12.0))
+                .max_w(px(260.0))
+                .truncate(),
+        )
 }
 
 pub fn reactive_menu(

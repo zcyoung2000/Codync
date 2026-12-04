@@ -24,7 +24,7 @@ test("isolated official Host: roster, reply, drafts, models, create, group, edit
   expect(app.enabled("label:发送消息")).toBe(false);
   await app.press("label:预览图片附件");
   await app.waitFor("label:图片附件预览", { timeout: 15000 });
-  await capture(".nsh/visual/native-chat-connected.png");
+  await capture(".nsh/visual/protocol-fixture-attachment.png");
   const nodes: any[] = [];
   const walk = (node: any) => { if (!node) return; nodes.push(node); for (const child of node.children ?? []) walk(child); };
   walk(app.accessibility());
@@ -65,6 +65,8 @@ test("isolated official Host: roster, reply, drafts, models, create, group, edit
   await app.press("label:选择成员:UI Created QA");
   await app.press("label:保存 Bot 表单");
   await app.waitFor("label:选择 Bot:UI Group QA", { timeout: 15000 });
+  await app.waitFor("text:使用成员的 Agent 与模型", { timeout: 15000 });
+  expect(app.shows("label:Agent 与模型设置")).toBe(false);
   await app.press("label:聊天操作");
   await choose("编辑 Bot");
   await app.waitFor("label:名称");
@@ -100,6 +102,7 @@ test("isolated official Host: roster, reply, drafts, models, create, group, edit
   expect(app.shows("text:QA")).toBe(true);
   await app.press("label:切换分组:QA");
   expect(app.shows("label:选择 Bot:UI Edited QA")).toBe(false);
+  await app.press("label:展开 Bot 搜索");
   await app.type("label:搜索 Bot", "UI Edited QA");
   expect(app.shows("label:选择 Bot:UI Edited QA")).toBe(true);
   await app.clear("label:搜索 Bot");

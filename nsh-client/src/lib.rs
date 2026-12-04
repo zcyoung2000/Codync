@@ -1,4 +1,5 @@
 mod bot_template;
+mod chat_chrome;
 mod chat_ui;
 mod pages;
 use chat_ui::{bot_form, filtered_bots, fresh_bot, model_controls, native_menu, roster_preview};
@@ -46,7 +47,7 @@ pub fn App() -> impl IntoElement {
     let browser_opening = signal(None::<u64>);
     let remote_event_log = signal(Vec::<String>::new());
     let draft = signal(String::new());
-    let composer_height = signal(36.0_f32);
+    let composer_height = signal(28.0_f32);
     let chat_scroll = element_ref();
     let follow_chat = signal(true);
     let last_mark_read = signal(None::<(String, i64)>);
@@ -59,6 +60,7 @@ pub fn App() -> impl IntoElement {
         toast_deadline.set(Some(std::time::Instant::now() + Duration::from_secs(5)));
     };
     let roster_query = signal(String::new());
+    let roster_search_open = signal(false);
     let roster_filter = signal("all".to_owned());
     let bot_form_draft = signal(fresh_bot());
     let reply_quote = signal(None::<Value>);
@@ -188,6 +190,15 @@ pub fn App() -> impl IntoElement {
             toast_deadline.set(None);
         }
         let message_changed = state.with_untracked(|previous| previous.messages != next.messages);
+        let preview_changed = state.with_untracked(|previous| {
+            let prefix = format!(
+                "preview:{}:",
+                next.selected_bot.as_deref().unwrap_or_default()
+            );
+            next.page_data.iter().any(|(key, value)| {
+                key.starts_with(&prefix) && previous.page_data.get(key) != Some(value)
+            })
+        });
         let previous_bot = state.get_untracked().selected_bot;
         let changed_bot = previous_bot != next.selected_bot;
         if changed_bot {
@@ -236,7 +247,7 @@ pub fn App() -> impl IntoElement {
         }
         if state.get_untracked() != next {
             state.set(next.clone());
-            if message_changed && follow_chat.get_untracked() {
+            if (message_changed || preview_changed) && follow_chat.get_untracked() {
                 chat_scroll.scroll_to_end(false);
             }
         }
@@ -464,23 +475,42 @@ pub fn App() -> impl IntoElement {
                 let selected = move || {
                     snapshot.with(|state| state.selected_bot.as_deref() == Some(bot_id().as_str()))
                 };
+                let avatar_spec = computed(move || {
+                    bot.with(|value| {
+                        (
+                            value.config["avatarColor"]
+                                .as_str()
+                                .unwrap_or("green")
+                                .to_owned(),
+                            value.config["avatarShape"]
+                                .as_str()
+                                .unwrap_or("squircle")
+                                .to_owned(),
+                            value.config["kind"] == "group",
+                        )
+                    })
+                });
                 let row = view()
                     .flex_row()
                     .items_center()
-                    .gap_2()
+                    .gap(px(10.0))
                     .px_2()
-                    .py_2()
-                    .rounded(px(8.0))
-                    .bg(rgb(0xfaf9f6))
-                    .style_when(selected, |style| style.bg(rgb(0xe9e8e5)))
+                    .py(px(9.0))
+                    .rounded(px(12.0))
+                    .bg(rgb(0xf6f6f6))
+                    .hover(|style| style.bg(rgb(0xeeeeee)))
+                    .style_when(selected, |style| style.bg(rgb(0xeaeaea)))
                     .label(move || bot.with(|value| format!("选择 Bot:{}", value.name)))
                     .on_press(move || runtime.select(bot.get_untracked().id.clone()))
                     .child(
                         view()
                             .w(px(30.0))
                             .h(px(30.0))
-                            .rounded(px(10.0))
                             .relative()
+                            .child(dynamic(move || {
+                                let (color, shape, group) = avatar_spec.get();
+                                chat_chrome::avatar(&color, &shape, group, 30.0)
+                            }))
                             .child(
                                 view()
                                     .absolute()
@@ -491,22 +521,13 @@ pub fn App() -> impl IntoElement {
                                     .rounded(px(3.0))
                                     .bg(move || {
                                         bot.with(|value| match value.status.as_str() {
-                                            "error" | "failed" => rgb(0xc35b4a),
-                                            "working" | "thinking" | "running" => rgb(0xc99532),
+                                            "error" | "failed" => rgb(0xc4503e),
+                                            "working" | "thinking" | "running" | "needsInput" => {
+                                                rgb(0xf0a030)
+                                            }
                                             _ => rgb(0x709a7b),
                                         })
                                     }),
-                            )
-                            .bg(rgb(0xdde8df))
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                text(move || {
-                                    bot.with(|value| {
-                                        value.name.chars().next().unwrap_or('C').to_string()
-                                    })
-                                })
-                                .font_weight(FontWeight::SEMIBOLD),
                             ),
                     )
                     .child(
@@ -516,8 +537,8 @@ pub fn App() -> impl IntoElement {
                             .child(
                                 text(move || bot.with(|value| value.name.clone()))
                                     .truncate()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD),
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::MEDIUM),
                             )
                             .child(
                                 text(move || bot.with(roster_preview))
@@ -2516,7 +2537,7 @@ pub fn App() -> impl IntoElement {
                 })
                 .flex_1()
                 .min_h(px(0.0))
-                .max_w(px(900.0))
+                .max_w(px(820.0))
                 .w_full()
                 .child(view().flex_col().gap_2().p_4().child(message_rows));
             let composer_draft = draft;
@@ -2632,7 +2653,7 @@ pub fn App() -> impl IntoElement {
             let model_data = computed(move || {
                 snapshot.with(|state| {
                 let config = state.bots.iter().find(|bot| Some(&bot.id) == state.selected_bot.as_ref()).map(|bot| &bot.config);
-                let config = config.map(|config| json!({"id":config["id"], "backend":config["backend"], "loginProfile":config["loginProfile"], "model":config["model"], "modelOptions":config["modelOptions"]})).unwrap_or_default();
+                let config = config.map(|config| json!({"id":config["id"], "kind":config["kind"], "backend":config["backend"], "loginProfile":config["loginProfile"], "model":config["model"], "modelOptions":config["modelOptions"]})).unwrap_or_default();
                 (config, state.page_data.get("agentModels").cloned().unwrap_or_default())
             })
             });
@@ -2651,14 +2672,18 @@ pub fn App() -> impl IntoElement {
                 .map(|bot| bot.id.clone())
                 .unwrap_or_default();
             let mut composer = view()
+                .label("聊天输入区")
                 .flex_col()
                 .flex_shrink_0()
-                .gap_2()
-                .m_3()
-                .p_3()
+                .gap(px(4.0))
+                .mt(px(8.0))
+                .mb(px(14.0))
+                .px(px(10.0))
+                .pt(px(10.0))
+                .pb(px(8.0))
                 .border_1()
-                .rounded(px(14.0))
-                .border_color(rgb(0xdedfdc));
+                .rounded(px(20.0))
+                .border_color(rgb(0xdedede));
             if let Some(quote) = reply_quote.get() {
                 composer = composer.child(
                     view()
@@ -2698,30 +2723,40 @@ pub fn App() -> impl IntoElement {
                             }
                         })
                         .on_content_size_change(move |size: &nsh_core::Size<nsh_core::Points>| {
-                            composer_height.set((size.height.0 + 16.0).clamp(36.0, 164.0));
+                            composer_height.set((size.height.0 + 10.0).clamp(28.0, 150.0));
+                            if follow_chat.get_untracked() {
+                                chat_scroll.scroll_to_end(false);
+                            }
                         })
                         .h(move || px(composer_height.get()))
-                        .max_h(px(164.0))
+                        .max_h(px(150.0))
                         .w_full()
+                        .text_size(px(13.0))
                         .px_1()
-                        .py_2(),
+                        .py(px(5.0)),
                 )
                 .child(
                     view()
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(guarded_action_button(
-                            "＋",
+                        .child(chat_chrome::icon_button(
+                            "plus",
                             "添加附件",
                             chat_host_online,
-                            "Host 未连接",
                             attach_files,
                         ))
+                        .child(view().flex_1())
                         .child(dynamic({
                             let runtime = page_runtime.clone();
                             move || {
                                 let (config, raw) = model_data.get();
+                                if config["kind"] == "group" {
+                                    return text("使用成员的 Agent 与模型")
+                                        .text_size(px(12.0))
+                                        .text_color(move || theme().muted_foreground)
+                                        .into_element();
+                                }
                                 model_controls(
                                     config,
                                     raw,
@@ -2729,9 +2764,9 @@ pub fn App() -> impl IntoElement {
                                     chat_host_online,
                                     open_bot_settings,
                                 )
+                                .into_element()
                             }
                         }))
-                        .child(view().flex_1())
                         .child(
                             text(move || {
                                 if !chat_host_online {
@@ -2739,7 +2774,7 @@ pub fn App() -> impl IntoElement {
                                 } else if working.get() {
                                     "运行中 · 可排队"
                                 } else {
-                                    "Return 换行"
+                                    ""
                                 }
                             })
                             .text_xs()
@@ -2753,20 +2788,18 @@ pub fn App() -> impl IntoElement {
                                 && draft.get().trim().is_empty()
                                 && attachments.get().is_empty()
                             {
-                                guarded_action_button(
-                                    "■",
+                                chat_chrome::icon_button(
+                                    "stop",
                                     "停止 Bot",
                                     chat_host_online,
-                                    "Host 未连接",
                                     move || controls_runtime.stop_bot(owner.clone()),
                                 )
                                 .into_element()
                             } else {
-                                guarded_action_button(
-                                    "↑",
+                                chat_chrome::icon_button(
+                                    "up",
                                     "发送消息",
                                     send_enabled(),
-                                    "消息为空、发送中或 Host 未连接",
                                     move || send_message(),
                                 )
                                 .into_element()
@@ -2786,17 +2819,91 @@ pub fn App() -> impl IntoElement {
                 .items_center()
                 .w_full()
                 .child(messages)
-                .child(composer.max_w(px(900.0)).w_full())
+                .child(
+                    view()
+                        .max_w(px(820.0))
+                        .w_full()
+                        .px(px(14.0))
+                        .child(composer.w_full()),
+                )
                 .into_element()
         });
+        let title_avatar = computed(move || {
+            snapshot.with(|state| {
+                state
+                    .selected_bot
+                    .as_deref()
+                    .and_then(|id| state.bots.iter().find(|bot| bot.id == id))
+                    .map(|bot| {
+                        (
+                            bot.config["avatarColor"]
+                                .as_str()
+                                .unwrap_or("green")
+                                .to_owned(),
+                            bot.config["avatarShape"]
+                                .as_str()
+                                .unwrap_or("squircle")
+                                .to_owned(),
+                            bot.config["kind"] == "group",
+                        )
+                    })
+                    .unwrap_or_else(|| ("green".into(), "squircle".into(), false))
+            })
+        });
+        let chat_toolbar = view().h(px(36.0)).flex_shrink_0().flex_row().items_center().gap_2().px_1()
+                                        .child(dynamic(move || { let (color, shape, group) = title_avatar.get(); chat_chrome::avatar(&color, &shape, group, 20.0) }))
+                                        .child(text(move || snapshot.with(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).map(|bot| bot.name.clone()).unwrap_or_else(|| "Codync".into()))).label(move || snapshot.with(|state| format!("当前 Bot:{}", state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).map(|bot| bot.name.as_str()).unwrap_or("Codync")))).text_size(px(13.0)).font_weight(FontWeight::MEDIUM).truncate().max_w(px(240.0)))
+                                        .child(view().flex_row().items_center().gap_2()
+                                            .child(chat_chrome::icon_button("details", "切换 Bot 详情面板", true, move || { trace_drawer_open.set(false); details_open.set(!details_open.get_untracked()); }))
+                                            .child(chat_ui::reactive_menu("•••", "聊天操作", move || vec![
+                                                MenuButtonItem::new("settings", "编辑 Bot").disabled(snapshot.with(|state| state.selected_bot.is_none())),
+                                                MenuButtonItem::new("template", "以此 Bot 为模板新建").disabled(snapshot.with(|state| state.selected_bot.is_none())),
+                                                MenuButtonItem::new("export-template", "导出 Bot 模板…").disabled(snapshot.with(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).is_none_or(|bot| bot.config["kind"] == "group"))),
+                                                MenuButtonItem::new("threads", "工作线程"), MenuButtonItem::new("trace", "执行记录 / Trace"),
+                                                MenuButtonItem::new("older", "加载更早消息").disabled(!snapshot.with(|state| state.online && state.selected_bot.is_some())),
+                                            ], {
+                                                let runtime = sender.clone();
+                                                move |id| match id {
+                                                    "settings" => {
+                                                        let group = snapshot.with(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).filter(|bot| bot.config["kind"] == "group").map(|bot| bot.config.clone()));
+                                                        if let Some(group) = group { bot_form_draft.set(group); push_page("bot-form"); } else { open_bot_settings(); }
+                                                    },
+                                                    "template" => {
+                                                        if let Some(mut config) = snapshot.with(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).map(|bot| bot.config.clone())) {
+                                                            let managed_workspace = config["managedWorkspace"] == true;
+                                                            config.as_object_mut().unwrap().retain(|key, _| chat_ui::TEMPLATE_FIELDS.contains(&key.as_str()));
+                                                            if managed_workspace { config["cwd"] = json!(""); }
+                                                            config["name"] = json!(format!("{} 副本", config["name"].as_str().unwrap_or("Bot")));
+                                                            bot_form_draft.set(config); push_page("bot-form");
+                                                        }
+                                                    },
+                                                    "export-template" => {
+                                                        if let Some(config) = snapshot.with_untracked(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).map(|bot| bot.config.clone())) {
+                                                            spawn(async move {
+                                                                let name = config["name"].as_str().unwrap_or("Bot").replace(['/', ':'], "-");
+                                                                if let Ok(Some(path)) = pick_save_path(SaveDialog::new().file_name(format!("{name}.json")).button_label("导出模板")).await {
+                                                                    match bot_template::write(&path, &config) {
+                                                                        Ok(()) => show_notice("Bot 模板已导出；不含对话、登录身份或运行状态。".into()),
+                                                                        Err(error) => show_notice(error),
+                                                                    }
+                                                                }
+                                                            });
+                                                        }
+                                                    },
+                                                    "threads" => { push_page("threads"); runtime.load_page("threads", json!({"before":null})); },
+                                                    "trace" => { details_open.set(false); trace_drawer_open.set(true); },
+                                                    "older" => runtime.load_older(), _ => (),
+                                                }
+                                            })))
+                                        .style_when(move || page.get() != "chat", |style| style.hidden());
         view()
             .flex_1()
             .flex_col()
-            .bg(move || theme().background)
+            .bg(rgb(0xebebeb))
             .text_color(move || theme().foreground)
             .child(
                 view()
-                    .h(px(46.0))
+                    .h(px(46.0)).label("窗口工具栏")
                     .flex_shrink_0()
                     .flex_row()
                     .items_center()
@@ -2805,13 +2912,15 @@ pub fn App() -> impl IntoElement {
                     .border_b_1()
                     .border_color(rgb(0xe9e7e2))
                     .child(navigation_controls(visit_history, visit_index, page, sidebar_hidden))
+                    .child(chat_chrome::icon_button("search", "打开全局搜索面板", true, move || search_open.set(!search_open.get_untracked())))
                     .child(
                         text(move || page_title(&page.get()).to_owned())
-                            .text_sm()
-                            .text_color(move || theme().muted_foreground),
+                            .text_size(px(13.0))
+                            .text_color(move || theme().muted_foreground)
+                            .style_when(move || page.get() == "chat", |style| style.hidden()),
                     )
                     .child(view().flex_1())
-                    .style_when(move || page.get() == "chat", |style| style.hidden()),
+                    .child(chat_toolbar),
             )
             .child(dynamic({
                 let search_rt = runtime.clone();
@@ -2949,14 +3058,13 @@ pub fn App() -> impl IntoElement {
                     .text_color(move || theme().foreground)
                     .child(
                         view()
-                            .w(px(64.0))
+                            .w(px(64.0)).label("导航轨")
                             .flex_shrink_0()
                             .flex_col()
                             .items_center()
                             .gap_1()
                             .py_2()
-                            .bg(rgb(0xf8f8f6))
-                            .child(action_button("⌕", "打开全局搜索面板", move || search_open.set(!search_open.get_untracked())))
+                            .bg(rgb(0xebebeb))
                             .child(rail_nav_button(
                                 "B",
                                 "Bots",
@@ -3055,9 +3163,7 @@ pub fn App() -> impl IntoElement {
                                 move || page.get() == "settings",
                                 move || push_page("settings"),
                             ))
-                            .child(action_button("👤", "Account", move || {
-                                account_menu_open.set(!account_menu_open.get_untracked());
-                            })),
+                            .child(rail_nav_button("A", "Account", move || account_menu_open.get(), move || { account_menu_open.set(!account_menu_open.get_untracked()); })),
                     )
                     .child(
                         view()
@@ -3072,16 +3178,13 @@ pub fn App() -> impl IntoElement {
                             .bg(move || theme().background)
                             .child(
                                 view()
-                                    .w(px(264.0))
+                                    .w(px(264.0)).label("Bot侧栏")
                                     .flex_shrink_0()
                                     .flex_col()
-                                    .gap_3()
-                                    .p_4()
-                                    .border_r_1()
-                                    .border_color(rgb(0xe9e7e2))
-                                    .bg(rgb(0xf8f8f6))
-                                    .child(view().flex_row().items_center().justify_between()
-                                        .child(text("BOTS").text_xs().font_weight(FontWeight::SEMIBOLD))
+                                    .border_r_1().border_color(rgb(0xe4e4e4)).bg(rgb(0xf6f6f6))
+                                    .child(view().h(px(54.0)).flex_shrink_0().flex_row().items_center().gap_1().px(px(14.0))
+                                        .child(text("对话").text_size(px(15.0)).font_weight(FontWeight::SEMIBOLD).flex_1())
+                                        .child(chat_chrome::icon_button("search", "展开 Bot 搜索", true, move || { roster_search_open.set(!roster_search_open.get_untracked()); if !roster_search_open.get_untracked() { roster_query.set(String::new()); } }))
                                         .child(chat_ui::reactive_menu("＋", "新建 Bot 或群聊", move || vec![
                                             MenuButtonItem::new("bot", "新建 Bot").disabled(!snapshot.with(|state| state.online)),
                                             MenuButtonItem::new("group", "新建群聊").disabled(!snapshot.with(|state| state.online)),
@@ -3103,14 +3206,12 @@ pub fn App() -> impl IntoElement {
                                             }
                                             bot_form_draft.set(if id == "group" { json!({"kind":"group", "name":"", "description":"", "members":[]}) } else { fresh_bot() });
                                             push_page("bot-form");
-                                        })))
-                                    .child(view().flex_row().items_center().gap_1()
-                                        .child(input().value(roster_query).on_change(move |value: &str| roster_query.set(value.to_owned()))
-                                            .placeholder("搜索 Bot").label("搜索 Bot").flex_1().min_w(px(0.0)).px_2().py_2().rounded(px(7.0)).border_1().border_color(rgb(0xe4e3df)))
-                                        .child(chat_ui::reactive_menu("☷", "筛选 Bot", move || [
-                                            ("all", "全部"), ("unread", "未读"), ("working", "运行中"), ("groups", "群聊"), ("hidden", "已隐藏")
-                                        ].map(|(id,label)| MenuButtonItem::new(id,label).checked(roster_filter.get() == id)).to_vec(), move |id| roster_filter.set(id.to_owned()))))
-                                    .child(scroll().flex_1().child(view().gap_1().child(bots)))
+                                        }))
+                                        .child(chat_ui::reactive_menu("⋯", "筛选 Bot", move || [("all", "全部"), ("unread", "未读"), ("working", "运行中"), ("groups", "群聊"), ("hidden", "已隐藏")].map(|(id,label)| MenuButtonItem::new(id,label).checked(roster_filter.get() == id)).to_vec(), move |id| roster_filter.set(id.to_owned()))))
+                                    .child(input().value(roster_query).on_change(move |value: &str| roster_query.set(value.to_owned()))
+                                        .placeholder("搜索 Bot").label("搜索 Bot").h(px(28.0)).min_w(px(0.0)).text_size(px(12.0)).px_2().mx(px(14.0)).mb_2().rounded(px(6.0)).border_1().border_color(rgb(0xdedede))
+                                        .style_when(move || !roster_search_open.get(), |style| style.hidden()))
+                                    .child(scroll().flex_1().child(view().gap(px(2.0)).px(px(10.0)).child(bots)))
                                     .child(chat_ui::reactive_menu("电脑与连接 ▾", "电脑与连接菜单", move || vec![
                                         MenuButtonItem::new("computers", "电脑与设备"), MenuButtonItem::new("pairing", "手机配对"),
                                         MenuButtonItem::new("cloud", "Cloud / Relay"), MenuButtonItem::new("account", "账户"),
@@ -3137,52 +3238,7 @@ pub fn App() -> impl IntoElement {
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .flex_col()
-                                    .child(view().h(px(46.0)).flex_shrink_0().flex_row().items_center().gap_2().px_3().border_b_1().border_color(rgb(0xe9e7e2))
-                                        .child(navigation_controls(visit_history, visit_index, page, sidebar_hidden))
-                                        .child(text(move || snapshot.with(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).map(|bot| bot.name.clone()).unwrap_or_else(|| "Codync".into()))).label(move || snapshot.with(|state| format!("当前 Bot:{}", state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).map(|bot| bot.name.as_str()).unwrap_or("Codync")))).text_sm().font_weight(FontWeight::SEMIBOLD).flex_1())
-                                        .child(view().flex_row().items_center().gap_2()
-                                            .child(action_button("◫", "切换 Bot 详情面板", move || { trace_drawer_open.set(false); details_open.set(!details_open.get_untracked()); }))
-                                            .child(chat_ui::reactive_menu("•••", "聊天操作", move || vec![
-                                                MenuButtonItem::new("settings", "编辑 Bot").disabled(snapshot.with(|state| state.selected_bot.is_none())),
-                                                MenuButtonItem::new("template", "以此 Bot 为模板新建").disabled(snapshot.with(|state| state.selected_bot.is_none())),
-                                                MenuButtonItem::new("export-template", "导出 Bot 模板…").disabled(snapshot.with(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).is_none_or(|bot| bot.config["kind"] == "group"))),
-                                                MenuButtonItem::new("threads", "工作线程"), MenuButtonItem::new("trace", "执行记录 / Trace"),
-                                                MenuButtonItem::new("older", "加载更早消息").disabled(!snapshot.with(|state| state.online && state.selected_bot.is_some())),
-                                            ], {
-                                                let runtime = sender.clone();
-                                                move |id| match id {
-                                                    "settings" => {
-                                                        let group = snapshot.with(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).filter(|bot| bot.config["kind"] == "group").map(|bot| bot.config.clone()));
-                                                        if let Some(group) = group { bot_form_draft.set(group); push_page("bot-form"); } else { open_bot_settings(); }
-                                                    },
-                                                    "template" => {
-                                                        if let Some(mut config) = snapshot.with(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).map(|bot| bot.config.clone())) {
-                                                            let managed_workspace = config["managedWorkspace"] == true;
-                                                            config.as_object_mut().unwrap().retain(|key, _| chat_ui::TEMPLATE_FIELDS.contains(&key.as_str()));
-                                                            if managed_workspace { config["cwd"] = json!(""); }
-                                                            config["name"] = json!(format!("{} 副本", config["name"].as_str().unwrap_or("Bot")));
-                                                            bot_form_draft.set(config); push_page("bot-form");
-                                                        }
-                                                    },
-                                                    "export-template" => {
-                                                        if let Some(config) = snapshot.with_untracked(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).map(|bot| bot.config.clone())) {
-                                                            spawn(async move {
-                                                                let name = config["name"].as_str().unwrap_or("Bot").replace(['/', ':'], "-");
-                                                                if let Ok(Some(path)) = pick_save_path(SaveDialog::new().file_name(format!("{name}.json")).button_label("导出模板")).await {
-                                                                    match bot_template::write(&path, &config) {
-                                                                        Ok(()) => show_notice("Bot 模板已导出；不含对话、登录身份或运行状态。".into()),
-                                                                        Err(error) => show_notice(error),
-                                                                    }
-                                                                }
-                                                            });
-                                                        }
-                                                    },
-                                                    "threads" => { push_page("threads"); runtime.load_page("threads", json!({"before":null})); },
-                                                    "trace" => { details_open.set(false); trace_drawer_open.set(true); },
-                                                    "older" => runtime.load_older(), _ => (),
-                                                }
-                                            })))
-                                        .style_when(move || page.get() != "chat", |style| style.hidden()))
+
                                     .child(
                                         view()
                                             .flex_1()
@@ -3341,10 +3397,10 @@ pub fn App() -> impl IntoElement {
                                     .child(dynamic(move || {
                                         let online = snapshot.with(|state| state.online);
                                         let notice = toast.get().unwrap_or_default();
-                                        if online && notice.is_empty() { return view().into_element(); }
-                                        view().flex_row().items_center().gap_2().px_3().py_1().border_t_1().border_color(rgb(0xe9e7e2))
+                                        if notice.is_empty() { return view().into_element(); }
+                                        view().absolute().top(px(12.0)).right(px(14.0)).max_w(px(540.0)).flex_row().items_center().gap_2().px_3().py_1().rounded(px(9.0)).border_1().border_color(rgb(0xdedede)).bg(move || theme().background)
                                             .child(text(if online { notice } else if notice.is_empty() { "Host 未连接".into() } else { format!("Host 未连接 · {notice}") }).text_xs().flex_1().text_color(move || theme().muted_foreground))
-                                            .child(action_button("×", "关闭状态提示", move || toast.set(None)))
+                                            .child(chat_chrome::icon_button("close", "关闭状态提示", true, move || toast.set(None)))
                                             .into_element()
                                     }))
                                     .child(dynamic(move || {
@@ -3392,11 +3448,10 @@ fn navigation_controls(
             .flex_row()
             .items_center()
             .gap_1()
-            .child(guarded_action_button(
-                "‹",
+            .child(chat_chrome::icon_button(
+                "back",
                 "后退",
                 can_back,
-                "没有上一页历史记录",
                 move || {
                     let current = visit_index.get_untracked();
                     if current > 0 {
@@ -3408,11 +3463,10 @@ fn navigation_controls(
                     }
                 },
             ))
-            .child(guarded_action_button(
-                "›",
+            .child(chat_chrome::icon_button(
+                "forward",
                 "前进",
                 can_forward,
-                "没有下一页历史记录",
                 move || {
                     let current = visit_index.get_untracked();
                     let hist = visit_history.get_untracked();
@@ -3425,7 +3479,7 @@ fn navigation_controls(
                 },
             ))
             .child(if show_sidebar_toggle {
-                action_button("☰", "切换侧边栏", move || {
+                chat_chrome::icon_button("sidebar", "切换侧边栏", true, move || {
                     sidebar_hidden.set(!sidebar_hidden.get_untracked());
                 })
                 .into_element()
@@ -3528,59 +3582,66 @@ fn render_message(
                 let preview_name = name.clone();
                 let key = format!("preview:{owner}:{upload_id}");
                 view()
-                    .gap_2()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(9.0))
-                    .bg(rgb(0xe8e9e6))
+                    .gap(px(4.0))
+                    .max_w(px(320.0))
                     .child(
                         view()
                             .flex_row()
                             .items_center()
                             .gap_2()
                             .child(
-                                text(format!("📎 {name} · {}", format_size(size)))
+                                text(format!("{name} · {}", format_size(size)))
                                     .text_xs()
                                     .flex_1(),
                             )
                             .child(if chat_ui::is_image(&name) {
-                                action_button("预览", "预览图片附件", move || {
-                                    preview_rt.preview_upload(
-                                        preview_owner.clone(),
-                                        preview_id.clone(),
-                                        preview_name.clone(),
-                                    )
-                                })
+                                chat_chrome::text_button(
+                                    "预览",
+                                    "预览图片附件",
+                                    move || {
+                                        preview_rt.preview_upload(
+                                            preview_owner.clone(),
+                                            preview_id.clone(),
+                                            preview_name.clone(),
+                                        )
+                                    },
+                                )
                                 .into_element()
                             } else {
                                 view().into_element()
                             })
-                            .child(action_button("保存", "保存附件", move || {
-                                let runtime = runtime.clone();
-                                let owner = owner.clone();
-                                let upload_id = upload_id.clone();
-                                let name = save_name.clone();
-                                spawn(async move {
-                                    if let Ok(Some(path)) = pick_save_path(
-                                        SaveDialog::new()
-                                            .file_name(name.clone())
-                                            .button_label("保存附件"),
-                                    )
-                                    .await
-                                    {
-                                        runtime.save_upload(owner, upload_id, name, path);
-                                    }
-                                });
-                            })),
+                            .child(chat_chrome::text_button(
+                                "保存",
+                                "保存附件",
+                                move || {
+                                    let runtime = runtime.clone();
+                                    let owner = owner.clone();
+                                    let upload_id = upload_id.clone();
+                                    let name = save_name.clone();
+                                    spawn(async move {
+                                        if let Ok(Some(path)) = pick_save_path(
+                                            SaveDialog::new()
+                                                .file_name(name.clone())
+                                                .button_label("保存附件"),
+                                        )
+                                        .await
+                                        {
+                                            runtime.save_upload(owner, upload_id, name, path);
+                                        }
+                                    });
+                                },
+                            )),
                     )
                     .child(dynamic(move || {
                         if let Some(path) =
                             snapshot.with(|state| state.page_data.get(&key).cloned())
                         {
+                            let (width, height) = chat_chrome::preview_size(&path);
                             image(ImageSrc::from(format!("file://{path}")))
                                 .label("图片附件预览")
-                                .max_w(px(360.0))
-                                .h(px(180.0))
+                                .w(px(width))
+                                .h(px(height))
+                                .rounded(px(10.0))
                                 .into_element()
                         } else {
                             view().into_element()
@@ -3813,6 +3874,12 @@ fn render_message(
     } else {
         text_view()
             .markdown(body_text.clone())
+            .classes(nsh_base::TextViewClasses {
+                root: Some("gap-2".into()),
+                paragraph: Some("text-[13px] leading-[1.5]".into()),
+                code_block_code: Some("text-[12px]".into()),
+                ..Default::default()
+            })
             .selectable(true)
             .links(nsh_base::text_view::TextViewLinks::Open)
             .code_block_actions(vec![
@@ -3865,14 +3932,14 @@ fn render_message(
     );
     let mut bubble = view()
         .relative()
-        .max_w(relative(if mine { 0.82 } else { 1.0 }))
+        .max_w(relative(1.0))
         .min_w(px(0.0))
         .gap_1()
-        .px_3()
+        .px(px(10.0))
         .py_2()
-        .rounded(px(12.0))
-        .bg(if mine { rgb(0xe8efe9) } else { rgb(0xf3f2ef) })
-        .pr(px(42.0));
+        .rounded(px(15.0))
+        .text_size(px(13.0))
+        .bg(if mine { rgb(0xe2e2e2) } else { rgb(0xeeeeee) });
     if is_permission || is_decision || is_trace {
         bubble = bubble.child(
             text(role)
@@ -3896,12 +3963,9 @@ fn render_message(
         );
     }
     bubble = bubble.child(content);
-    if data["attachments"]
+    let has_attachments = data["attachments"]
         .as_array()
-        .is_some_and(|files| !files.is_empty())
-    {
-        bubble = bubble.child(view().gap_1().child(file_cards));
-    }
+        .is_some_and(|files| !files.is_empty());
     if queued {
         bubble = bubble
             .child(text("等待处理").text_xs())
@@ -3913,12 +3977,41 @@ fn render_message(
     {
         bubble = bubble.child(reactions_panel);
     }
-    let mut row = view().flex_row().w_full();
+    let hovered = signal(false);
+    let mut row = view()
+        .flex_row()
+        .w_full()
+        .label(format!("消息行:{}", message.id))
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false));
     if mine {
         row = row.justify_end();
     }
-    row.child(bubble.child(view().absolute().top(px(2.0)).right(px(2.0)).child(menu)))
-        .into_element()
+    let actions = view()
+        .absolute()
+        .bottom(px(0.0))
+        .opacity(move || if hovered.get() { 1.0_f32 } else { 0.0_f32 });
+    let actions = if mine {
+        actions.left(px(-34.0))
+    } else {
+        actions.right(px(-34.0))
+    };
+    let mut body = view()
+        .relative()
+        .flex_col()
+        .gap(px(4.0))
+        .max_w(relative(0.8))
+        .min_w(px(0.0));
+    body = if mine {
+        body.items_end()
+    } else {
+        body.items_start()
+    };
+    body = body.child(bubble);
+    if has_attachments {
+        body = body.child(file_cards);
+    }
+    row.child(body.child(actions.child(menu))).into_element()
 }
 
 fn copy_text_to_clipboard(content: &str) {
@@ -4337,8 +4430,8 @@ fn rail_nav_button(
         .rounded(px(10.0))
         .items_center()
         .justify_center()
-        .bg(rgb(0xf8f8f6))
-        .style_when(selected, |style| style.bg(rgb(0xe7e6e2)))
+        .bg(rgb(0xebebeb))
+        .style_when(selected, |style| style.bg(rgb(0xd9d9d9)))
         .on_press(action)
         .label(title)
         .child(
@@ -4352,6 +4445,12 @@ fn rail_nav_button(
 
 fn rail_icon_svg(glyph: &str) -> &'static str {
     match glyph {
+        "S" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.6" cy="7.6" r="4.6"/><path d="m11.2 11.2 3.8 3.8"/></svg>"#
+        }
+        "A" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.25"><circle cx="9" cy="9" r="7"/><circle cx="9" cy="6.6" r="2.2"/><path d="M4.5 14c.4-4.8 8.6-4.8 9 0"/></svg>"#
+        }
         "B" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.2c0-2.4 1.9-4.2 4.5-4.2s4.5 1.8 4.5 4.2v5.2c0 1.5-1.2 2.6-2.7 2.6H7.2c-1.5 0-2.7-1.1-2.7-2.6z"/><path d="M6.8 8.3h.1m4.2 0h.1M7 11.3c1.2 1 2.8 1 4 0M9 3V1.8m-2.8 1L5.4 2"/></svg>"#
         }
@@ -4374,7 +4473,7 @@ fn rail_icon_svg(glyph: &str) -> &'static str {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13.8a6 6 0 1 1 12 0M9 9l3-2.5M5 15.8h8"/></svg>"#
         }
         _ => {
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="2.7"/><path d="M9 1.5v1.3m0 12.4v1.3m7.5-7.5h-1.3M2.8 9H1.5m12.8-5.3-.9.9M4.6 13.9l-.9.9m10.6 0-.9-.9M4.6 4.1l-.9-.9"/></svg>"#
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="2.6"/><path d="m7 2-.4 1.8-1.4.8-1.8-.6-2 3.4L2.8 9l-1.4 1.6 2 3.4 1.8-.6 1.4.8L7 16h4l.4-1.8 1.4-.8 1.8.6 2-3.4L15.2 9l1.4-1.6-2-3.4-1.8.6-1.4-.8L11 2Z"/></svg>"#
         }
     }
 }

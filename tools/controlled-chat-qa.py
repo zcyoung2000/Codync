@@ -19,7 +19,9 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / '.nsh/validation-core'
 OUT.mkdir(parents=True, exist_ok=True)
-WIRE = OUT / 'controlled-acp-wire.jsonl'
+WIRE = Path(os.environ.get('NSH_QA_WIRE', OUT / 'controlled-acp-wire.jsonl'))
+if not WIRE.resolve().is_relative_to(ROOT / '.nsh'):
+    raise RuntimeError('wire evidence must stay under project .nsh')
 
 
 def agent():
@@ -29,6 +31,10 @@ def agent():
     pending = {}
     session = {'id': 'controlled-session', 'model': 'qa-small', 'thinking': 'low', 'servers': []}
     cancel = threading.Event()
+    visual_path = os.environ.get('NSH_QA_VISUAL_SCENARIO')
+    if visual_path and not Path(visual_path).resolve().is_relative_to(ROOT / '.nsh/validation-visual'):
+        raise RuntimeError('visual scenario must use generated isolated evidence')
+    visual = json.loads(Path(visual_path).read_text()) if visual_path else []
 
     def emit(value):
         with lock:
@@ -85,6 +91,12 @@ def agent():
     def prompt(ident, params):
         try:
             text = '\n'.join(p.get('text', '') for p in params.get('prompt', []) if p.get('type') == 'text')
+            scene = next((turn for turn in reversed(visual) if turn['prompt'] in text), None)
+            if scene:
+                notify(scene['reply'][:64])
+                chat(scene['reply'])
+                emit({'jsonrpc': '2.0', 'id': ident, 'result': {'stopReason': 'end_turn'}})
+                return
             markers = re.findall(r'NSH_(?:LONG|QUEUED|APPROVE|DENY|MODEL)[A-Z0-9_]*', text)
             marker = markers[-1] if markers else 'NSH_MODEL'
             record('prompt', marker=marker, model=session['model'], thinking=session['thinking'])
