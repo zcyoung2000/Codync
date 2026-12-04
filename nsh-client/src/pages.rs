@@ -23,6 +23,95 @@ pub(crate) struct SshProfile {
 }
 
 #[derive(Clone, PartialEq)]
+pub(crate) struct SshTunnelState {
+    pub(crate) profile_id: String,
+    pub(crate) local_port: u16,
+    pub(crate) status: String,
+    pub(crate) pid: Option<u32>,
+}
+
+static SSH_TUNNELS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::BTreeMap<String, std::process::Child>>,
+> = std::sync::OnceLock::new();
+
+fn ssh_tunnel_map()
+-> &'static std::sync::Mutex<std::collections::BTreeMap<String, std::process::Child>> {
+    SSH_TUNNELS.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeMap::new()))
+}
+
+pub(crate) fn allocate_local_port() -> Option<u16> {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .ok()
+        .and_then(|l| l.local_addr().ok())
+        .map(|addr| addr.port())
+}
+
+pub(crate) fn start_ssh_tunnel(profile: &SshProfile) -> Result<SshTunnelState, String> {
+    if profile.host.trim().is_empty() {
+        return Err("SSH 主机名不能为空".to_owned());
+    }
+    let local_port = allocate_local_port().ok_or_else(|| "无法分配本地转发端口".to_owned())?;
+    let target = if profile.user.trim().is_empty() {
+        profile.host.trim().to_owned()
+    } else {
+        format!("{}@{}", profile.user.trim(), profile.host.trim())
+    };
+    let forward = format!("127.0.0.1:{local_port}:127.0.0.1:{}", profile.remote_port);
+    let mut cmd = std::process::Command::new("ssh");
+    cmd.args([
+        "-N",
+        "-o",
+        "ExitOnForwardFailure=yes",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=8",
+        "-p",
+        &profile.port.to_string(),
+        "-L",
+        &forward,
+        &target,
+    ]);
+    let child = cmd
+        .spawn()
+        .map_err(|err| format!("启动 ssh 进程失败：{err}"))?;
+    let pid = child.id();
+    if let Ok(mut map) = ssh_tunnel_map().lock() {
+        if let Some(mut old) = map.remove(&profile.id) {
+            let _ = old.kill();
+            let _ = old.wait();
+        }
+        map.insert(profile.id.clone(), child);
+    }
+    Ok(SshTunnelState {
+        profile_id: profile.id.clone(),
+        local_port,
+        status: format!(
+            "隧道运行中（127.0.0.1:{local_port} -> :{}）",
+            profile.remote_port
+        ),
+        pid: Some(pid),
+    })
+}
+
+pub(crate) fn stop_ssh_tunnel(profile_id: &str) {
+    if let Ok(mut map) = ssh_tunnel_map().lock()
+        && let Some(mut child) = map.remove(profile_id)
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+pub(crate) fn check_ssh_tunnel_health(local_port: u16) -> String {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], local_port));
+    match std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(600)) {
+        Ok(_) => format!("本机转发端口 127.0.0.1:{local_port} 可达"),
+        Err(err) => format!("端口 127.0.0.1:{local_port} 未就绪：{err}"),
+    }
+}
+
+#[derive(Clone, PartialEq)]
 pub(crate) struct SshConfigHost {
     pub(crate) alias: String,
     pub(crate) hostname: Option<String>,
@@ -731,6 +820,7 @@ pub(crate) struct ComputersPageProps {
     pub(crate) local_runtime: Runtime,
     pub(crate) notice: Signal<String>,
     pub(crate) ssh_profiles: Signal<Vec<SshProfile>>,
+    pub(crate) ssh_tunnels: Signal<std::collections::BTreeMap<String, SshTunnelState>>,
     pub(crate) ssh_name: Signal<String>,
     pub(crate) ssh_host: Signal<String>,
     pub(crate) ssh_user: Signal<String>,
@@ -748,6 +838,7 @@ pub(crate) fn computers_page(props: ComputersPageProps) -> impl IntoElement {
         local_runtime,
         notice,
         ssh_profiles,
+        ssh_tunnels,
         ssh_name,
         ssh_host,
         ssh_user,
@@ -1089,34 +1180,144 @@ pub(crate) fn computers_page(props: ComputersPageProps) -> impl IntoElement {
                             .text_color(move || theme().muted_foreground)
                             .into_element()
                     } else {
+                        let tunnels_map = ssh_tunnels.get();
                         view()
                             .gap_2()
                             .children(saved_profiles.into_iter().map(|p| {
                                 let pid = p.id.clone();
+                                let pid_connect = p.id.clone();
+                                let pid_stop = p.id.clone();
+                                let pid_health = p.id.clone();
+                                let p_connect = p.clone();
+                                let tunnel = tunnels_map.get(&p.id).cloned();
                                 let title = if p.user.is_empty() {
                                     format!("{} · {}:{}", p.name, p.host, p.port)
                                 } else {
                                     format!("{} · {}@{}:{}", p.name, p.user, p.host, p.port)
                                 };
+                                let tunnel_status = tunnel
+                                    .as_ref()
+                                    .map(|t| t.status.clone())
+                                    .unwrap_or_else(|| "未连接".to_owned());
+                                let is_running =
+                                    tunnel.as_ref().is_some_and(|t| t.pid.is_some());
+                                let port_for_health = tunnel.as_ref().map(|t| t.local_port);
                                 view()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
                                     .p_3()
                                     .rounded(px(9.0))
                                     .bg(rgb(0xf5f4f1))
-                                    .child(text(title).text_xs().font_weight(FontWeight::MEDIUM))
-                                    .child(action_button("删除", "删除 SSH 配置", move || {
-                                        let mut list = ssh_profiles.get_untracked();
-                                        list.retain(|item| item.id != pid);
-                                        save_ssh_profiles(&list);
-                                        ssh_profiles.set(list);
-                                    }))
+                                    .gap_2()
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                view()
+                                                    .gap_1()
+                                                    .child(
+                                                        text(title)
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::MEDIUM),
+                                                    )
+                                                    .child(
+                                                        text(tunnel_status)
+                                                            .text_xs()
+                                                            .text_color(move || {
+                                                                theme().muted_foreground
+                                                            }),
+                                                    ),
+                                            )
+                                            .child(
+                                                view()
+                                                    .flex_row()
+                                                    .gap_1()
+                                                    .child(if is_running {
+                                                        action_button(
+                                                            "断开隧道",
+                                                            "停止 SSH 端口转发",
+                                                            move || {
+                                                                stop_ssh_tunnel(&pid_stop);
+                                                                let mut map =
+                                                                    ssh_tunnels.get_untracked();
+                                                                map.remove(&pid_stop);
+                                                                ssh_tunnels.set(map);
+                                                            },
+                                                        )
+                                                        .into_element()
+                                                    } else {
+                                                        action_button(
+                                                            "建立隧道",
+                                                            "启动 ssh -N -L 端口转发",
+                                                            move || {
+                                                                let mut map =
+                                                                    ssh_tunnels.get_untracked();
+                                                                match start_ssh_tunnel(&p_connect) {
+                                                                    Ok(st) => {
+                                                                        map.insert(
+                                                                            pid_connect.clone(),
+                                                                            st,
+                                                                        );
+                                                                    }
+                                                                    Err(err) => {
+                                                                        map.insert(
+                                                                            pid_connect.clone(),
+                                                                            SshTunnelState {
+                                                                                profile_id:
+                                                                                    pid_connect
+                                                                                        .clone(),
+                                                                                local_port: 0,
+                                                                                status: err,
+                                                                                pid: None,
+                                                                            },
+                                                                        );
+                                                                    }
+                                                                }
+                                                                ssh_tunnels.set(map);
+                                                            },
+                                                        )
+                                                        .into_element()
+                                                    })
+                                                    .child(if let Some(lp) = port_for_health {
+                                                        action_button(
+                                                            "健康检查",
+                                                            "检查本地转发端口连通性",
+                                                            move || {
+                                                                let msg =
+                                                                    check_ssh_tunnel_health(lp);
+                                                                let mut map =
+                                                                    ssh_tunnels.get_untracked();
+                                                                if let Some(entry) =
+                                                                    map.get_mut(&pid_health)
+                                                                {
+                                                                    entry.status = msg;
+                                                                }
+                                                                ssh_tunnels.set(map);
+                                                            },
+                                                        )
+                                                        .into_element()
+                                                    } else {
+                                                        view().into_element()
+                                                    })
+                                                    .child(action_button(
+                                                        "删除",
+                                                        "删除 SSH 配置",
+                                                        move || {
+                                                            stop_ssh_tunnel(&pid);
+                                                            let mut list =
+                                                                ssh_profiles.get_untracked();
+                                                            list.retain(|item| item.id != pid);
+                                                            save_ssh_profiles(&list);
+                                                            ssh_profiles.set(list);
+                                                        },
+                                                    )),
+                                            ),
+                                    )
                             }))
                             .into_element()
                     })
                     .child(
-                        text("NSH SSH 隧道进程拉起仍待后续阶段实现；配置文件与 ~/.ssh/config 发现已持久化到本地。")
+                        text("支持 ~/.ssh/config 扫描、Profile 持久化、ssh -N -L 本地端口转发及转发端口健康检查。")
                             .text_xs()
                             .text_color(move || theme().muted_foreground),
                     )
@@ -2327,6 +2528,7 @@ pub(crate) struct ExtensionsPageProps {
     pub(crate) raw_market: String,
     pub(crate) raw_skills: String,
     pub(crate) raw_logins: String,
+    pub(crate) raw_hello: String,
     pub(crate) runtime: Runtime,
 }
 
@@ -2347,6 +2549,7 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
         raw_market,
         raw_skills,
         raw_logins,
+        raw_hello,
         runtime,
     } = props;
     let active = tab.get();
@@ -2708,11 +2911,27 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
         _ => {
             let rt_login = runtime.clone();
             let rt_logins_refresh = runtime.clone();
+            let rt_hello_refresh = runtime.clone();
             let logins_parsed = serde_json::from_str::<Value>(&raw_logins).ok();
             let saved_logins = logins_parsed
                 .as_ref()
                 .and_then(|v| v["items"].as_array().cloned())
                 .unwrap_or_default();
+            let hello_parsed = serde_json::from_str::<Value>(&raw_hello).ok();
+            let backends = hello_parsed
+                .as_ref()
+                .and_then(|v| v["backends"].as_array().cloned())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|b| {
+                    query.is_empty()
+                        || b["name"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_lowercase()
+                            .contains(&query)
+                })
+                .collect::<Vec<_>>();
             view()
                 .gap_3()
                 .child(
@@ -2723,7 +2942,11 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
                         .border_color(rgb(0xe7e5df))
                         .bg(rgb(0xffffff))
                         .gap_2()
-                        .child(text("保存网站/应用登录凭证（Credential Logins）").text_sm().font_weight(FontWeight::SEMIBOLD))
+                        .child(
+                            text("保存网站/应用登录凭证（Credential Logins）")
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD),
+                        )
                         .child(
                             nsh_base::input()
                                 .value(login_site)
@@ -2807,8 +3030,7 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
                                 .children(saved_logins.into_iter().map(|item| {
                                     let id = item["id"].as_str().unwrap_or_default().to_owned();
                                     let site = item["site"].as_str().unwrap_or("站点").to_owned();
-                                    let user =
-                                        item["username"].as_str().unwrap_or("").to_owned();
+                                    let user = item["username"].as_str().unwrap_or("").to_owned();
                                     let rt_del = runtime.clone();
                                     view()
                                         .flex_row()
@@ -2822,14 +3044,18 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
                                                 .text_xs()
                                                 .font_weight(FontWeight::MEDIUM),
                                         )
-                                        .child(action_button("删除", "删除已保存凭证", move || {
-                                            rt_del.api_action(
-                                                "credentialRemoveLogin",
-                                                json!({"id": id}),
-                                                "删除登录凭证",
-                                            );
-                                            rt_del.load_page("logins", json!({}));
-                                        }))
+                                        .child(action_button(
+                                            "删除",
+                                            "删除已保存凭证",
+                                            move || {
+                                                rt_del.api_action(
+                                                    "credentialRemoveLogin",
+                                                    json!({"id": id}),
+                                                    "删除登录凭证",
+                                                );
+                                                rt_del.load_page("logins", json!({}));
+                                            },
+                                        ))
                                 }))
                                 .into_element()
                         }),
@@ -2841,17 +3067,125 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
                         .border_1()
                         .border_color(rgb(0xe7e5df))
                         .bg(rgb(0xffffff))
-                        .gap_2()
-                        .child(text("Agents & Login Profiles").font_weight(FontWeight::SEMIBOLD))
+                        .gap_3()
                         .child(
-                            text("Agent 交互式终端安装向导（agentSetup PTY）尚未迁移到 NSH；已开放自定义 Connector、自定义 Skill 与登录凭证管理。")
-                                .text_sm()
-                                .text_color(move || theme().muted_foreground),
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    text("Agents & Login Profiles")
+                                        .font_weight(FontWeight::SEMIBOLD),
+                                )
+                                .child(guarded_action_button(
+                                    "刷新 Agents 状态",
+                                    "从 Host 读取 backends 与 loginProfiles",
+                                    host_online,
+                                    "Host 未连接；连接后可读取 Agents 与 LoginProfiles。",
+                                    move || rt_hello_refresh.load_page("hello", json!({})),
+                                )),
                         )
+                        .child(if backends.is_empty() {
+                            text(
+                                "暂无 Agent Backend 列表，请连接 Host 后点击「刷新 Agents 状态」。",
+                            )
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground)
+                            .into_element()
+                        } else {
+                            view()
+                                .gap_2()
+                                .children(backends.into_iter().map(|b| {
+                                    let bid = b["id"].as_str().unwrap_or_default().to_owned();
+                                    let bname = b["name"].as_str().unwrap_or(&bid).to_owned();
+                                    let avail = b["available"].as_bool().unwrap_or(false);
+                                    let installed = b["installed"].as_bool().unwrap_or(false);
+                                    let signed_in = b["signedIn"].as_bool();
+                                    let profiles =
+                                        b["loginProfiles"].as_array().cloned().unwrap_or_default();
+                                    let rt_auth = runtime.clone();
+                                    let bid_auth = bid.clone();
+                                    let status_line = format!(
+                                        "{} · {}",
+                                        if avail || installed {
+                                            "可用"
+                                        } else {
+                                            "未安装"
+                                        },
+                                        match signed_in {
+                                            Some(true) => "已登录",
+                                            Some(false) => "未登录",
+                                            None => "状态未知",
+                                        }
+                                    );
+                                    view()
+                                        .p_3()
+                                        .rounded(px(10.0))
+                                        .bg(rgb(0xf5f4f1))
+                                        .gap_2()
+                                        .child(
+                                            view()
+                                                .flex_row()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
+                                                    view()
+                                                        .gap_1()
+                                                        .child(
+                                                            text(bname)
+                                                                .text_sm()
+                                                                .font_weight(FontWeight::SEMIBOLD),
+                                                        )
+                                                        .child(
+                                                            text(status_line).text_xs().text_color(
+                                                                move || theme().muted_foreground,
+                                                            ),
+                                                        ),
+                                                )
+                                                .child(action_button(
+                                                    "检查登录",
+                                                    "调用 agentAuth 检查登录状态",
+                                                    move || {
+                                                        rt_auth.api_action(
+                                                            "agentAuth",
+                                                            json!({"backend": bid_auth}),
+                                                            "检查 Agent 登录状态",
+                                                        );
+                                                        rt_auth.load_page("hello", json!({}));
+                                                    },
+                                                )),
+                                        )
+                                        .child(if profiles.is_empty() {
+                                            view().into_element()
+                                        } else {
+                                            view()
+                                                .gap_1()
+                                                .children(profiles.into_iter().map(|lp| {
+                                                    let lp_name = lp["name"]
+                                                        .as_str()
+                                                        .or_else(|| lp["id"].as_str())
+                                                        .unwrap_or("LoginProfile")
+                                                        .to_owned();
+                                                    let lp_email = lp["email"]
+                                                        .as_str()
+                                                        .unwrap_or("")
+                                                        .to_owned();
+                                                    let lp_label = if lp_email.is_empty() {
+                                                        format!("Profile: {lp_name}")
+                                                    } else {
+                                                        format!("Profile: {lp_name} ({lp_email})")
+                                                    };
+                                                    text(lp_label).text_xs()
+                                                }))
+                                                .into_element()
+                                        })
+                                }))
+                                .into_element()
+                        })
                         .child(disabled_action_button(
-                            "安装 Agent / 管理登录配置（尚未迁移）",
-                            "Agent 安装向导暂不可用",
-                            "AgentSheet 终端交互与 LoginProfilesPanel 列表尚未迁移到 NSH。",
+                            "打开交互式终端安装向导（尚未迁移）",
+                            "Agent PTY 安装向导暂不可用",
+                            "agentSetup PTY 终端控件尚未迁移到 NSH。",
                         )),
                 )
                 .into_element()

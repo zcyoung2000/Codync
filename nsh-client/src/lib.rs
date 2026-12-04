@@ -65,6 +65,7 @@ pub fn App() -> impl IntoElement {
     let details_tab = signal("details".to_owned());
     let trace_drawer_open = signal(false);
     let ssh_profiles = signal(load_ssh_profiles());
+    let ssh_tunnels = signal(std::collections::BTreeMap::<String, pages::SshTunnelState>::new());
     let ssh_config_hosts = signal(parse_ssh_config_hosts());
     let ssh_name = signal(String::new());
     let ssh_host = signal(String::new());
@@ -495,6 +496,7 @@ pub fn App() -> impl IntoElement {
                     local_runtime: page_runtime.clone(),
                     notice: remote_notice,
                     ssh_profiles,
+                    ssh_tunnels,
                     ssh_name,
                     ssh_host,
                     ssh_user,
@@ -558,6 +560,8 @@ pub fn App() -> impl IntoElement {
                     raw_skills,
                     raw_logins: snapshot
                         .with(|state| state.page_data.get("logins").cloned().unwrap_or_default()),
+                    raw_hello: snapshot
+                        .with(|state| state.page_data.get("hello").cloned().unwrap_or_default()),
                     runtime: page_runtime.clone(),
                 })
                 .into_element();
@@ -1092,6 +1096,7 @@ pub fn App() -> impl IntoElement {
                     let raw = page_data();
                     let value = serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null);
                     let workflow_list = workflow_rows(&value);
+                    let next_workflow_num = workflow_list.len() + 1;
                     let current_wf_id = selected_workflow_id.get();
                     let active_wf_id = if workflow_list.iter().any(|wf| wf.id == current_wf_id) {
                         current_wf_id
@@ -1610,6 +1615,10 @@ pub fn App() -> impl IntoElement {
                                                     .text_color(move || theme().muted_foreground)
                                                     .into_element()
                                             } else {
+                                                let graph_for_del = wf_detail_parsed
+                                                    .as_ref()
+                                                    .map(|v| v["workflow"]["graph"].clone())
+                                                    .unwrap_or_else(|| json!({"nodes": [], "edges": []}));
                                                 view()
                                                     .gap_1()
                                                     .children(wf_nodes.into_iter().map(|node| {
@@ -1638,11 +1647,53 @@ pub fn App() -> impl IntoElement {
                                                                 "[{kind}] {title} ({nid})  ──▶  {outgoing}"
                                                             )
                                                         };
+                                                        let nid_del = nid.clone();
+                                                        let wf_id_del = wf.id.clone();
+                                                        let rt_del = page_runtime.clone();
+                                                        let g_del = graph_for_del.clone();
                                                         view()
+                                                            .flex_row()
+                                                            .items_center()
+                                                            .justify_between()
                                                             .p_2()
                                                             .rounded(px(8.0))
                                                             .bg(rgb(0xf5f4f1))
                                                             .child(text(line).text_xs())
+                                                            .child(action_button(
+                                                                "删除节点",
+                                                                "从工作流删除此节点并保存",
+                                                                move || {
+                                                                    let mut next_graph = g_del.clone();
+                                                                    let nodes = next_graph["nodes"]
+                                                                        .as_array()
+                                                                        .cloned()
+                                                                        .unwrap_or_default()
+                                                                        .into_iter()
+                                                                        .filter(|n| n["id"].as_str() != Some(nid_del.as_str()))
+                                                                        .collect::<Vec<_>>();
+                                                                    let edges = next_graph["edges"]
+                                                                        .as_array()
+                                                                        .cloned()
+                                                                        .unwrap_or_default()
+                                                                        .into_iter()
+                                                                        .filter(|e| {
+                                                                            e["from"].as_str() != Some(nid_del.as_str())
+                                                                                && e["to"].as_str() != Some(nid_del.as_str())
+                                                                        })
+                                                                        .collect::<Vec<_>>();
+                                                                    next_graph["nodes"] = Value::Array(nodes);
+                                                                    next_graph["edges"] = Value::Array(edges);
+                                                                    rt_del.api_action(
+                                                                        "saveWorkflowGraph",
+                                                                        json!({"id": wf_id_del, "baseRevision": wf_rev, "graph": next_graph}),
+                                                                        "删除工作流节点",
+                                                                    );
+                                                                    rt_del.load_page(
+                                                                        "workflow",
+                                                                        json!({"id": wf_id_del, "reveal": false}),
+                                                                    );
+                                                                },
+                                                            ))
                                                     }))
                                                     .into_element()
                                             })
@@ -1779,10 +1830,36 @@ pub fn App() -> impl IntoElement {
                                             },
                                         )),
                                 )
-                                .child(disabled_action_button(
+                                .child(guarded_action_button(
                                     "新建空白工作流",
-                                    "工作流画布未迁移，暂不可创建",
-                                    "NSH 尚未迁移官方节点画布和编辑流程；禁用创建以避免留下无法配置的空白工作流。",
+                                    "创建新的空白工作流",
+                                    host_online,
+                                    "Host 未连接；连接后才能创建工作流。",
+                                    {
+                                        let runtime = page_runtime.clone();
+                                        move || {
+                                            let title = format!("工作流 {next_workflow_num}");
+                                            runtime.api_action(
+                                                "createWorkflow",
+                                                json!({
+                                                    "title": title,
+                                                    "graph": {
+                                                        "nodes": [{
+                                                            "id": "trigger-1",
+                                                            "kind": "trigger",
+                                                            "title": "手动触发",
+                                                            "at": {"x": 80, "y": 80},
+                                                            "fields": {"trigger": "manual"}
+                                                        }],
+                                                        "edges": [],
+                                                        "strokes": []
+                                                    }
+                                                }),
+                                                "创建工作流",
+                                            );
+                                            runtime.load_page("workflows", json!({}));
+                                        }
+                                    },
                                 ))
                                 .child(scroll().flex_1().child(view().gap_2().child(rows))),
                         )

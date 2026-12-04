@@ -43,7 +43,8 @@ test("extensions and usage navigation entries render migrated pages with honest 
   expect(app.enabled("label:保存登录凭证到 Host 钥匙串")).toBe(false);
   expect(app.enabled("label:刷新 Credential Logins 列表")).toBe(false);
   expect(texts).toContain("Agents & Login Profiles");
-  expect(app.enabled("label:Agent 安装向导暂不可用")).toBe(false);
+  expect(app.enabled("label:从 Host 读取 backends 与 loginProfiles")).toBe(false);
+  expect(app.enabled("label:Agent PTY 安装向导暂不可用")).toBe(false);
 
   await app.press("label:扩展标签:Connectors");
   expect(app.texts()).toContain("添加自定义 Connector");

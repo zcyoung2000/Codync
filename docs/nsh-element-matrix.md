@@ -15,7 +15,7 @@
 | NavRail | `Workflows` (`NavRail.tsx:27`) | 按 `hello.workflows` 能力显示/隐藏；切到 `workflows` | `rail_nav_button("W", "Workflows")`；`push_page("workflows")` + `load_page("workflows")` | 始终显示 | `UiVisual.test.tsx` (`nsh-03-workflows.png`) | 需按 Host 能力 gating 显示 |
 | NavRail | `Computers` (`NavRail.tsx:28`) | 切到 `SettingsView('computers')` | `rail_nav_button("C", "Computers")`；切到 `"computers"` 并刷新本地与账户电脑 | 始终可用；内部未迁移项禁用 | `App.test.tsx`, `UiVisual.test.tsx` (`nsh-07-computers.png`) | 缺 SSH profile 增删改与电脑移除二次确认弹窗 |
 | NavRail | `Network` (`NavRail.tsx:29`) | 切到 `SettingsView('network')` | `rail_nav_button("N", "Network")`；切到 `"network"` 并加载 `networkView` | 始终可用；离线时刷新禁用 | `App.test.tsx`, `UiVisual.test.tsx` (`nsh-08-network.png`) | 缺 `NetworkSetupSheet` 创建/加入/规则编辑 |
-| NavRail | `Extensions` (`NavRail.tsx:30`) | 切到 `MarketplaceView` | `rail_nav_button("E", "Extensions")`；支持 `Agents`（含 `credentialLogins` 列表/保存/删除）、`Connectors`（含自定义 Connector 添加及安装/移除）、`Skills`（含自定义 Skill 创建及安装） | 始终可用；Agent PTY 安装向导禁用，离线时所有写入与刷新操作受保护 | `App.test.tsx`, `UiVisual.test.tsx` (`nsh-10-extensions.png`) | 待补齐 `AgentSheet` PTY 终端与 `LoginProfilesPanel` 列表 |
+| NavRail | `Extensions` (`NavRail.tsx:30`) | 切到 `MarketplaceView` | `rail_nav_button("E", "Extensions")`；支持 `Agents`（`hello` backends + `agentAuth` 检查 + `loginProfiles` 展示 + `credentialLogins` 管理）、`Connectors`（自定义添加及安装/移除）、`Skills`（自定义创建及安装） | 始终可用；Agent PTY 安装向导禁用，离线时所有写入与刷新操作受保护 | `App.test.tsx`, `UiVisual.test.tsx` (`nsh-10-extensions.png`) | 待补齐 `AgentSheet` PTY 终端交互 |
 | NavRail | `Usage` (`NavRail.tsx:31`) | 切到 `SettingsView('usage')` | `rail_nav_button("U", "Usage")`；切到 `"usage"` 并加载 `usage` | 始终可用；离线时显示 Host 提示 | `App.test.tsx`, `UiVisual.test.tsx` (`nsh-11-usage.png`) | 已支持用量条、`loginProfiles` 与 `services` 显示切换及 `setUsageOrder` 上下排序 |
 | NavRail | `Settings` (`NavRail.tsx:58`) | 切到 `SettingsView('general')` | `rail_nav_button("⚙", "Settings")`；切到 `"settings"` | 始终可用 | `App.test.tsx`, `UiVisual.test.tsx` (`nsh-09-settings.png`) | 缺 prefs 持久化与原生语音引擎 |
 | NavRail | `AccountButton` (`NavRail.tsx:67`) | 弹出账户头像菜单（登录/退出/删号） | `👤` (`label:Account`) 切换 `account_popover` | 按 `AccountPhase` 展示已登录/未登录/未初始化入口 | `App.test.tsx` 验证弹出 `查看账户状态` | 待补齐弹窗内直接触发 OAuth/退出/删号 |
@@ -42,7 +42,7 @@
 | Threads | 创建线程输入框 + `新建` (`ThreadsPage.tsx`) | 选择 Bot/电脑并启动新线程 | 输入描述 + `新建`（仅选中可用 Bot 时启用） | Host 离线/无 Bot 时禁用 | `nsh-02-threads.png` | 缺 Bot 选择器、文件夹分组、搜索、排序 |
 | Threads | 线程列表行 / 详情操作 | 查看 transcript、停止、恢复、继续对话 | 选中行展示消息流与回复框；停止/删除带 `alert_dialog` 确认 | 运行中/离线状态按 Host 状态禁用 | `cargo test` | 缺工作树状态、附件预览与右栏联动 |
 | Workflows | `刷新` / 列表行操作 (`WorkflowsView.tsx`) | 刷新、选中工作流、运行、启停、删除工作流、查看运行历史与步骤 | 左列表 + 右详情双栏骨架；已接通 `workflowRuns` 历史列表与 `workflowRun` 步骤时间线及带输入参数运行 | Host 离线或无权限时禁用 | `nsh-03-workflows.png`, `nshm` 通道 | 缺节点画布 `WorkflowCanvas`、HUD、版本恢复 |
-| Workflows | `新建空白工作流` | 打开新建工作流流程 | `disabled_action_button("新建空白工作流", ...)` | **明确禁用**，防创建不可配置空记录 | `nsh-03-workflows.png` | 画布迁移后解锁 |
+| Workflows | `新建空白工作流` | 打开新建工作流流程 | `guarded_action_button("新建空白工作流", ...)`；在线时创建含初始 `trigger` 节点的图并调用 `createWorkflow` | Host 离线时禁用 | `nsh-03-workflows.png` | 缺图形拖拽画布 `WorkflowCanvas` |
 
 ## 4. 账户（Account）、手机配对（Phone Pairing）、Cloud / Relay
 
@@ -63,7 +63,7 @@
 |---|---|---|---|---|---|---|
 | Computers | `刷新电脑与设备` (`ComputersView.tsx`) | 刷新本机 Host 与 Cloud 账户电脑 | 提交 `RefreshLocal` + `RefreshComputers` | 始终可用 | `App.test.tsx`, `nsh-07-computers.png` | 无 |
 | Computers | `This Mac` 直连/配对/设备撤销 | 切换直连绑定、跳往配对二维码、撤销授权设备 | `confirm_host_bind` / `on_open_pairing` / `paired_device_card` | 外部 Host 禁用直连；撤销与直连变更带确认 | `App.test.tsx`, `nsh-07-computers.png` | 缺 `McpAccessSection` / `ResetSection` |
-| Computers | `Over SSH` 添加按钮 | 打开 `SSHProfileEditor` sheet 并扫描 `~/.ssh/config` | 表单添加/删除 SSH Profile（持久化至 `nsh-ssh-profiles.json`）及 `~/.ssh/config` 只读解析填入 | 始终可用；隧道进程拉起仍待后续阶段实现 | `App.test.tsx`, `nsh-07-computers.png` | 待补齐 SSH 隧道进程拉起与远端 Host 健康检查 |
+| Computers | `Over SSH` 添加按钮 | 打开 `SSHProfileEditor` sheet 并扫描 `~/.ssh/config` | 表单添加/删除 SSH Profile（持久化至 `nsh-ssh-profiles.json`）、`~/.ssh/config` 只读解析填入、以及 `ssh -N -L` 本地端口转发启停与健康检查 | 始终可用；未连接远端时可独立管理配置 | `App.test.tsx`, `nsh-07-computers.png` | 待补齐远端 Host 自动切换与密钥指纹确认弹窗 |
 | Network | `刷新网络` (`NetworkSection.tsx`) | 调用 `networkView` 读取本机网络与成员 | `load_page("network", {})` 并渲染网络卡片 | Host 离线时禁用 | `App.test.tsx`, `nsh-08-network.png` | 缺成员规则卡片编辑 |
 | Network | `创建网络` / `加入网络` / `生成邀请` / `离开网络` | 打开 `NetworkSetupSheet` 并提交 `networkCreate` / `networkJoin` / `networkInvite` / `networkLeave` | 表单输入 + Host API 接线完成，离线时通过 `guarded_action_button` 禁用 | Host 离线时禁用 | `App.test.tsx`, `nsh-08-network.png` | 缺成员角色提升/移除及恢复码弹窗 |
 | Settings | 左侧栏 (`General` / `Voice chat` / `Computer access` / `Updates`) | 切换设置子页并按需向 Host 拉取状态 | `settings_tab` 切换 + `load_page("voice"/"access"/"updates")`；`General` 已接入 `nsh-prefs.json` 本地持久化（主题、语言、字号、Usage 图标样式、分组、回复通知） | 离线时子页刷新按钮禁用 | `App.test.tsx`, `nsh-09-settings.png` | 缺 `RuleSheet` 与系统 Dock/Island 开关 |
