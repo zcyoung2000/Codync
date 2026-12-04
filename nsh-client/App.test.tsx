@@ -70,7 +70,8 @@ test("computers, network, settings, details panel and account popover render mig
   expect(texts).toContain("This Mac（本机 Host）");
   expect(texts).toContain("Over SSH");
   expect(texts).toContain("Codync Cloud");
-  expect(app.enabled("label:添加 SSH 电脑暂不可用")).toBe(false);
+  expect(texts).toContain("扫描 ~/.ssh/config");
+  expect(texts).toContain("保存 SSH 配置");
 
   await app.press("Network");
   texts = app.texts();
@@ -101,6 +102,8 @@ test("computers, network, settings, details panel and account popover render mig
 
   await app.press("Bots");
   await app.press("label:切换侧边栏");
+  await app.press("label:查看完整执行链路抽屉");
+  expect(app.texts()).toContain("Full Conversation / Trace");
   await app.press("label:切换 Bot 详情面板");
   texts = app.texts();
   expect(texts).toContain("Details");

@@ -1,8 +1,8 @@
 mod pages;
 use pages::{
     ComputersPageProps, DetailsPanelProps, ExtensionsPageProps, SettingsPageProps, account_popover,
-    computers_page, details_panel, extensions_page, load_prefs, network_page, settings_page,
-    usage_page,
+    computers_page, details_panel, extensions_page, load_prefs, load_ssh_profiles, network_page,
+    parse_ssh_config_hosts, settings_page, usage_page,
 };
 
 use codync_nshm::remote::{
@@ -63,6 +63,13 @@ pub fn App() -> impl IntoElement {
     let prefs_state = signal(load_prefs());
     let details_open = signal(false);
     let details_tab = signal("details".to_owned());
+    let trace_drawer_open = signal(false);
+    let ssh_profiles = signal(load_ssh_profiles());
+    let ssh_config_hosts = signal(parse_ssh_config_hosts());
+    let ssh_name = signal(String::new());
+    let ssh_host = signal(String::new());
+    let ssh_user = signal(String::new());
+    let ssh_port = signal("22".to_owned());
     let account_menu_open = signal(false);
     let extensions_tab = signal("agents".to_owned());
     let extensions_search = signal(String::new());
@@ -487,6 +494,12 @@ pub fn App() -> impl IntoElement {
                     host_bind,
                     local_runtime: page_runtime.clone(),
                     notice: remote_notice,
+                    ssh_profiles,
+                    ssh_name,
+                    ssh_host,
+                    ssh_user,
+                    ssh_port,
+                    ssh_config_hosts,
                     on_open_pairing: Box::new(move || push_page("phone-pairing")),
                 })
                 .into_element();
@@ -1269,8 +1282,17 @@ pub fn App() -> impl IntoElement {
                             .unwrap_or_default();
                         let wf_id_topo = wf.id.clone();
                         let wf_id_ver = wf.id.clone();
+                        let wf_id_ver_row = wf.id.clone();
+                        let wf_id_restore_row = wf.id.clone();
+                        let wf_id_add_node = wf.id.clone();
+                        let wf_rev = wf.revision;
+                        let wf_graph_for_edit = wf_detail_parsed
+                            .as_ref()
+                            .map(|v| v["workflow"]["graph"].clone())
+                            .unwrap_or_else(|| json!({"nodes": [], "edges": []}));
                         let rt_topo = page_runtime.clone();
                         let rt_ver = page_runtime.clone();
+                        let rt_add_node = page_runtime.clone();
                         scroll()
                             .flex_1()
                             .p_5()
@@ -1523,22 +1545,64 @@ pub fn App() -> impl IntoElement {
                                                         .text_sm()
                                                         .font_weight(FontWeight::SEMIBOLD),
                                                     )
-                                                    .child(guarded_action_button(
-                                                        "加载拓扑与版本",
-                                                        "加载 workflow 与 workflowVersions",
-                                                        host_online,
-                                                        "Host 未连接；连接后可读取工作流拓扑。",
-                                                        move || {
-                                                            rt_topo.load_page(
-                                                                "workflow",
-                                                                json!({"id": wf_id_topo, "reveal": false}),
-                                                            );
-                                                            rt_ver.load_page(
-                                                                "workflowVersions",
-                                                                json!({"id": wf_id_ver}),
-                                                            );
-                                                        },
-                                                    )),
+                                                    .child(
+                                                        view()
+                                                            .flex_row()
+                                                            .gap_1()
+                                                            .child(guarded_action_button(
+                                                                "追加步骤节点",
+                                                                "向工作流画布追加步骤并保存",
+                                                                host_online,
+                                                                "Host 未连接；连接后可编辑工作流。",
+                                                                move || {
+                                                                    let mut graph = wf_graph_for_edit.clone();
+                                                                    let nodes = graph["nodes"].as_array().cloned().unwrap_or_default();
+                                                                    let next_id = format!("step-{}", nodes.len() + 1);
+                                                                    let mut next_nodes = nodes;
+                                                                    let prev_id = next_nodes
+                                                                        .last()
+                                                                        .and_then(|n| n["id"].as_str())
+                                                                        .map(str::to_owned);
+                                                                    next_nodes.push(json!({
+                                                                        "id": next_id,
+                                                                        "kind": "prompt",
+                                                                        "title": format!("Step {}", next_nodes.len() + 1),
+                                                                        "at": {"x": 120 + (next_nodes.len() as i64) * 40, "y": 120},
+                                                                    }));
+                                                                    graph["nodes"] = Value::Array(next_nodes);
+                                                                    if let Some(prev) = prev_id {
+                                                                        let mut edges = graph["edges"].as_array().cloned().unwrap_or_default();
+                                                                        edges.push(json!({"id": format!("e-{}", edges.len() + 1), "from": prev, "to": next_id}));
+                                                                        graph["edges"] = Value::Array(edges);
+                                                                    }
+                                                                    rt_add_node.api_action(
+                                                                        "saveWorkflowGraph",
+                                                                        json!({"id": wf_id_add_node, "baseRevision": wf_rev, "graph": graph}),
+                                                                        "保存工作流节点",
+                                                                    );
+                                                                    rt_add_node.load_page(
+                                                                        "workflow",
+                                                                        json!({"id": wf_id_add_node, "reveal": false}),
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child(guarded_action_button(
+                                                                "加载拓扑与版本",
+                                                                "加载 workflow 与 workflowVersions",
+                                                                host_online,
+                                                                "Host 未连接；连接后可读取工作流拓扑。",
+                                                                move || {
+                                                                    rt_topo.load_page(
+                                                                        "workflow",
+                                                                        json!({"id": wf_id_topo, "reveal": false}),
+                                                                    );
+                                                                    rt_ver.load_page(
+                                                                        "workflowVersions",
+                                                                        json!({"id": wf_id_ver}),
+                                                                    );
+                                                                },
+                                                            )),
+                                                    ),
                                             )
                                             .child(if wf_nodes.is_empty() {
                                                 text("尚未加载节点拓扑或当前工作流无节点。")
@@ -1602,10 +1666,19 @@ pub fn App() -> impl IntoElement {
                                                                 .as_str()
                                                                 .unwrap_or_default()
                                                                 .to_owned();
+                                                            let vid_preview = vid.clone();
+                                                            let vid_restore = vid.clone();
+                                                            let wid_preview = wf_id_ver_row.clone();
+                                                            let wid_restore = wf_id_restore_row.clone();
+                                                            let rt_v = page_runtime.clone();
+                                                            let rt_r = page_runtime.clone();
                                                             let rev = ver["revision"]
                                                                 .as_i64()
                                                                 .unwrap_or(0);
                                                             view()
+                                                                .flex_row()
+                                                                .items_center()
+                                                                .justify_between()
                                                                 .p_2()
                                                                 .rounded(px(8.0))
                                                                 .bg(rgb(0xf5f4f1))
@@ -1614,6 +1687,36 @@ pub fn App() -> impl IntoElement {
                                                                         "rev {rev} · {vid}"
                                                                     ))
                                                                     .text_xs(),
+                                                                )
+                                                                .child(
+                                                                    view()
+                                                                        .flex_row()
+                                                                        .gap_1()
+                                                                        .child(action_button(
+                                                                            "查看",
+                                                                            "读取该版本节点图",
+                                                                            move || {
+                                                                                rt_v.load_page(
+                                                                                    "workflowVersion",
+                                                                                    json!({"id": wid_preview, "versionId": vid_preview}),
+                                                                                );
+                                                                            },
+                                                                        ))
+                                                                        .child(action_button(
+                                                                            "恢复",
+                                                                            "恢复到此版本",
+                                                                            move || {
+                                                                                rt_r.api_action(
+                                                                                    "restoreWorkflowVersion",
+                                                                                    json!({"id": wid_restore, "versionId": vid_restore}),
+                                                                                    "恢复工作流版本",
+                                                                                );
+                                                                                rt_r.load_page(
+                                                                                    "workflow",
+                                                                                    json!({"id": wid_restore, "reveal": false}),
+                                                                                );
+                                                                            },
+                                                                        )),
                                                                 )
                                                         },
                                                     ))
@@ -2597,8 +2700,19 @@ pub fn App() -> impl IntoElement {
                                                         "详情",
                                                         "切换 Bot 详情面板",
                                                         move || {
+                                                            trace_drawer_open.set(false);
                                                             details_open.set(
                                                                 !details_open.get_untracked(),
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child(action_button(
+                                                        "Trace",
+                                                        "查看完整执行链路抽屉",
+                                                        move || {
+                                                            details_open.set(false);
+                                                            trace_drawer_open.set(
+                                                                !trace_drawer_open.get_untracked(),
                                                             );
                                                         },
                                                     ))
@@ -2694,6 +2808,98 @@ pub fn App() -> impl IntoElement {
                                             .min_h(px(0.0))
                                             .flex_row()
                                             .child(page_panel)
+                                            .child(dynamic(move || {
+                                                if page.get() != "chat" || !trace_drawer_open.get() {
+                                                    return view().into_element();
+                                                }
+                                                let trace_messages = snapshot.with(|state| {
+                                                    let selected = state.selected_bot.as_deref();
+                                                    state
+                                                        .messages
+                                                        .iter()
+                                                        .filter(|m| {
+                                                            selected.is_none_or(|b| m.bot_id == b)
+                                                        })
+                                                        .cloned()
+                                                        .collect::<Vec<_>>()
+                                                });
+                                                view()
+                                                    .w(px(360.0))
+                                                    .flex_shrink_0()
+                                                    .flex_col()
+                                                    .border_l_1()
+                                                    .border_color(rgb(0xe9e7e2))
+                                                    .bg(rgb(0xfaf9f6))
+                                                    .child(
+                                                        view()
+                                                            .flex_row()
+                                                            .items_center()
+                                                            .justify_between()
+                                                            .px_3()
+                                                            .py_2()
+                                                            .border_b_1()
+                                                            .border_color(rgb(0xe9e7e2))
+                                                            .child(
+                                                                text("Full Conversation / Trace")
+                                                                    .text_xs()
+                                                                    .font_weight(FontWeight::SEMIBOLD),
+                                                            )
+                                                            .child(action_button(
+                                                                "×",
+                                                                "关闭 Trace 抽屉",
+                                                                move || {
+                                                                    trace_drawer_open.set(false);
+                                                                },
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        scroll().flex_1().p_3().child(
+                                                            if trace_messages.is_empty() {
+                                                                text("当前会话暂无可展示的 Trace 记录。")
+                                                                    .text_xs()
+                                                                    .text_color(move || {
+                                                                        theme().muted_foreground
+                                                                    })
+                                                                    .into_element()
+                                                            } else {
+                                                                view()
+                                                                    .gap_2()
+                                                                    .children(
+                                                                        trace_messages
+                                                                            .into_iter()
+                                                                            .map(|m| {
+                                                                                view()
+                                                                                    .p_3()
+                                                                                    .rounded(px(9.0))
+                                                                                    .bg(rgb(0xf2f1ec))
+                                                                                    .gap_1()
+                                                                                    .child(
+                                                                                        text(format!(
+                                                                                            "#{} · {}",
+                                                                                            m.seq,
+                                                                                            m.kind
+                                                                                        ))
+                                                                                        .text_xs()
+                                                                                        .font_weight(
+                                                                                            FontWeight::SEMIBOLD,
+                                                                                        ),
+                                                                                    )
+                                                                                    .child(
+                                                                                        text(if m.text.is_empty() {
+                                                                                            m.status
+                                                                                        } else {
+                                                                                            m.text
+                                                                                        })
+                                                                                        .text_xs(),
+                                                                                    )
+                                                                            }),
+                                                                    )
+                                                                    .into_element()
+                                                            },
+                                                        ),
+                                                    )
+                                                    .into_element()
+                                            }))
                                             .child(dynamic(move || {
                                                 if page.get() != "chat" || !details_open.get() {
                                                     return view().into_element();

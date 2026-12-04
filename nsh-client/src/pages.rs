@@ -13,6 +13,154 @@ use nsh_core::prelude::*;
 use serde_json::{Value, json};
 
 #[derive(Clone, PartialEq)]
+pub(crate) struct SshProfile {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) host: String,
+    pub(crate) user: String,
+    pub(crate) port: u16,
+    pub(crate) remote_port: u16,
+}
+
+#[derive(Clone, PartialEq)]
+pub(crate) struct SshConfigHost {
+    pub(crate) alias: String,
+    pub(crate) hostname: Option<String>,
+    pub(crate) user: Option<String>,
+}
+
+fn codync_home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("CODYNC_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".codync")))
+}
+
+fn ssh_profiles_path() -> Option<std::path::PathBuf> {
+    Some(codync_home_dir()?.join("nsh-ssh-profiles.json"))
+}
+
+pub(crate) fn load_ssh_profiles() -> Vec<SshProfile> {
+    let Some(path) = ssh_profiles_path() else {
+        return Vec::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&raw) else {
+        return Vec::new();
+    };
+    items
+        .into_iter()
+        .filter_map(|v| {
+            Some(SshProfile {
+                id: v["id"].as_str()?.to_owned(),
+                name: v["name"].as_str().unwrap_or("SSH 电脑").to_owned(),
+                host: v["host"].as_str()?.to_owned(),
+                user: v["user"].as_str().unwrap_or("").to_owned(),
+                port: v["port"].as_u64().unwrap_or(22) as u16,
+                remote_port: v["remotePort"].as_u64().unwrap_or(19222) as u16,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn save_ssh_profiles(profiles: &[SshProfile]) {
+    let Some(path) = ssh_profiles_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let arr = Value::Array(
+        profiles
+            .iter()
+            .map(|p| {
+                json!({
+                    "id": p.id,
+                    "name": p.name,
+                    "host": p.host,
+                    "user": p.user,
+                    "port": p.port,
+                    "remotePort": p.remote_port,
+                })
+            })
+            .collect(),
+    );
+    if let Ok(text) = serde_json::to_string_pretty(&arr) {
+        let _ = std::fs::write(path, text);
+    }
+}
+
+pub(crate) fn parse_ssh_config_hosts() -> Vec<SshConfigHost> {
+    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+        return Vec::new();
+    };
+    let config_path = home.join(".ssh").join("config");
+    let Ok(raw) = std::fs::read_to_string(config_path) else {
+        return Vec::new();
+    };
+    let mut hosts: Vec<SshConfigHost> = Vec::new();
+    let mut current_start = 0usize;
+    let mut current_end = 0usize;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut parts = trimmed.splitn(2, |c: char| c.is_whitespace() || c == '=');
+        let key = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+        let rest = parts.next().unwrap_or("").trim();
+        match key.as_str() {
+            "host" => {
+                current_start = hosts.len();
+                for alias in rest.split_whitespace() {
+                    if !alias.contains('*')
+                        && !alias.contains('?')
+                        && !alias.starts_with('!')
+                        && !alias.starts_with('-')
+                    {
+                        hosts.push(SshConfigHost {
+                            alias: alias.to_owned(),
+                            hostname: None,
+                            user: None,
+                        });
+                    }
+                }
+                current_end = hosts.len();
+            }
+            "match" => {
+                current_start = hosts.len();
+                current_end = hosts.len();
+            }
+            "hostname" => {
+                if let Some(val) = rest.split_whitespace().next() {
+                    for h in &mut hosts[current_start..current_end] {
+                        if h.hostname.is_none() {
+                            h.hostname = Some(val.to_owned());
+                        }
+                    }
+                }
+            }
+            "user" => {
+                if let Some(val) = rest.split_whitespace().next() {
+                    for h in &mut hosts[current_start..current_end] {
+                        if h.user.is_none() {
+                            h.user = Some(val.to_owned());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    hosts
+        .into_iter()
+        .filter(|h| h.user.as_deref() != Some("git") && seen.insert(h.alias.clone()))
+        .collect()
+}
+
+#[derive(Clone, PartialEq)]
 pub(crate) struct LocalPrefs {
     pub(crate) text_size: u32,
     pub(crate) appearance: String,
@@ -582,6 +730,12 @@ pub(crate) struct ComputersPageProps {
     pub(crate) host_bind: Option<HostBind>,
     pub(crate) local_runtime: Runtime,
     pub(crate) notice: Signal<String>,
+    pub(crate) ssh_profiles: Signal<Vec<SshProfile>>,
+    pub(crate) ssh_name: Signal<String>,
+    pub(crate) ssh_host: Signal<String>,
+    pub(crate) ssh_user: Signal<String>,
+    pub(crate) ssh_port: Signal<String>,
+    pub(crate) ssh_config_hosts: Signal<Vec<SshConfigHost>>,
     pub(crate) on_open_pairing: Box<dyn Fn() + 'static>,
 }
 
@@ -593,6 +747,12 @@ pub(crate) fn computers_page(props: ComputersPageProps) -> impl IntoElement {
         host_bind,
         local_runtime,
         notice,
+        ssh_profiles,
+        ssh_name,
+        ssh_host,
+        ssh_user,
+        ssh_port,
+        ssh_config_hosts,
         on_open_pairing,
     } = props;
     let remote = local_runtime.remote().clone();
@@ -773,32 +933,194 @@ pub(crate) fn computers_page(props: ComputersPageProps) -> impl IntoElement {
                         view().gap_2().child(device_rows).into_element()
                     }),
             )
-            .child(
+            .child({
+                let saved_profiles = ssh_profiles.get();
+                let discovered_hosts = ssh_config_hosts.get();
                 view()
                     .p_5()
                     .rounded(px(16.0))
                     .border_1()
                     .border_color(rgb(0xe7e5df))
                     .bg(rgb(0xffffff))
-                    .gap_2()
+                    .gap_3()
                     .child(
                         view()
                             .flex_row()
                             .items_center()
                             .justify_between()
                             .child(text("Over SSH").font_weight(FontWeight::SEMIBOLD))
-                            .child(disabled_action_button(
-                                "添加 SSH 电脑（尚未迁移）",
-                                "添加 SSH 电脑暂不可用",
-                                "SSH profile 管理、密钥配置发现与远程 Host 隧道尚未迁移到 NSH。",
+                            .child(action_button(
+                                "扫描 ~/.ssh/config",
+                                "读取本地 ~/.ssh/config 主机",
+                                move || {
+                                    ssh_config_hosts.set(parse_ssh_config_hosts());
+                                },
                             )),
                     )
                     .child(
-                        text("通过 SSH 在其他电脑上运行 Bot 的配置文件与隧道管理尚未迁移。")
-                            .text_sm()
+                        view()
+                            .gap_2()
+                            .child(
+                                nsh_base::input()
+                                    .value(ssh_name)
+                                    .on_change(move |v: &str| ssh_name.set(v.to_owned()))
+                                    .placeholder("显示名称（如 GPU Server）")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(px(9.0))
+                                    .border_1()
+                                    .border_color(rgb(0xe1dfda)),
+                            )
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .gap_2()
+                                    .child(
+                                        nsh_base::input()
+                                            .value(ssh_host)
+                                            .on_change(move |v: &str| ssh_host.set(v.to_owned()))
+                                            .placeholder("Host / IP / Alias")
+                                            .px_3()
+                                            .py_2()
+                                            .rounded(px(9.0))
+                                            .border_1()
+                                            .border_color(rgb(0xe1dfda)),
+                                    )
+                                    .child(
+                                        nsh_base::input()
+                                            .value(ssh_user)
+                                            .on_change(move |v: &str| ssh_user.set(v.to_owned()))
+                                            .placeholder("用户名（可选）")
+                                            .px_3()
+                                            .py_2()
+                                            .rounded(px(9.0))
+                                            .border_1()
+                                            .border_color(rgb(0xe1dfda)),
+                                    )
+                                    .child(
+                                        nsh_base::input()
+                                            .value(ssh_port)
+                                            .on_change(move |v: &str| ssh_port.set(v.to_owned()))
+                                            .placeholder("端口 22")
+                                            .px_3()
+                                            .py_2()
+                                            .rounded(px(9.0))
+                                            .border_1()
+                                            .border_color(rgb(0xe1dfda)),
+                                    ),
+                            )
+                            .child(action_button(
+                                "保存 SSH 配置",
+                                "保存 SSH Profile 到本地",
+                                move || {
+                                    let host = ssh_host.get_untracked().trim().to_owned();
+                                    if host.is_empty() {
+                                        return;
+                                    }
+                                    let name_raw = ssh_name.get_untracked().trim().to_owned();
+                                    let name = if name_raw.is_empty() {
+                                        host.clone()
+                                    } else {
+                                        name_raw
+                                    };
+                                    let user = ssh_user.get_untracked().trim().to_owned();
+                                    let port = ssh_port
+                                        .get_untracked()
+                                        .trim()
+                                        .parse::<u16>()
+                                        .unwrap_or(22);
+                                    let mut list = ssh_profiles.get_untracked();
+                                    let id = format!("ssh-{}", list.len() + 1);
+                                    list.push(SshProfile {
+                                        id,
+                                        name,
+                                        host,
+                                        user,
+                                        port,
+                                        remote_port: 19222,
+                                    });
+                                    save_ssh_profiles(&list);
+                                    ssh_profiles.set(list);
+                                    ssh_name.set(String::new());
+                                    ssh_host.set(String::new());
+                                    ssh_user.set(String::new());
+                                    ssh_port.set("22".to_owned());
+                                },
+                            )),
+                    )
+                    .child(if discovered_hosts.is_empty() {
+                        view().into_element()
+                    } else {
+                        view()
+                            .gap_1()
+                            .child(
+                                text(format!("从 ~/.ssh/config 发现（{}）", discovered_hosts.len()))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .children(discovered_hosts.into_iter().take(8).map(|item| {
+                                let alias = item.alias.clone();
+                                let host_fill = item.hostname.clone().unwrap_or_else(|| alias.clone());
+                                let user_fill = item.user.clone().unwrap_or_default();
+                                let label_txt = if user_fill.is_empty() {
+                                    format!("{alias} ({host_fill})")
+                                } else {
+                                    format!("{alias} ({user_fill}@{host_fill})")
+                                };
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .p_2()
+                                    .rounded(px(8.0))
+                                    .bg(rgb(0xf5f4f1))
+                                    .child(text(label_txt).text_xs())
+                                    .child(action_button("填入", "填入此 SSH 主机", move || {
+                                        ssh_name.set(alias.clone());
+                                        ssh_host.set(host_fill.clone());
+                                        ssh_user.set(user_fill.clone());
+                                    }))
+                            }))
+                            .into_element()
+                    })
+                    .child(if saved_profiles.is_empty() {
+                        text("尚未保存任何 SSH 电脑配置。")
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground)
+                            .into_element()
+                    } else {
+                        view()
+                            .gap_2()
+                            .children(saved_profiles.into_iter().map(|p| {
+                                let pid = p.id.clone();
+                                let title = if p.user.is_empty() {
+                                    format!("{} · {}:{}", p.name, p.host, p.port)
+                                } else {
+                                    format!("{} · {}@{}:{}", p.name, p.user, p.host, p.port)
+                                };
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .p_3()
+                                    .rounded(px(9.0))
+                                    .bg(rgb(0xf5f4f1))
+                                    .child(text(title).text_xs().font_weight(FontWeight::MEDIUM))
+                                    .child(action_button("删除", "删除 SSH 配置", move || {
+                                        let mut list = ssh_profiles.get_untracked();
+                                        list.retain(|item| item.id != pid);
+                                        save_ssh_profiles(&list);
+                                        ssh_profiles.set(list);
+                                    }))
+                            }))
+                            .into_element()
+                    })
+                    .child(
+                        text("NSH SSH 隧道进程拉起仍待后续阶段实现；配置文件与 ~/.ssh/config 发现已持久化到本地。")
+                            .text_xs()
                             .text_color(move || theme().muted_foreground),
-                    ),
-            )
+                    )
+            })
             .child(
                 view()
                     .p_5()
@@ -1892,6 +2214,10 @@ pub(crate) fn usage_page(
                     .child(if services.is_empty() {
                         view().into_element()
                     } else {
+                        let service_ids: Vec<String> = services
+                            .iter()
+                            .filter_map(|s| s["id"].as_str().map(str::to_owned))
+                            .collect();
                         view()
                             .p_4()
                             .rounded(px(14.0))
@@ -1899,29 +2225,78 @@ pub(crate) fn usage_page(
                             .border_color(rgb(0xe7e5df))
                             .bg(rgb(0xffffff))
                             .gap_2()
-                            .child(text("显示配置（Services）").text_sm().font_weight(FontWeight::SEMIBOLD))
-                            .children(services.into_iter().map(|svc| {
+                            .child(
+                                text("显示配置与排序（Services）")
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .children(services.into_iter().enumerate().map(|(idx, svc)| {
                                 let id = svc["id"].as_str().unwrap_or_default().to_owned();
                                 let name = svc["name"].as_str().unwrap_or(&id).to_owned();
                                 let shown = svc["shown"].as_bool().unwrap_or(true);
                                 let rt = runtime.clone();
+                                let rt_up = runtime.clone();
+                                let rt_down = runtime.clone();
+                                let mut up_ids = service_ids.clone();
+                                if idx > 0 && idx < up_ids.len() {
+                                    up_ids.swap(idx, idx - 1);
+                                }
+                                let mut down_ids = service_ids.clone();
+                                if idx + 1 < down_ids.len() {
+                                    down_ids.swap(idx, idx + 1);
+                                }
+                                let can_up = idx > 0;
+                                let can_down = idx + 1 < service_ids.len();
                                 view()
                                     .flex_row()
                                     .items_center()
                                     .justify_between()
                                     .child(text(name).text_sm())
-                                    .child(action_button(
-                                        if shown { "隐藏" } else { "显示" },
-                                        "切换 Provider 用量显示",
-                                        move || {
-                                            rt.api_action(
-                                                "setUsageShown",
-                                                json!({"id": id, "shown": !shown}),
-                                                "更新用量显示",
-                                            );
-                                            rt.load_page("usage", json!({}));
-                                        },
-                                    ))
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .gap_1()
+                                            .child(guarded_action_button(
+                                                "↑",
+                                                "上移 Provider 排序",
+                                                can_up,
+                                                "已在最前",
+                                                move || {
+                                                    rt_up.api_action(
+                                                        "setUsageOrder",
+                                                        json!({"ids": up_ids}),
+                                                        "调整用量排序",
+                                                    );
+                                                    rt_up.load_page("usage", json!({}));
+                                                },
+                                            ))
+                                            .child(guarded_action_button(
+                                                "↓",
+                                                "下移 Provider 排序",
+                                                can_down,
+                                                "已在最后",
+                                                move || {
+                                                    rt_down.api_action(
+                                                        "setUsageOrder",
+                                                        json!({"ids": down_ids}),
+                                                        "调整用量排序",
+                                                    );
+                                                    rt_down.load_page("usage", json!({}));
+                                                },
+                                            ))
+                                            .child(action_button(
+                                                if shown { "隐藏" } else { "显示" },
+                                                "切换 Provider 用量显示",
+                                                move || {
+                                                    rt.api_action(
+                                                        "setUsageShown",
+                                                        json!({"id": id, "shown": !shown}),
+                                                        "更新用量显示",
+                                                    );
+                                                    rt.load_page("usage", json!({}));
+                                                },
+                                            )),
+                                    )
                             }))
                             .into_element()
                     })
