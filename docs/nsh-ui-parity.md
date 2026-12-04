@@ -112,6 +112,10 @@ NSH 原生截图由隔离 `nsh test nsh-client/UiVisual.test.tsx --target macos`
 
 账户和手机安全验证按独立验收层次记录，不互相代替：隔离单测与临时 Host；macOS native UI 测试；开发 `.app` 签名/启动 smoke；真实 Clerk OAuth 与 Keychain 会话；真实 iPhone 扫码/审批/撤销；真实 Cloud Relay/端到端消息和断线恢复；正式 Developer ID 签名/公证/安装升级/卸载。后几类如缺凭据、设备、服务端 callback allowlist 或 Apple 签名环境，标为环境阻塞，不把前几类结果提升为真实设备通过。
 
-## 加密远程对话与配对轮询增量
+## 远程文件、审批和运行设置增量（基线 2f6b2a1）
+
+新增真实加密上传/下载与内联预览、服务端选项驱动的审批允许/拒绝、Agent 能力菜单及模型/Thinking 高级配置。断线、回执丢失、重连、撤销与禁止重放由同一 native surface + 真隔离 Host + 确定 ACP 验证；真实模型、正常 Clerk 登录后的 RemoteRuntime UI 全链路与 iPhone 仍未验收。账户页增加登录/登记明确确认、callback 去重和按用户隔离的本次登记状态。新增 15 条边界单测，workspace 64 passed / 3 ignored；本批必要回归结果、fixture 边界、截图与未完成项见 [新专项记录](nsh-remote-features-validation.md)。前文 Pi、群聊、配对及私有 Relay 等为历史证据，不重复计作本批成果。系统 picker/general clipboard 保持未验收，没有重试启动审批或换通道。
+
+## 加密远程对话与配对轮询增量（2f6b2a1 历史批次）
 
 本批补齐真正的远程 Bot/历史初始回放、按认证电脑与连接世代隔离的加密文字/历史/停止、显式重连与不重放策略，以及配对请求自动刷新。新增 macOS native 配对发现/确认 + 真实隔离 Host/加密协议 peer/客户端镜像整合；另跑隔离私有 Relay。完整步骤、证据分层及仍缺的 Clerk/Keychain/真实手机/生产 Cloud 验收见 [专项记录](nsh-remote-access-validation.md)。native 测试截图为 SDK 进程内 render，不能当 WindowServer 实拍或官方同状态对照；没有相似度分数。系统 picker/general clipboard 启动审批仍未验收，未换通道或重试卡片。

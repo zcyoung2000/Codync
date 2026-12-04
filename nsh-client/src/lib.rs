@@ -1,10 +1,17 @@
+mod account_journey;
 mod bot_template;
 mod chat_chrome;
 mod chat_ui;
 mod local_files;
 mod pages;
+mod remote_actions;
 pub mod remote_chat;
 mod remote_chat_ui;
+#[cfg(test)]
+mod remote_feature_tests;
+#[cfg(debug_assertions)]
+mod remote_qa;
+pub mod remote_transfer;
 use chat_ui::{bot_form, filtered_bots, fresh_bot, model_controls, native_menu, roster_preview};
 use nsh_base::MenuButtonItem;
 use pages::{
@@ -43,10 +50,21 @@ fn native(registry: &mut Registry) {
 #[component]
 /// Codync's desktop window and first NSH-native screen.
 pub fn App() -> impl IntoElement {
+    #[cfg(debug_assertions)]
+    if remote_qa::requested() {
+        return app_window()
+            .id("main")
+            .default_size(size(px(1200.0), px(800.0)))
+            .content(|| {
+                remote_qa::surface_if_env()
+                    .unwrap_or_else(|| text("隔离工作台启动条件不满足").into_element())
+            });
+    }
     let runtime = Runtime::start();
     let remote = runtime.remote().clone();
     let snapshot = signal(runtime.snapshot());
     let remote_notice = signal(String::new());
+    let account_journey = signal(account_journey::Journey::default());
     let browser_opening = signal(None::<u64>);
     let remote_event_log = signal(Vec::<String>::new());
     let remote_chat_state = signal(remote_chat::RemoteChat::default());
@@ -184,7 +202,9 @@ pub fn App() -> impl IntoElement {
             if !is_account_callback(&callback) {
                 continue;
             }
-            let Some(attempt) = callback_runtime.snapshot().remote.sign_in_attempt else {
+            let Some(attempt) =
+                account_journey::callback_attempt(&callback_runtime.remote().snapshot())
+            else {
                 continue;
             };
             let _ = callback_runtime
@@ -201,6 +221,11 @@ pub fn App() -> impl IntoElement {
     let state = snapshot;
     set_interval(Duration::from_millis(350), move || {
         let mut next = polling.snapshot();
+        let mut journey = account_journey.get_untracked();
+        journey.observe(&next.remote);
+        if journey != account_journey.get_untracked() {
+            account_journey.set(journey);
+        }
         chat_ui::reconcile_delivery(&mut next.messages, &next.trace_messages);
         let candidate = if remote_notice.get_untracked().is_empty() {
             next.notice.clone()
@@ -314,6 +339,11 @@ pub fn App() -> impl IntoElement {
         }
         let replies = next.remote.replies.values().cloned().collect::<Vec<_>>();
         for reply in replies {
+            let mut journey = account_journey.get_untracked();
+            journey.complete(&reply, &next.remote);
+            if journey != account_journey.get_untracked() {
+                account_journey.set(journey);
+            }
             if automatic_pairing_refresh.get_untracked() == Some(reply.id) {
                 automatic_pairing_refresh.set(None);
                 if reply.succeeded {
@@ -334,6 +364,16 @@ pub fn App() -> impl IntoElement {
                 continue;
             }
             if reply.succeeded {
+                if matches!(
+                    reply.action,
+                    RemoteAction::SignOut
+                        | RemoteAction::ConfigureAccount
+                        | RemoteAction::FinishSignIn
+                        | RemoteAction::RestoreAccount
+                ) {
+                    remote_chat_state.update(remote_chat::RemoteChat::clear);
+                    remote_chat_draft.set(String::new());
+                }
                 if matches!(
                     reply.action,
                     RemoteAction::ConnectDirect | RemoteAction::ConnectRelay
@@ -399,6 +439,7 @@ pub fn App() -> impl IntoElement {
             remote_chat_state.update(remote_chat::RemoteChat::disconnected);
         }
 
+        remote_chat_ui::flush(&remote_poll, remote_chat_state);
         let mut pending = Vec::new();
         for (request_id, sent_text, sent_files, is_thread, sent_bot) in pending_send.get_untracked()
         {
@@ -770,6 +811,7 @@ pub fn App() -> impl IntoElement {
                     snapshot.with(|state| state.remote.clone()),
                     remote_runtime.clone(),
                     remote_notice,
+                    account_journey,
                 )
                 .into_element();
             }
@@ -4648,6 +4690,7 @@ fn account_page(
     state: RemoteSnapshot,
     runtime: RemoteRuntime,
     notice: Signal<String>,
+    journey: Signal<account_journey::Journey>,
 ) -> impl IntoElement {
     let configured = state.account_phase != AccountPhase::Unconfigured;
     let signed_in = state.account_phase == AccountPhase::SignedIn;
@@ -4675,14 +4718,7 @@ fn account_page(
             .flex_row()
             .flex_wrap()
             .gap_2()
-            .child(action_button("注册此 NSH 设备", "将此设备登记到 Codync 账户", {
-                let remote = remote.clone();
-                move || submit_remote(
-                    remote.clone(),
-                    notice,
-                    RemoteOperation::RegisterDevice { name: "Codync NSH on this Mac".into() },
-                )
-            }))
+            .child(register_account_device_button(remote.clone(),notice,journey))
             .child(action_button("刷新账户电脑", "刷新已登记电脑", {
                 let remote = remote.clone();
                 move || submit_remote(remote.clone(), notice, RemoteOperation::RefreshComputers)
@@ -4794,6 +4830,9 @@ fn account_page(
                         .child(text(if signed_in { "账户已登录" } else if configured { "官方账户 API" } else { "未配置" })
                             .text_xs().text_color(if signed_in { rgb(0x34764b) } else { rgb(0x8a5c32) })))
                     .child(text(account_detail).text_sm().text_color(move || theme().muted_foreground))
+                    .child(text(format!("登录回调：{}（已声明，系统投递/Clerk allowlist 待实机验收）",ACCOUNT_CALLBACK_URL)).text_xs())
+                    .child(text("会话存储：macOS Keychain 独立服务 dev.codync.desktop.nsh.accounts.v1；真实读写尚未验收。").text_xs())
+                    .child(text(journey.with(|j|j.registration().to_owned())).text_xs())
                     .child(controls)
                     .child(notice_element),
             )
@@ -4810,19 +4849,51 @@ fn account_page(
     )
 }
 
+fn register_account_device_button(
+    runtime: RemoteRuntime,
+    notice: Signal<String>,
+    journey: Signal<account_journey::Journey>,
+) -> impl IntoElement {
+    let s = runtime.snapshot();
+    let enabled = s.account_phase == AccountPhase::SignedIn && s.pending.is_empty();
+    guarded_action_button(
+        "注册此 NSH 设备",
+        "将此设备登记到 Codync 账户",
+        enabled,
+        "请先登录，并等待当前账户操作完成。",
+        move || {
+            let runtime = runtime.clone();
+            let actor = runtime.snapshot().user.map(|u| u.id);
+            spawn(async move {
+                if let Ok(result)=alert_dialog().title("登记此 NSH 安装").description("向当前已登录账户登记此安装的公钥。这不会认领本机 Host、批准手机或证明 iPhone 已互通。").cancel("cancel","取消").action("register","登记此安装").show().await&&result.action.as_deref()==Some("register"){let current=runtime.snapshot();if current.account_phase!=AccountPhase::SignedIn||current.user.as_ref().map(|u|&u.id)!=actor.as_ref()||!current.pending.is_empty(){notice.set("账户或待处理操作已变化；未登记设备。".into());return;}match runtime.submit(RemoteOperation::RegisterDevice{name:"Codync NSH on this Mac".into()}){Ok(id)=>{journey.update(|j|j.track_registration(id,&current));notice.set("设备登记请求已提交，等待 Cloud 回执。".into());},Err(_)=>notice.set("设备登记未入队；请等待当前操作完成。".into())}}
+            });
+        },
+    )
+}
+
 fn sign_in_button(
     label: &'static str,
     provider: Provider,
     runtime: RemoteRuntime,
     notice: Signal<String>,
 ) -> impl IntoElement {
-    action_button(label, "使用系统浏览器登录 Codync", move || {
-        submit_remote(
-            runtime.clone(),
-            notice,
-            RemoteOperation::BeginSignIn(provider),
-        );
-    })
+    let phase = runtime.snapshot();
+    let enabled = matches!(
+        phase.account_phase,
+        AccountPhase::SignedOut | AccountPhase::VerificationRequired
+    ) && phase.pending.is_empty();
+    guarded_action_button(
+        label,
+        "使用系统浏览器登录 Codync",
+        enabled,
+        "请先完成或取消当前账户操作。",
+        move || {
+            let runtime = runtime.clone();
+            spawn(async move {
+                if let Ok(result)=alert_dialog().title("登录并保存此安装会话").description("此操作将使用系统浏览器。登录过程中会在独立 NSH Keychain 服务保存客户端/会话凭据；设备登记仍需另行确认。").cancel("cancel","取消").action("sign-in","继续登录").show().await&&result.action.as_deref()==Some("sign-in"){let current=runtime.snapshot();if !matches!(current.account_phase,AccountPhase::SignedOut|AccountPhase::VerificationRequired)||!current.pending.is_empty(){notice.set("账户状态已变化；未重复启动登录。".into());return;}submit_remote(runtime,notice,RemoteOperation::BeginSignIn(provider));}
+            });
+        },
+    )
 }
 
 fn account_phase_label(phase: AccountPhase) -> &'static str {
@@ -5832,6 +5903,7 @@ fn account_config() -> Option<AccountConfig> {
 
 fn is_account_callback(url: &str) -> bool {
     url.len() <= 4096
+        && !url.chars().any(|c| c.is_control() || c == '#')
         && (url == ACCOUNT_CALLBACK_URL
             || url
                 .strip_prefix(ACCOUNT_CALLBACK_URL)
@@ -5901,7 +5973,7 @@ fn disabled_action_button(
 
 fn guarded_action_button(
     label: impl Into<String>,
-    accessibility_label: &'static str,
+    accessibility_label: impl Into<String>,
     enabled: bool,
     reason: &'static str,
     action: impl Fn() + 'static,
@@ -5915,7 +5987,7 @@ fn guarded_action_button(
 
 fn action_button(
     label: impl Into<String>,
-    accessibility_label: &'static str,
+    accessibility_label: impl Into<String>,
     action: impl Fn() + 'static,
 ) -> impl IntoElement {
     view()
@@ -5925,7 +5997,7 @@ fn action_button(
         .bg(rgb(0xf1f0ed))
         .active(|style| style.opacity(0.65))
         .on_press(action)
-        .label(accessibility_label)
+        .label(accessibility_label.into())
         .child(
             text(label.into())
                 .text_sm()

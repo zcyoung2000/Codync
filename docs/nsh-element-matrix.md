@@ -51,15 +51,19 @@
 
 | 页面/区域 | 官方元素与源文件 | 官方触发行为与副作用 | NSH 控件与当前实现 | 权限 / 禁用 / 确认保护 | 测试与验证证据 | 差距 / 下一步 |
 |---|---|---|---|---|---|---|
-| Account | Apple / Google / GitHub 登录 | 打开系统浏览器完成 Clerk OAuth 并通过 `dev.codync.desktop.nsh://callback` 回传 | `BeginSignIn(Provider)`；未配置时渲染 `disabled_control` | 未配置禁用；等待浏览器时显示 `取消登录` | `App.test.tsx`（未配置态）、`nsh-04-account.png`（已配置未登录态） | 真实 Clerk OAuth 端到端未实机验收 |
-| Account | 注册此 NSH 设备 / 刷新 / 退出并撤销 | 登记当前设备密钥 / 刷新电脑 / 撤销本地设备密钥 | `RegisterDevice` / `RefreshComputers` / `SignOut`（带确认弹窗） | 仅 `SignedIn` 显示；退出带破坏性确认 | `cargo test` | 需实机 Clerk + Keychain 验收 |
+| Account | Apple / Google / GitHub 登录 | 打开系统浏览器完成 Clerk OAuth 并通过 `dev.codync.desktop.nsh://callback` 回传 | 开始前确认系统浏览器与独立 Keychain 写入；精确 callback origin、重复投递/边界去重；未配置时禁用 | 未配置禁用；等待浏览器时显示 `取消登录` | `App.test.tsx`（未配置态）、`nsh-04-account.png`（本批隔离未配置/未初始化态，callback/Keychain/登记状态可见） | 真实 Clerk OAuth 端到端未实机验收 |
+| Account | 注册此 NSH 设备 / 刷新 / 退出并撤销 | 登记当前设备密钥 / 刷新电脑 / 撤销本地设备密钥 | 设备登记与退出各自确认；登记回执绑定请求 ID/当前用户，本次未确认不推断已登记；刷新不批准手机 | 仅 `SignedIn` 显示；退出带破坏性确认 | `cargo test` | 需实机 Clerk + Keychain 验收 |
 | Phone Pairing | 生成一次性配对二维码 / 清除 | 调用 Host 生成配对 URL 与 6 位短码并渲染 SVG QR；支持清除本地显示 | `PairingOffer { short_code: true }` / `confirm_clear_pairing_offer` | Host 离线时禁用（`Host 未连接，暂不能生成配对码`）；过期自动隐藏 QR | `App.test.tsx`、`nsh-05-pairing.png` | 需真实 iPhone 扫码实机验收 |
 | Phone Pairing | 待批准请求（拒绝 / 仅批准手机 / 批准并加入账户） | 每两秒刷新真实请求；展示设备、平台、核对码与移除清单，确认后提交 Host | `confirm_pairing_decision`；稳定页面投影、自动刷新不覆盖操作反馈 | `批准并加入当前账户` 需 `can_join && signed_in` | `RemotePairing.test.tsx --target macos` + 新真实隔离 Host/加密协议 peer 整合 | 非实机：真实 iPhone/账户加入仍未验收 |
 | Phone Pairing | 已授权设备 -> `撤销` | 从 Host 撤销指定已授权手机 | `paired_device_card` -> `alert_dialog` 确认后 `RevokeDevice` | 破坏性操作二次确认 | `cargo test` | 需真实设备撤销验收 |
 | Cloud / Relay | 刷新 / 启用或关闭 Cloud Relay / 手机直连 | 切换 Host Cloud Relay 开关或切换 IPv4 监听范围（重启托管 Host） | `confirm_cloud_toggle` / `confirm_host_bind` | 外部 Host 禁用直连切换；直连与 Cloud 变更带确认 | `App.test.tsx`、`nsh-06-cloud-relay.png` | 需真实 Cloud Relay 互通验收 |
 | Cloud / Relay | 预览并加入当前账户 | 预览将移除的本地手机后认领 Host 到账户 | `PreviewJoin` -> 二次确认 `ClaimLocalHost` | 需 `SignedIn && can_join_account` | `cargo test` | 需真实账户合并验收 |
 | Cloud / Relay | 账户电脑列表 -> 连接 / 断开 / 打开远程对话 | 认证电脑后从 since=0 回放 Bot/历史；全部 catch-up 后可操作；显式重连补齐 | `ConnectDirect` / `ConnectRelay` / `Disconnect` + `RemoteChat` | 按电脑/subscription/epoch 隔离；未同步/换电脑/退出/resync 禁止发送；不重放变更 | 新 mirror 6 单测、真实隔离 Direct + 私有 Relay 协议、离线 headless/native UI | 真实 Clerk/生产 Cloud/手机/登录后 connected UI 仍未验收 |
-| 远程对话 | Bot 列表 / 多行输入 / 发送 / 停止 / 更早历史 | 当前电脑加密 ChannelCall history/send/stop；Bot 草稿与晚到返回分离 | `remote_chat_ui.rs`，不走本机 HTTP；删除墓碑防止旧历史复活 | 未连接发送禁用；未确认结果不重发；退出清内存 | `RemoteAccess.test.tsx`、`remote-access-qa` 真 Host/加密/确定 ACP，见专项文档 | 远程附件/反应/审批/Agent/模型操作未迁移；不是实机互通 |
+| 远程对话 | Bot 列表 / 多行输入 / 发送 / 停止 / 更早历史 | 当前电脑加密 ChannelCall history/send/stop；Bot 草稿与晚到返回分离 | 同一原生 surface 经加密 RPC；草稿/文件/编辑器按电脑与 epoch 隔离；删除墓碑也阻挡晚到设置；历史覆盖非可见 entry | 未连接发送禁用；未确认结果不重发；退出清内存 | `RemoteAccess` headless/native；`RemoteFeatures` 真隔离 Host/加密/native 组件/确定 ACP；见新专项记录 | 附件/审批/模型已接入；真实账号/手机/生产 Relay、跨真实 Agent、Agent 共享文件/反应仍未验收 |
+
+| 远程附件 | 添加 / 移除 / 加密上传读取 / 内联预览 / 另存为 | 384 KiB 分块、UUID、最终回执与下载一致性校验；20 MiB/文件、各侧 40 MiB 预算 | `remote_transfer` + `remote_actions`；内存图片/文本；保存路径由系统面板选定 | 未确认上传需明确新 UUID 重传，断线/重同步不重放；移除不冒称清理服务器孤立文件 | Native 实际 9 次成功 upload（含丢回执注入后明确重传）、4 readUpload、两文件逐字节相等和内联图 | 系统 picker/另存为未验；Agent readFile/工件未迁移 |
+| 远程审批 | 允许 / 拒绝 | 仅采用服务端 permission options 的 optionId | 等回执时禁重复；结束卡折叠；不执行卡内命令 | 校验电脑/Bot/entry/epoch/pending | Native 确定 ACP：真实 Host yes/no 与 Agent 结果；不是实际模型审批 | 真实模型审批/系统授权仍未验 |
+| 远程运行设置 | Agent / 模型 / Thinking | 原生能力菜单；未安装禁用、登录状态如实显示；高级模型 ID/JSON | 已审核版本开启；表单绑定原 Bot/epoch；仅 Host 保存回执不等于 Agent 接受 | pending 禁重复；群/线程单一 Agent 菜单禁用；未知扩展不猜测 | Native qa-large + thinking high 经确定 ACP 回报生效；15 条新增边界/状态单测 | 模型目录填充、跨真实 Agent、真实模型/手机仍未验；[证据与复现](nsh-remote-features-validation.md) |
 
 ## 5. Computers、Network 与 Settings 子页
 

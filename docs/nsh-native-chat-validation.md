@@ -82,6 +82,10 @@ arm64 可执行文件 SHA-256：`eed9f120d9da594e3d77a8e31e5f7e5c9d81b66d3c9200d
 
 账号/设备下一步的具体前置条件：允许隔离原生工作台；可用的 Clerk 测试登录与允许 `dev.codync.desktop.nsh://callback` 的回调配置；用户在系统浏览器自行完成认证；只操作测试会话的 Keychain 登记/撤销；一台可运行客户端并确认扫码/六位码的真实 iPhone；用户明确允许隔离测试 Host 的 LAN 或测试 Cloud/Relay 路径。不得改生产 Host 绑定、读取生产 Keychain/会话、虚构设备或把内存协议测试当手机互通。**这些真实 Clerk/Keychain/iPhone/Cloud/Relay/手机消息验收仍未完成。**
 
-## 加密远程对话与配对轮询增量
+## 远程文件、审批和运行设置增量（基线 2f6b2a1）
+
+新增真实加密上传/下载与内联预览、服务端选项驱动的审批允许/拒绝、Agent 能力菜单及模型/Thinking 高级配置。断线、回执丢失、重连、撤销与禁止重放由同一 native surface + 真隔离 Host + 确定 ACP 验证；真实模型、正常 Clerk 登录后的 RemoteRuntime UI 全链路与 iPhone 仍未验收。账户页增加登录/登记明确确认、callback 去重和按用户隔离的本次登记状态。新增 15 条边界单测，workspace 64 passed / 3 ignored；本批必要回归结果、fixture 边界、截图与未完成项见 [新专项记录](nsh-remote-features-validation.md)。前文 Pi、群聊、配对及私有 Relay 等为历史证据，不重复计作本批成果。系统 picker/general clipboard 保持未验收，没有重试启动审批或换通道。
+
+## 加密远程对话与配对轮询增量（2f6b2a1 历史批次）
 
 本批补齐真正的远程 Bot/历史初始回放、按认证电脑与连接世代隔离的加密文字/历史/停止、显式重连与不重放策略，以及配对请求自动刷新。新增 macOS native 配对发现/确认 + 真实隔离 Host/加密协议 peer/客户端镜像整合；另跑隔离私有 Relay。完整步骤、证据分层及仍缺的 Clerk/Keychain/真实手机/生产 Cloud 验收见 [专项记录](nsh-remote-access-validation.md)。native 测试截图为 SDK 进程内 render，不能当 WindowServer 实拍或官方同状态对照；没有相似度分数。系统 picker/general clipboard 启动审批仍未验收，未换通道或重试卡片。

@@ -7,20 +7,93 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, PartialEq)]
 pub enum Call {
     Subscribe,
-    History { bot: String, before: i64 },
-    Send { bot: String, text: String },
-    Stop { bot: String },
+    Capabilities,
+    History {
+        bot: String,
+        before: i64,
+    },
+    Send {
+        bot: String,
+        text: String,
+    },
+    Stop {
+        bot: String,
+    },
+    SendFiles {
+        bot: String,
+        text: String,
+        files: Vec<String>,
+        nonce: String,
+    },
+    Upload {
+        bot: String,
+        file: crate::remote_transfer::Outgoing,
+        offset: usize,
+    },
+    ReadUpload {
+        bot: String,
+        id: String,
+        offset: usize,
+    },
+    Models {
+        bot: String,
+        backend: String,
+        login_profile: Value,
+    },
+    Patch {
+        bot: String,
+        patch: Value,
+    },
+    Permission {
+        bot: String,
+        entry: String,
+        option: String,
+    },
 }
 impl Call {
     pub fn rpc(&self) -> Option<(&'static str, Value)> {
         match self {
             Self::Subscribe => None,
+            Self::Capabilities => Some(("hello", json!({}))),
             Self::History { bot, before } => Some((
                 "history",
                 json!({"botId":bot,"beforeSeq":before,"limit":100}),
             )),
             Self::Send { bot, text } => Some(("send", json!({"botId":bot,"text":text}))),
             Self::Stop { bot } => Some(("stop", json!({"botId":bot}))),
+            Self::SendFiles {
+                bot,
+                text,
+                files,
+                nonce,
+            } => Some((
+                "send",
+                json!({"botId":bot,"text":text,"attachments":files,"clientNonce":nonce}),
+            )),
+            Self::Upload { bot, file, offset } => {
+                let (data, done) = file.chunk(*offset)?;
+                Some((
+                    "upload",
+                    json!({"botId":bot,"uploadId":file.id,"name":file.name,"offset":offset,"data":data,"done":done}),
+                ))
+            }
+            Self::ReadUpload { bot, id, offset } => Some((
+                "readUpload",
+                json!({"botId":bot,"uploadId":id,"offset":offset}),
+            )),
+            Self::Models {
+                backend,
+                login_profile,
+                ..
+            } => Some((
+                "agentModels",
+                json!({"backend":backend,"loginProfile":login_profile}),
+            )),
+            Self::Patch { patch, .. } => Some(("updateBot", patch.clone())),
+            Self::Permission { entry, option, .. } => Some((
+                "respondPermission",
+                json!({"entryId":entry,"optionId":option}),
+            )),
         }
     }
 }
@@ -43,6 +116,13 @@ pub struct RemoteChat {
     pub entries: BTreeMap<String, Value>,
     pub drafts: BTreeMap<String, String>,
     pub notice: String,
+    pub host_version: String,
+    pub backends: Vec<Value>,
+    pub catalogs: BTreeMap<String, Value>,
+    pub transfers: crate::remote_transfer::Transfers,
+    pub(crate) outbox: std::collections::VecDeque<Call>,
+    pub(crate) answered: BTreeSet<String>,
+    pub(crate) history_exhausted: BTreeSet<String>,
     epoch: u64,
     subscription: Option<u64>,
     catch_up: usize,
@@ -53,12 +133,35 @@ pub struct RemoteChat {
 impl RemoteChat {
     pub fn begin(&mut self, computer: &str, hello: &Value) {
         let epoch = self.epoch.saturating_add(1);
+        let same = self.computer.as_deref() == Some(computer);
+        let drafts = if same {
+            std::mem::take(&mut self.drafts)
+        } else {
+            BTreeMap::new()
+        };
+        let mut transfers = if same {
+            std::mem::take(&mut self.transfers)
+        } else {
+            crate::remote_transfer::Transfers::default()
+        };
+        transfers.incoming.clear();
+        for files in transfers.outgoing.values_mut() {
+            for file in files {
+                file.complete = false;
+                file.uncertain = true;
+                file.confirmed = 0;
+            }
+        }
         // Fresh snapshot on every explicit connection; no cursor survives an identity change.
         *self = Self {
             epoch,
             computer: Some(computer.into()),
             name: hello["name"].as_str().unwrap_or("远程电脑").into(),
             connected: true,
+            host_version: hello["version"].as_str().unwrap_or_default().into(),
+            backends: hello["backends"].as_array().cloned().unwrap_or_default(),
+            drafts,
+            transfers,
             ..Self::default()
         };
     }
@@ -69,9 +172,18 @@ impl RemoteChat {
             ..Self::default()
         };
     }
+    pub(crate) fn invalidate(&mut self, notice: &str) {
+        self.ready = false;
+        self.needs_resync = true;
+        self.transfers.interrupt();
+        self.outbox.clear();
+        self.notice = notice.into();
+    }
     pub fn disconnected(&mut self) {
         self.connected = false;
         self.ready = false;
+        self.transfers.interrupt();
+        self.outbox.clear();
         self.notice = "远程连接已断开；保留只读快照，重连后重新同步，不重发消息。".into();
     }
     pub fn track(&mut self, id: u64, call: Call) {
@@ -86,13 +198,57 @@ impl RemoteChat {
             );
         }
     }
+    pub(crate) fn has_pending_key(&self, key: &str) -> bool {
+        self.pending.values().any(|p| p.call.key() == key)
+    }
+    pub fn take_outbox(&mut self) -> Vec<Call> {
+        self.outbox.drain(..).collect()
+    }
+    pub fn history_before(&self, bot: &str) -> Option<i64> {
+        if self.history_exhausted.contains(bot) {
+            None
+        } else {
+            Some(
+                self.entries
+                    .values()
+                    .filter(|e| e["botId"] == bot)
+                    .filter_map(|e| e["seq"].as_i64())
+                    .min()
+                    .unwrap_or(i64::MAX),
+            )
+        }
+    }
+    pub(crate) fn orphan_upload_bytes(&self) -> usize {
+        self.pending
+            .values()
+            .filter_map(|p| {
+                if let Call::Upload { file, .. } = &p.call {
+                    Some(file)
+                } else {
+                    None
+                }
+            })
+            .filter(|f| {
+                !self
+                    .transfers
+                    .outgoing
+                    .values()
+                    .flatten()
+                    .any(|a| a.id == f.id)
+            })
+            .map(|f| f.bytes.len())
+            .sum()
+    }
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
     pub fn owns(&self, id: u64) -> bool {
         self.pending.contains_key(&id)
     }
     pub fn sending(&self) -> bool {
         self.pending
             .values()
-            .any(|p| matches!(p.call, Call::Send { .. }))
+            .any(|p| matches!(p.call, Call::Send { .. } | Call::SendFiles { .. }))
     }
     pub fn can_send(&self) -> bool {
         self.connected
@@ -109,6 +265,7 @@ impl RemoteChat {
             return None;
         }
         self.selected = Some(bot.into());
+        self.request_models(bot);
         Some(Call::History {
             bot: bot.into(),
             before: i64::MAX,
@@ -121,7 +278,8 @@ impl RemoteChat {
             return None;
         }
         if !reply.succeeded {
-            self.notice = if matches!(pending.call, Call::Send { .. }) {
+            self.disconnected();
+            self.notice = if matches!(pending.call, Call::Send { .. } | Call::SendFiles { .. }) {
                 "发送结果未确认；请重新连接并查看历史，不会自动重发。"
             } else {
                 "远程请求失败；请检查连接后手动操作。"
@@ -135,6 +293,12 @@ impl RemoteChat {
             Call::History { bot, .. } => {
                 if self.deleted_bots.contains(&bot) {
                     return None;
+                }
+                let count = value["entries"].as_array().map_or(0, Vec::len);
+                if count < 100 {
+                    self.history_exhausted.insert(bot.clone());
+                } else {
+                    self.history_exhausted.remove(&bot);
                 }
                 for entry in value["entries"].as_array().into_iter().flatten() {
                     if entry["botId"] == bot {
@@ -151,6 +315,7 @@ impl RemoteChat {
                 return Some((bot, text));
             }
             Call::Stop { .. } => self.notice = "已向远程 Host 提交停止请求".into(),
+            other => return self.complete_feature(other, value),
         }
         None
     }
@@ -170,9 +335,7 @@ impl RemoteChat {
             return;
         }
         if self.entries.len() >= 5000 && !self.entries.contains_key(id) {
-            self.needs_resync = true;
-            self.ready = false;
-            self.notice = "远程缓存达到上限；请断开后重新同步。".into();
+            self.invalidate("远程缓存达到上限；请断开后重新同步。");
             return;
         }
         self.entries.insert(id.into(), entry.clone());
@@ -194,16 +357,12 @@ impl RemoteChat {
             return false;
         };
         if kind == "resync" {
-            self.ready = false;
-            self.needs_resync = true;
-            self.notice = "事件流要求重新同步；请显式断开并重新连接。未重放消息。".into();
+            self.invalidate("事件流要求重新同步；请显式断开并重新连接。未重放消息。");
             return true;
         }
         if kind == "hello" {
             if event["computerId"].as_str() != Some(computer) {
-                self.ready = false;
-                self.needs_resync = true;
-                self.notice = "远程事件身份不一致；已禁用发送，请断开并核对电脑。".into();
+                self.invalidate("远程事件身份不一致；已禁用发送，请断开并核对电脑。");
                 return true;
             }
             self.catch_up = event["catchUp"].as_u64().unwrap_or(0) as usize;
@@ -232,6 +391,9 @@ impl RemoteChat {
                     self.bots.remove(id);
                     self.entries.retain(|_, entry| entry["botId"] != id);
                     self.drafts.remove(id);
+                    self.transfers.outgoing.remove(id);
+                    self.transfers.incoming.retain(|(bot, _), _| bot != id);
+                    self.catalogs.remove(id);
                     if self.selected.as_deref() == Some(id) {
                         self.selected = None;
                     }
@@ -266,6 +428,7 @@ impl RemoteChat {
                     && e["data"]["removed"] != true
                     && (e["kind"] == "user"
                         || e["kind"] == "notice"
+                        || e["kind"] == "permission"
                         || (e["kind"] == "agent" && e["data"]["final"] == true))
             })
             .cloned()

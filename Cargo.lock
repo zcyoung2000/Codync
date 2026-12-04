@@ -2483,6 +2483,7 @@ dependencies = [
 name = "nsh-app-codync-nsh"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "codync-nshm",
  "env_logger",
  "imagesize",
@@ -2495,6 +2496,7 @@ dependencies = [
  "reqwest",
  "serde_json",
  "tempfile",
+ "uuid",
 ]
 
 [[package]]
