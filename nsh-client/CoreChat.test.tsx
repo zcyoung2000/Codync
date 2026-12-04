@@ -16,6 +16,7 @@ test("controlled ACP: streaming, queue, cancel and approvals", async () => {
   };
   await send("NSH_MODEL");
   await received("NSH_MODEL_OK model=qa-small thinking=low");
+  expect(app.shows("label:撤回排队消息")).toBe(false);
   await app.press("label:聊天操作");
   await app.chooseMenuItem("执行记录 / Trace");
   await app.keyboard.press("Escape");

@@ -23,8 +23,36 @@ test("real model: native Composer, live reply and continuous history", async () 
   await app.type("label:消息输入", "Use the chat send_message tool to send exactly NSH_NATIVE_REAL_REPLY.");
   await app.press("label:发送消息");
   await app.waitUntil(() => app.value("label:消息输入") === "", { timeout: 15000 });
-  await app.waitUntil(() => app.texts().some((t) => t.trim().replace(/[.。!！]+$/, "") === "NSH_NATIVE_REAL_REPLY"), { timeout: 70000 });
-  await app.waitUntil(() => !app.shows("label:停止 Bot"), { timeout: 20000 });
-  await app.screenshot(".nsh/visual/core-real-chat-reply.png");
-  expect(continuousReply()).toBe(true);
-}, 90000);
+  const checkService = () => {
+    if (app.texts().some(t => /rate_limit|gateway_queue_full|gateway_concurrency_limit|upstream.*limit/i.test(t))) throw new Error("UPSTREAM_BLOCKED: no retry");
+  };
+  try {
+    await app.waitUntil(() => { checkService(); return app.texts().some((t) => t.trim().replace(/[.。!！]+$/, "") === "NSH_NATIVE_REAL_REPLY"); }, { timeout: 70000 });
+    await app.waitUntil(() => !app.shows("label:停止 Bot"), { timeout: 20000 });
+    await app.screenshot(".nsh/visual/interactions-real-third.png");
+    expect(continuousReply()).toBe(true);
+    await app.type("label:消息输入", "First use chat send_message to send exactly NSH_REAL_WORKING. Then run only the harmless command sleep 20 in this isolated workspace. After that send NSH_REAL_FINISHED. Do not read files, credentials or environment variables.");
+    await app.press("label:发送消息");
+    let approvalObserved = false;
+    await app.waitUntil(() => {
+      checkService();
+      approvalObserved = app.texts().some(t => t === "允许一次");
+      return approvalObserved || (app.texts().some(t => t.trim().replace(/[.。!！]+$/, "") === "NSH_REAL_WORKING") && app.shows("label:停止 Bot"));
+    }, { timeout: 70000 });
+    if (approvalObserved) await app.press("允许一次");
+    await app.waitUntil(() => { checkService(); return app.texts().some(t => t.trim().replace(/[.。!！]+$/, "") === "NSH_REAL_WORKING") && app.shows("label:停止 Bot"); }, { timeout: 20000 });
+    await app.type("label:消息输入", "NSH_REAL_QUEUE_WITHDRAW");
+    await app.press("label:发送消息");
+    await app.waitFor("label:撤回排队消息", { timeout: 10000 });
+    await app.press("label:撤回排队消息");
+    await app.waitUntil(() => !app.shows("label:撤回排队消息"), { timeout: 10000 });
+    checkService();
+    await app.press("label:停止 Bot");
+    await app.waitUntil(() => !app.shows("label:停止 Bot"), { timeout: 15000 });
+    console.log("REAL_LIFECYCLE " + JSON.stringify({ thirdReply: true, stop: true, enqueueAndWithdraw: true, approvalObserved, approvalReject: false }));
+    await app.screenshot(".nsh/visual/interactions-real-lifecycle.png");
+  } catch (error) {
+    await app.screenshot(".nsh/visual/interactions-real-blocked.png");
+    throw error;
+  }
+}, 190000);

@@ -70,7 +70,76 @@ pub fn roster_preview(bot: &BotSummary) -> String {
     } else {
         "尚无消息".to_owned()
     };
-    preview.split_whitespace().collect::<Vec<_>>().join(" ")
+    message_preview(&preview)
+}
+
+// Same first-line/block/bold/code rules as the official message-preview.ts.
+pub fn message_preview(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .trim_start_matches(['#', '>', '-', '*', ' '])
+        .replace("**", "")
+        .replace('`', "")
+}
+
+pub fn mention_members(draft: &str, members: &[BotSummary]) -> Vec<BotSummary> {
+    let Some(at) = draft.rfind('@') else {
+        return vec![];
+    };
+    if at > 0 && !draft[..at].chars().last().is_some_and(char::is_whitespace) {
+        return vec![];
+    }
+    let query = draft[at + 1..].to_lowercase();
+    if query.starts_with(char::is_whitespace)
+        || query.contains('\n')
+        || query.chars().count() > 24
+        || members
+            .iter()
+            .any(|member| query == format!("{} ", member.name.to_lowercase()))
+    {
+        return vec![];
+    }
+    members
+        .iter()
+        .filter(|member| member.name.to_lowercase().contains(&query))
+        .cloned()
+        .collect()
+}
+
+pub fn with_mention(draft: &str, name: &str) -> String {
+    match draft.rfind('@') {
+        Some(at) => format!("{}@{name} ", &draft[..at]),
+        None => format!(
+            "{}@{name} ",
+            if draft.is_empty() {
+                String::new()
+            } else {
+                format!("{} ", draft.trim_end())
+            }
+        ),
+    }
+}
+
+// An HTTP send acknowledgement can arrive after the SSE "sent" update.
+// Runtime keeps SSE entries in trace_messages; do not resurrect a queued button
+// from that late acknowledgement. This is a UI projection, not a Host mutation.
+pub fn reconcile_delivery(messages: &mut [codync_nshm::Message], trace: &[codync_nshm::Message]) {
+    for message in messages {
+        if message.kind == "user"
+            && message.data["status"] == "queued"
+            && trace.iter().any(|entry| {
+                entry.id == message.id
+                    && entry.bot_id == message.bot_id
+                    && entry.kind == "user"
+                    && entry.data["status"] == "sent"
+            })
+        {
+            message.status = "sent".into();
+            message.data["status"] = json!("sent");
+        }
+    }
 }
 
 pub fn roster_section(bot: &BotSummary) -> String {
@@ -494,6 +563,56 @@ mod tests {
             config,
         }
     }
+    #[test]
+    fn preview_matches_official_first_line_rules() {
+        assert_eq!(
+            message_preview("\n ## **640×400** `image`\nignored"),
+            "640×400 image"
+        );
+        assert_eq!(
+            message_preview("plain a_b and *italic*"),
+            "plain a_b and *italic*"
+        );
+        assert_eq!(message_preview("\n\n"), "");
+    }
+
+    #[test]
+    fn mentions_match_full_names_without_routing_on_the_client() {
+        let members = vec![bot("Ann Smith", json!({})), bot("Ben", json!({}))];
+        assert_eq!(mention_members("你好 @sm", &members)[0].name, "Ann Smith");
+        assert_eq!(with_mention("你好 @sm", "Ann Smith"), "你好 @Ann Smith ");
+        assert!(mention_members("mail@ann", &members).is_empty());
+        assert!(mention_members("@Ann Smith ", &members).is_empty());
+        assert!(mention_members("@ann\n", &members).is_empty());
+        assert!(mention_members("@everyone", &members).is_empty());
+        assert_eq!(mention_members("@", &members).len(), 2);
+    }
+
+    #[test]
+    fn late_http_ack_cannot_requeue_an_sse_delivered_message() {
+        use codync_nshm::Message;
+        let queued = Message {
+            id: "u".into(),
+            bot_id: "b".into(),
+            seq: 1,
+            kind: "user".into(),
+            text: "hello".into(),
+            status: "queued".into(),
+            data: json!({"status":"queued"}),
+        };
+        let mut sent = queued.clone();
+        sent.status = "sent".into();
+        sent.data["status"] = json!("sent");
+        let mut messages = vec![queued.clone()];
+        reconcile_delivery(&mut messages, &[sent]);
+        assert_eq!(messages[0].data["status"], "sent");
+        reconcile_delivery(&mut messages, std::slice::from_ref(&queued));
+        assert_eq!(messages[0].data["status"], "sent");
+        let mut still_queued = vec![queued];
+        reconcile_delivery(&mut still_queued, &[]);
+        assert_eq!(still_queued[0].data["status"], "queued");
+    }
+
     #[test]
     fn failure_activity_is_not_a_running_job() {
         let mut failed = bot("Failed", json!({}));

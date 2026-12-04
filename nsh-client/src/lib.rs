@@ -1,6 +1,7 @@
 mod bot_template;
 mod chat_chrome;
 mod chat_ui;
+mod local_files;
 mod pages;
 use chat_ui::{bot_form, filtered_bots, fresh_bot, model_controls, native_menu, roster_preview};
 use nsh_base::MenuButtonItem;
@@ -171,7 +172,8 @@ pub fn App() -> impl IntoElement {
     let remote_poll = remote.clone();
     let state = snapshot;
     set_interval(Duration::from_millis(350), move || {
-        let next = polling.snapshot();
+        let mut next = polling.snapshot();
+        chat_ui::reconcile_delivery(&mut next.messages, &next.trace_messages);
         let candidate = if remote_notice.get_untracked().is_empty() {
             next.notice.clone()
         } else {
@@ -2574,28 +2576,19 @@ pub fn App() -> impl IntoElement {
             let attach_files = move || {
                 let target = picker_files;
                 spawn(async move {
-                    if let Ok(Some(paths)) =
-                        pick_paths(OpenDialog::files().multiple(true).button_label("添加附件"))
-                            .await
+                    match pick_paths(OpenDialog::files().multiple(true).button_label("添加附件"))
+                        .await
                     {
-                        let mut current = target.get_untracked();
-                        for path in paths {
-                            let Ok(metadata) = std::fs::metadata(&path) else {
-                                continue;
-                            };
-                            if !metadata.is_file() || metadata.len() > 100 * 1024 * 1024 {
-                                continue;
+                        Ok(Some(paths)) => {
+                            let mut current = target.get_untracked();
+                            let errors = local_files::append_uploads(&mut current, paths);
+                            target.set(current);
+                            if !errors.is_empty() {
+                                show_notice(errors.join("；"));
                             }
-                            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                                continue;
-                            };
-                            current.push(UploadFile {
-                                name: name.to_owned(),
-                                path,
-                                size: metadata.len(),
-                            });
                         }
-                        target.set(current);
+                        Ok(None) => (),
+                        Err(error) => show_notice(format!("无法选择附件：{error}")),
                     }
                 });
             };
@@ -2708,6 +2701,58 @@ pub fn App() -> impl IntoElement {
                 );
             }
             composer = composer
+                .child(dynamic(move || {
+                    let members = snapshot.with(|state| {
+                        let ids = state
+                            .bots
+                            .iter()
+                            .find(|bot| Some(bot.id.as_str()) == state.selected_bot.as_deref())
+                            .filter(|bot| bot.config["kind"] == "group")
+                            .and_then(|bot| bot.config["members"].as_array())
+                            .cloned()
+                            .unwrap_or_default();
+                        state
+                            .bots
+                            .iter()
+                            .filter(|bot| ids.iter().any(|id| id.as_str() == Some(bot.id.as_str())))
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    });
+                    let choices = chat_ui::mention_members(&draft.get(), &members);
+                    if choices.is_empty() {
+                        return view().into_element();
+                    }
+                    scroll()
+                        .max_h(px(132.0))
+                        .child(
+                            view().gap_1().child(
+                                choices
+                                    .into_iter()
+                                    .map(|member| {
+                                        let name = member.name.clone();
+                                        view()
+                                            .px_2()
+                                            .py_1()
+                                            .rounded(px(6.0))
+                                            .hover(|style| style.bg(rgb(0xeeeeee)))
+                                            .role(nsh_core::element::AccessibilityRole::Button)
+                                            .label(format!("提及成员:{}", member.name))
+                                            .on_press(move || {
+                                                draft.set(chat_ui::with_mention(
+                                                    &draft.get_untracked(),
+                                                    &name,
+                                                ));
+                                            })
+                                            .child(
+                                                text(format!("@{}", member.name))
+                                                    .text_size(px(12.0)),
+                                            )
+                                    })
+                                    .collect::<Vec<_>>(),
+                            ),
+                        )
+                        .into_element()
+                }))
                 .child(
                     input()
                         .value(draft)
@@ -3962,6 +4007,31 @@ fn render_message(
                 .text_color(move || theme().muted_foreground),
         );
     }
+    // Single-bot chats stay quiet; a room must identify the actual member.
+    if !mine && let Some(author) = data["author"].as_str() {
+        let in_group = snapshot.with_untracked(|state| {
+            state
+                .bots
+                .iter()
+                .any(|bot| bot.id == bot_id && bot.config["kind"] == "group")
+        });
+        if in_group {
+            let name = snapshot.with_untracked(|state| {
+                state
+                    .bots
+                    .iter()
+                    .find(|bot| bot.id == author)
+                    .map(|bot| bot.name.clone())
+                    .unwrap_or_else(|| "已移除成员".into())
+            });
+            bubble = bubble.child(
+                text(name.clone())
+                    .label(format!("发言成员:{name}"))
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM),
+            );
+        }
+    }
     bubble = bubble.child(content);
     let has_attachments = data["attachments"]
         .as_array()
@@ -4015,21 +4085,8 @@ fn render_message(
 }
 
 fn copy_text_to_clipboard(content: &str) {
-    #[cfg(target_os = "macos")]
-    {
-        use std::io::Write;
-        use std::process::{Command, Stdio};
-        if let Ok(mut child) = Command::new("pbcopy").stdin(Stdio::piped()).spawn() {
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(content.as_bytes());
-            }
-            let _ = child.wait();
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = content;
-    }
+    // Preserve the native platform/test clipboard boundary instead of spawning pbcopy.
+    drop(set_clipboard(content.to_owned()));
 }
 
 fn permission_option_label(option: &Value) -> String {

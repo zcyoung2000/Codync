@@ -91,6 +91,14 @@ def agent():
     def prompt(ident, params):
         try:
             text = '\n'.join(p.get('text', '') for p in params.get('prompt', []) if p.get('type') == 'text')
+            room_member = next((arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('--room-member=')), None)
+            if room_member:
+                markers = re.findall(r'NSH_ROOM_CASE_[A-Z0-9]+', text)
+                marker = markers[-1] if markers else 'NSH_ROOM_CASE_UNKNOWN'
+                record('room-prompt', member=room_member, marker=marker)
+                notify(f'ROOM_REPLY {room_member} {marker}')
+                emit({'jsonrpc': '2.0', 'id': ident, 'result': {'stopReason': 'end_turn'}})
+                return
             scene = next((turn for turn in reversed(visual) if turn['prompt'] in text), None)
             if scene:
                 notify(scene['reply'][:64])

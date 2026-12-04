@@ -16,7 +16,8 @@ import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-EVIDENCE = ROOT / '.nsh/validation-core'
+EVIDENCE = Path(os.environ.get('NSH_QA_REPORT_DIR', ROOT / '.nsh/validation-core')).resolve()
+assert EVIDENCE.is_relative_to(ROOT / '.nsh'), 'QA reports must stay inside project evidence'
 EVIDENCE.mkdir(parents=True, exist_ok=True)
 source = Path.home() / '.pi/agent/models.json'
 source_bytes = source.read_bytes()
@@ -131,15 +132,28 @@ if '--host' in sys.argv:
             ui_env = env.copy()
             ui_env.pop('NSH_QA_API_KEY', None)
             nsh = str(Path.home() / '.local/bin/nsh')
-            result = subprocess.run([nsh, 'test', 'nsh-client/RealChat.test.tsx', '--target', 'macos'],
-                                    cwd=ROOT, env=ui_env, timeout=150)
-            report['nativeUiExitCode'] = result.returncode
-            if result.returncode: raise RuntimeError('Real model native UI test failed')
+            native = subprocess.Popen([nsh, 'test', 'nsh-client/RealChat.test.tsx', '--target', 'macos'],
+                                      cwd=ROOT, env=ui_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+            try:
+                stdout, stderr = native.communicate(timeout=210)
+            finally:
+                if native.poll() is None:
+                    os.killpg(native.pid, signal.SIGKILL)
+                    native.wait(timeout=5)
+            output = (stdout + stderr).replace(key, '[REDACTED]')
+            (EVIDENCE / 'pi-native.log').write_text(output)
+            print(output, flush=True)
+            lifecycle = next((line.partition('REAL_LIFECYCLE ')[2] for line in output.splitlines() if line.startswith('REAL_LIFECYCLE ')), None)
+            report['nativeLifecycle'] = json.loads(lifecycle) if lifecycle else None
+            report['nativeUiExitCode'] = native.returncode
             report['nativeUiHistory'] = api('history', {'botId': bot_id, 'beforeSeq': 9223372036854775807, 'limit': 200})['entries']
+            if native.returncode: raise RuntimeError('Real model native UI test failed')
             assert any(e['kind']=='agent' and e.get('data',{}).get('final') is True and e['data'].get('text', '').rstrip('.。!！ \n')=='NSH_NATIVE_REAL_REPLY' for e in report['nativeUiHistory'])
             configured = [e['bot'] for e in events if e.get('bot', {}).get('modelOptions', {}).get('thought_level') == 'high']
             assert configured and configured[-1].get('model', '').endswith('xingchi/gpt-6.1-sol'), 'native model/Thinking not persisted by Host'
             report['nativeModelConfiguration'] = {name: configured[-1].get(name) for name in ('model', 'modelOptions')}
+            assert report['nativeLifecycle'] and report['nativeLifecycle']['stop'] and report['nativeLifecycle']['enqueueAndWithdraw'], 'native lifecycle incomplete'
+            assert not any(e['kind']=='user' and e.get('data', {}).get('text')=='NSH_REAL_QUEUE_WITHDRAW' for e in report['nativeUiHistory']), 'withdrawn queue entry remained in Host history'
         report['success'] = len(report['turns']) == 2
     except Exception as error:
         report['error'] = str(error).replace(key, '[REDACTED]')

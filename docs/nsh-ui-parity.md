@@ -2,17 +2,19 @@
 
 > 状态：持续进行中。本批最高优先级是 Bot 管理与聊天的可用闭环，UI 与功能交错推进，不以外围模块扩展代替它。按用户最新方向，参考官方结构和信息层级、多用原生组件，不要求机械复制 Web 像素。下列全量清单保留为长期跟踪；“有页面入口”不等于通过验收，当前没有可报告的逐页相似度分数。
 >
-> 官方参考只读基线：`official-electron/`，desktop 2.56.0，commit `4e24cd9faf3fdf8fffb6799e88dbc61d128b535b`。检查页面时先读该基线源码，不修改 `official-electron/`；遵守项目既有协议所有权；仅为本轮 Bot/聊天闭环所必需的 Host 协议适配修改 `nshm/`，不迁移 Host 业务逻辑。格式验证只运行 `cargo fmt --all -- --check`，不执行 workspace 写入式格式化。
+> 官方参考只读基线：`official-electron/`，desktop 2.56.0，commit `4e24cd9faf3fdf8fffb6799e88dbc61d128b535b`。检查页面时先读该基线源码，不修改 `official-electron/`；遵守项目既有协议所有权；本批保持 `nshm/` 只读，不迁移 Host 业务逻辑。格式验证只运行 `cargo fmt --all -- --check`，不执行 workspace 写入式格式化。
 >
 > 逐个交互元素的触发行为、权限/禁用边界与测试证据见独立矩阵：[`nsh-element-matrix.md`](nsh-element-matrix.md)。
 
 ## 本批 Bot / 聊天闭环与原生界面验收
 
-本批接续已推送的 `1408445`，NSH 保持锁定的 0.8.0。针对用户指出旧截图仍有双层标题、大输入区、字母头像和常驻 Host 状态行的问题，实际重排为跨窗口单层 46px 工具栏、64px 导航轨和 264px Bot 列表；全局搜索在工具栏，Bot 搜索默认收起，新建/筛选使用原生菜单。9×9 点阵头像参考官方 dot-grid，行内显示名称及真实预览/状态。消息内容列 820px，用户在右、助手在左；菜单悬停出现且不占气泡文字宽度，附件移出文字气泡并按原图比例限制为最多 320×220px，不放大小图。Composer 空稿输入为 28px、整体实测 80px，随内容增长到 150px 输入高度；它在内容列内侧留 14px 边距。消息区实测高 644px，Host 反馈改为短时浮层。群聊显示“使用成员的 Agent 与模型”，不提供群自身无效的模型菜单；对应种类字段纳入模型 Memo 并增加原生回归。历史、Trace、详情、模板和连接入口均保留。
+本批接续已推送的 `b2cbf471`，NSH 仍为 0.8.0。上批单层 46px 工具栏、64px 导航轨、264px 侧栏、820px 内容列、80px 空稿 Composer 和比例图片布局保留。本批按官方 `lib/message-preview.ts` 净化首行预览，修复侧栏 `**640×400**` 标记；复制从 pbcopy 改到 NSH 平台剪贴板，测试不再越过隔离边界。文件选择增加取消/错误/超限反馈和路径去重。
 
-隔离官方 Host **2.57.2** 的管理/附件 headless 与 native、受控 ACP 流式/草稿/停止/队列/撤回/审批允许与拒绝均通过。**本轮真实 Pi 完整三轮验收未通过**：前两轮上下文成功，记录 5 次 SSE partial、24 个模型，原生选择的模型及 Thinking=high 已由 Host 事件确认，但第三轮遭 `rate_limit_exceeded: Upstream rate limit exceeded`，停止验证且未重试；不能沿用上一批三轮成功的结论。模板白名单、分组折叠/搜索恢复、Bot/群聊编辑删除等既有能力保留并复验；群聊多 Agent 真回复仍未验收。
+群聊增加完整姓名 @ 候选和真实 author 标记。实际 Host 2.57.2 + 确定 ACP 验证普通双成员、@Beta、引用 Beta、@everyone 四种路由，引用 author/反应真实落库，成员个人 lane 无群消息；ACP 非模型。状态机实测还修复了晚 HTTP 确认覆盖 SSE sent 导致旧撤回按钮的竞态，仅改客户端 UI 投影，未改 nshm。
 
-本批正常主图改用 `.nsh/visual/normal-scene-*.png`：三轮中英混排、Markdown、代码和 640×400 插画，明确标注 fixture、非模型，不再用故意失败和绿色像素图作主要视觉交付。官方预构建 2.56.0 经隔离非持久 WKWebView 渲染，实际选中 Scout，并校验聊天正文；`.nsh/visual/official-demo-story-*.png` 是不同对话的浅色/1200×800 参考，非官方 Electron 包截图，也不构成严格配对。与真实 Host 配对曾被最低客户端 2.57.0 门槛阻断，未伪造版本绕过。新包路径为 `.nsh/out-visual-chat/Codync NSH.app`，构建、签名、启动结果和全部边界见 [本轮检查记录](nsh-native-chat-validation.md)。NSH 截图为进程内原生渲染，不能称为系统抓图。UI 仍待基于新图复核，不报告百分比或全部完成。
+本地工作后仅一次有界真实 Pi 运行：上下文前两轮、原生第三轮回复、第四轮忙碌入队/撤回/停止均通过，9 次 SSE partial，源配置哈希不变。**Pi 未触发审批**，真实审批/真实模型多 Agent 群聊仍未验收；受控 ACP 的审批 yes/no 单独计。系统 picker 点选和 general pasteboard 仍受阻：原生测试未呈现可操作面板，独立工作台启动审批卡超时、未启动；没有重试模型或改全局设置。
+
+新包 `.nsh/out-local-interactions/Codync NSH.app` 已重建、严格签名校验和隔离离线启动。43 个 Rust 测试通过、3 ignored；App 6+6、11 路由和各 Host/受控/本地/正常场景测试通过。当前机器报告在 `.nsh/validation-interactions/`，详细结果、未通过项和账号/设备前置条件见 [本轮检查记录](nsh-native-chat-validation.md)。`interactions-real-*.png` 为本批真 Pi，`interactions-group-fixture.png` 与 normal-scene 为非模型；聊天图是进程内原生渲染，系统截图工具失败。官方 Scout 仍为上批不同对话的参考，无同状态成对依据，不评分或宣布全功能完成。
 
 ## 两阶段完成定义
 
@@ -53,7 +55,7 @@
 |---|---|---|---|---|
 | UI-01 主窗口 chrome、路由、导航轨 | `views/ChatWindow.tsx`, `NavRail.tsx`, `WindowBar.tsx`, `chat-window.css`, `nav-rail.css`, `window-bar.css` | 46px WindowBar（Back/Forward/Toggle Sidebar）、64px 图标轨、8px page-frame；仅 Bots/Threads/Workflows 有左列表栏；Settings/Computers/Network/Extensions/Usage 页面占满主区；工作流入口可按 Host 能力隐藏，账户头像是菜单入口 | 跨窗口单层 46px WindowBar，原生 SVG 前后退/侧栏/全局搜索与 Bot 标题/详情/操作；64px 导航轨和既有 page-frame；账户位于轨底部。全局搜索已接通，工作流能力 gating、更新/审批角标等仍有差距 | 部分；NSH `.nsh/visual/nsh-01-bots.png`；无同状态官方对照，未评分 |
 | UI-02 Bots roster / empty / loading / offline | `views/BotRoster.tsx`, `ComputerRosterSection.tsx`, `HostStateView.tsx`, `ChatWindow.tsx` | 按电脑/分组呈现 Bot、图标/活动/未读/审批/排序；无电脑时 waiting；有电脑无 Bot 时欢迎空页（`.empty-detail`）；连接、版本错误和加载状态 | NSH 侧栏已改为紧凑头像/状态点/预览、搜索和系统新建/筛选菜单，固定项/自定义 section 标题；空态和离线引导保留，连接入口归入底部菜单 | 本轮 headless/native HostFlow 通过；`normal-scene-*.png` 为正常 fixture 主图（非模型）；旧 `native-chat-connected.png` 不作本轮成果；分组折叠/搜索/持久化已通过；多电脑分组/拖拽排序未齐，无配对分数 |
-| UI-03 Chat / composer / entry cards | `views/chat/ChatView.tsx`, `ChatRows.tsx`, `Composer.tsx`, `DecisionCard.tsx`, `PermissionCard.tsx`, `TraceView.tsx`, `chat.css`, `composer.css` | Bot 标题/状态、消息流、滚动/历史、Markdown/附件/审批/decision/trace、队列、composer 及工具/附件菜单 | 原生多行 Composer、每 Bot 草稿/附件/引用、发送/停止/队列，按需消息菜单、代码独立复制、认证图片预览；保留审批/Decision 和 Trace | 本轮 headless/native 验证多行发送、引用落盘、图片预览、历史入口通过；本轮真实 Pi 前两轮成功、5 次增量、模型/Thinking 配置有证据，原生第三轮限流失败未重试；受控 ACP 完整验证流式/草稿/队列/撤回/停止/审批，不冒充真实模型审批 |
+| UI-03 Chat / composer / entry cards | `views/chat/ChatView.tsx`, `ChatRows.tsx`, `Composer.tsx`, `DecisionCard.tsx`, `PermissionCard.tsx`, `TraceView.tsx`, `chat.css`, `composer.css` | Bot 标题/状态、消息流、滚动/历史、Markdown/附件/审批/decision/trace、队列、composer 及工具/附件菜单 | 原生多行 Composer、每 Bot 草稿/附件/引用、发送/停止/队列，按需消息菜单、代码独立复制、认证图片预览；保留审批/Decision 和 Trace | 本轮 headless/native 验证多行发送、引用落盘、图片预览、历史入口通过；本批真实 Pi 原生第三轮、停止、入队/撤回通过，9 次增量、模型/Thinking 配置有证据；真实审批未触发。确定 ACP 另证四种真实 Host 群路由与引用/反应，非模型；系统 picker/general clipboard 仍受阻 |
 | UI-04 Bot Details 面板与标签 | `views/chat/DetailsPanel.tsx`, `PanelPane.tsx`, `PanelTabs.tsx`, `WorkTimeline.tsx`, `ComputerTab.tsx` | Bot Details、computer、library、memory、settings、terminal/browser、线程标签、分屏/标签 chooser | NSH 已在聊天顶栏接入右侧 `details_panel`（Details 含 `WorkTimeline` 与 `retryWork`/`dropWork`、Computer 权限展示、Library 结构化列表、Memory 开关与 `memory`/`memoryFile` 只读正文查看、Settings）；分屏 Terminal/Browser 明确禁用 | 部分；`App.test.tsx` 验证切换与标签；未评分 |
 | UI-05 Bot 新建/编辑/模板/导入/分组 | `views/bots/`, `BotRoster.tsx`, `NewBotView.tsx`, `BotEditorView.tsx`, `BotImport*` | 新建选择、编辑分区、模板、文件导入/冲突、分组和确认状态 | 系统菜单进入 Bot/群聊创建、成员选择、编辑/删除；配置模板白名单预填；名称/说明/分组、模型选项等字段接真实 API | HostFlow headless/native 创建、群聊改名/删除、Bot 设置重开回填、模板预填通过；文件导入/导出已实现且 JSON 读写回归通过；系统 picker 点选、完整字段及 sheet 结构未齐 |
 | UI-06 Threads 列表/详情/开始 | `views/ThreadsPage.tsx`, `threads-page.css`, `views/ChatWindow.tsx` | 可搜索/分组/排序线程列表；详情 transcript、状态、审批、附件、操作 | NSH 有自绘左右区、创建和详情基础布局；筛选/分组/搜索/空/加载/错误和详细行样式未齐 | 部分；`nsh-02-threads.png` 为空 Host 状态；未评分 |
