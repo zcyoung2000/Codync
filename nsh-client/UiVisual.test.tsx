@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 test("capture isolated NSH main routes for visual review", async () => {
-  const app = await open(".");
+  const app = await open(".", { platform: "macos", width: 1200, height: 800 });
   await app.screenshot(".nsh/visual/nsh-01-bots.png");
 
   const routes = [
@@ -19,7 +19,10 @@ test("capture isolated NSH main routes for visual review", async () => {
 
   for (const [route, image] of routes) {
     await app.press("Bots");
-    if (route !== "Bots") await app.press(route);
+    if (["账户", "手机配对", "Cloud / Relay"].includes(route)) {
+      await app.press("电脑与连接菜单");
+      await app.chooseMenuItem(route);
+    } else if (route !== "Bots") await app.press(route);
     await app.screenshot(`.nsh/visual/${image}`);
   }
   expect(app.texts()).toContain("Cloud / Relay 与加密通道");

@@ -145,7 +145,11 @@ mod official_host_smoke {
         .expect("official updateBot")["bot"]
             .clone();
         assert_eq!(edited["name"], "NSH QA bot edited");
-        assert_eq!(edited["permission"], "auto");
+        // 2.57 removes the legacy permission field; mode is still round-tripped.
+        assert_eq!(edited["mode"], "auto");
+        if !edited["permission"].is_null() {
+            assert_eq!(edited["permission"], "auto");
+        }
         assert_eq!(edited["pinned"], true);
         assert_eq!(edited["avatarColor"], "green");
 
@@ -603,7 +607,11 @@ mod official_host_smoke {
         let token = read_token(&config).expect("isolated Host created a private token file");
         let hello = api_call(&client, &config, &token, "hello", json!({}))
             .expect("official Host hello API should work");
-        assert_eq!(hello["version"], "2.56.0");
+        let version = hello["version"].as_str().expect("official Host version");
+        assert!(
+            version.starts_with("2."),
+            "unsupported Host version: {version}"
+        );
         assert!(hello["rev"].is_i64());
 
         let response = client

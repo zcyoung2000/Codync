@@ -1,0 +1,107 @@
+// Live official Host only: invoked by tools/native-host-qa.py in a temporary HOME.
+import { expect, open, test } from "nsh/test";
+
+test("isolated official Host: roster, reply, drafts, models, create, group, edit and delete", async () => {
+  const app = await open(".", { platform: "macos", width: 1200, height: 800 });
+  const capture = async (path: string) => {
+    try { await app.screenshot(path); }
+    catch (error) { if (!String(error).includes("needs a real platform")) throw error; }
+  };
+  // NSH 0.8 native menu selection dispatches the action before AppKit finishes
+  // menu tracking. Escape settles the native menu before the next click/key.
+  const choose = async (label: string) => {
+    await app.chooseMenuItem(label);
+    await app.keyboard.press("Escape");
+  };
+  app.onDialog((dialog) => dialog.buttons.includes("删除") ? "删除" : null);
+  await app.waitFor("label:选择 Bot:NSH Native QA", { timeout: 15000 });
+  await app.press("label:选择 Bot:NSH Native QA");
+  await app.waitFor("text:Isolated attachment probe", { timeout: 15000 });
+  expect(app.texts().some((text) => text.includes("native-qa.txt"))).toBe(true);
+  expect(app.enabled("label:发送消息")).toBe(false);
+  await app.press("label:预览图片附件");
+  await app.waitFor("label:图片附件预览", { timeout: 15000 });
+  await capture(".nsh/visual/native-chat-connected.png");
+  const nodes: any[] = [];
+  const walk = (node: any) => { if (!node) return; nodes.push(node); for (const child of node.children ?? []) walk(child); };
+  walk(app.accessibility());
+  const message = nodes.find((node) => node.label?.startsWith("消息操作:"));
+  expect(Boolean(message)).toBe(true);
+  await app.press(`label:${message.label}`);
+  await choose("回复");
+  expect(app.shows("label:取消回复")).toBe(true);
+  await app.type("label:消息输入", "Native multiline reply\n第二行");
+  await app.waitUntil(() => app.value("label:消息输入") === "Native multiline reply\n第二行", { timeout: 5000 });
+  await app.press("label:发送消息");
+  await app.waitUntil(() => app.value("label:消息输入") === "", { timeout: 15000 });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("Native multiline reply")), { timeout: 15000 });
+  await app.press("label:聊天操作");
+  await choose("加载更早消息");
+  await app.press("label:Agent 与模型设置");
+  expect((app.menu() ?? []).some((item) => item.label === "刷新此 Agent 的模型")).toBe(true);
+  await app.closeMenu();
+  await app.keyboard.press("Escape");
+  await app.type("label:消息输入", "keep per-bot draft");
+  await app.press("label:新建 Bot 或群聊");
+  await choose("新建 Bot");
+  await app.type("label:名称", "UI Created QA");
+  await app.press("label:选择新 Bot Agent");
+  await choose("custom");
+  await app.type("label:自定义命令", "/usr/bin/false");
+  await capture(".nsh/visual/native-bot-create.png");
+  await app.press("label:保存 Bot 表单");
+  await app.waitFor("label:选择 Bot:UI Created QA", { timeout: 15000 });
+  await app.waitFor("label:消息输入");
+  expect(app.value("label:消息输入")).toBe("");
+  await app.press("label:选择 Bot:NSH Native QA");
+  await app.waitUntil(() => app.value("label:消息输入") === "keep per-bot draft");
+  await app.press("label:新建 Bot 或群聊");
+  await choose("新建群聊");
+  await app.type("label:名称", "UI Group QA");
+  await app.press("label:选择成员:NSH Native QA");
+  await app.press("label:选择成员:UI Created QA");
+  await app.press("label:保存 Bot 表单");
+  await app.waitFor("label:选择 Bot:UI Group QA", { timeout: 15000 });
+  await app.press("label:聊天操作");
+  await choose("编辑 Bot");
+  await app.waitFor("label:名称");
+  await app.clear("label:名称");
+  await app.type("label:名称", "UI Group Edited");
+  await app.press("label:保存 Bot 表单");
+  await app.waitFor("text:保存群聊成功", { timeout: 15000 });
+  expect(app.value("label:名称")).toBe("UI Group Edited");
+  await capture(".nsh/visual/native-group-edit.png");
+  await app.press("label:删除群聊");
+  await app.press("Bots");
+  await app.waitUntil(() => !app.shows("label:选择 Bot:UI Group Edited"), { timeout: 15000 });
+  await app.press("label:选择 Bot:UI Created QA");
+  await app.waitFor("label:当前 Bot:UI Created QA");
+  await app.press("label:聊天操作");
+  await choose("以此 Bot 为模板新建");
+  expect(app.value("label:名称")).toBe("UI Created QA 副本");
+  await app.press("Bots");
+  await app.press("label:选择 Bot:UI Created QA");
+  await app.waitFor("label:当前 Bot:UI Created QA");
+  await app.press("label:聊天操作");
+  await choose("编辑 Bot");
+  await app.waitFor("text:Bot 设置");
+  await app.clear("label:名称");
+  await app.type("label:名称", "UI Edited QA");
+  await app.type("label:说明", "Isolated settings roundtrip");
+  await app.type("label:分组", "QA");
+  await app.press("label:保存 Bot 设置");
+  await app.waitFor("text:保存 Bot 设置成功", { timeout: 15000 });
+  await capture(".nsh/visual/native-bot-settings.png");
+  await app.press("Bots");
+  await app.waitFor("label:选择 Bot:UI Edited QA", { timeout: 15000 });
+  expect(app.shows("text:QA")).toBe(true);
+  await app.press("label:选择 Bot:UI Edited QA");
+  await app.waitFor("label:当前 Bot:UI Edited QA");
+  await app.press("label:聊天操作");
+  await choose("编辑 Bot");
+  expect(app.value("label:说明")).toBe("Isolated settings roundtrip");
+  expect(app.value("label:分组")).toBe("QA");
+  await app.press("label:删除当前 Bot");
+  await app.press("Bots");
+  await app.waitUntil(() => !app.shows("label:选择 Bot:UI Edited QA"), { timeout: 15000 });
+});

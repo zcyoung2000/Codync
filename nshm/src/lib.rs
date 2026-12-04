@@ -186,12 +186,18 @@ enum Command {
         id: u64,
         text: String,
         files: Vec<UploadFile>,
+        options: Value,
     },
     SaveUpload {
         bot_id: String,
         upload_id: String,
         name: String,
         destination: PathBuf,
+    },
+    PreviewUpload {
+        bot_id: String,
+        upload_id: String,
+        name: String,
     },
     LoadPage {
         page: String,
@@ -295,8 +301,24 @@ impl Runtime {
     }
 
     pub fn send_with_files(&self, text: String, files: Vec<UploadFile>) -> u64 {
+        self.send_with_reply(text, files, None)
+    }
+
+    /// Capture the destination before enqueueing; a later selection cannot redirect a send.
+    pub fn send_with_reply(
+        &self,
+        text: String,
+        files: Vec<UploadFile>,
+        reply_to: Option<Value>,
+    ) -> u64 {
         let id = self.0.next_send_id.fetch_add(1, Ordering::Relaxed);
-        let _ = self.0.commands.send(Command::Send { id, text, files });
+        let options = json!({"botId": self.snapshot().selected_bot, "replyTo": reply_to});
+        let _ = self.0.commands.send(Command::Send {
+            id,
+            text,
+            files,
+            options,
+        });
         id
     }
 
@@ -312,6 +334,14 @@ impl Runtime {
             upload_id,
             name,
             destination,
+        });
+    }
+
+    pub fn preview_upload(&self, bot_id: String, upload_id: String, name: String) {
+        let _ = self.0.commands.send(Command::PreviewUpload {
+            bot_id,
+            upload_id,
+            name,
         });
     }
 
@@ -412,13 +442,44 @@ fn command_loop(
         match command {
             Command::Refresh => refresh(&config, &state),
             Command::Select(bot_id) => select_bot(&config, &state, bot_id),
-            Command::Send { id, text, files } => send_message(&config, &state, id, text, files),
+            Command::Send {
+                id,
+                text,
+                files,
+                options,
+            } => send_message(&config, &state, id, text, files, options),
             Command::SaveUpload {
                 bot_id,
                 upload_id,
                 name,
                 destination,
             } => save_upload(&config, &state, bot_id, upload_id, name, destination),
+            Command::PreviewUpload {
+                bot_id,
+                upload_id,
+                name,
+            } => {
+                let key = format!("preview:{bot_id}:{upload_id}");
+                let folder =
+                    env::temp_dir().join(format!("codync-nsh-preview-{}", std::process::id()));
+                let extension = std::path::Path::new(&name)
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .unwrap_or("bin");
+                let path = folder.join(format!("{}.{extension}", uuid::Uuid::new_v4()));
+                let result = std::fs::create_dir_all(&folder)
+                    .map_err(|error| error.to_string())
+                    .and_then(|()| save_upload_inner(&config, &bot_id, &upload_id, &path));
+                let mut current = state.lock().expect("state lock");
+                match result {
+                    Ok(()) => {
+                        current
+                            .page_data
+                            .insert(key, path.to_string_lossy().into_owned());
+                    }
+                    Err(error) => current.notice = format!("预览附件失败：{error}"),
+                }
+            }
             Command::LoadPage { page, body } => load_page(&config, &state, page, body),
             Command::LoadOlder => load_older(&config, &state),
             Command::LoadThread(thread) => load_thread(&config, &state, thread),
@@ -440,7 +501,12 @@ fn command_loop(
             Command::StartHost => start_host(&config, &state, &host_process),
             Command::SetHostBind(bind) => change_host_bind(&config, &state, &host_process, bind),
             Command::StopHost => stop_host(&state, &host_process),
-            Command::Shutdown => break,
+            Command::Shutdown => {
+                let _ = std::fs::remove_dir_all(
+                    env::temp_dir().join(format!("codync-nsh-preview-{}", std::process::id())),
+                );
+                break;
+            }
         }
     }
 }
@@ -755,11 +821,12 @@ fn send_message(
     request_id: u64,
     text: String,
     files: Vec<UploadFile>,
+    options: Value,
 ) {
     {
         let mut current = state.lock().expect("state lock");
         current.response_state = "sending".into();
-        current.response_bot_id = current.selected_bot.clone();
+        current.response_bot_id = options["botId"].as_str().map(str::to_owned);
         current.response_after_seq = current
             .messages
             .iter()
@@ -767,7 +834,7 @@ fn send_message(
             .max()
             .unwrap_or_default();
     }
-    let result = send_message_inner(config, state, &text, request_id, files, None);
+    let result = send_message_inner(config, state, &text, request_id, files, None, options);
     let mut current = state.lock().expect("state lock");
     current.send_result_id = request_id;
     match result {
@@ -805,6 +872,7 @@ fn send_message_inner(
     request_id: u64,
     files: Vec<UploadFile>,
     thread: Option<ThreadSelection>,
+    options: Value,
 ) -> Result<Option<Message>, String> {
     let text = text.trim();
     if text.is_empty() && files.is_empty() {
@@ -812,11 +880,9 @@ fn send_message_inner(
     }
     let owner_bot_id = match &thread {
         Some(thread) => thread.bot_id.clone(),
-        None => state
-            .lock()
-            .map_err(|_| "读取当前 Bot 状态失败")?
-            .selected_bot
-            .clone()
+        None => options["botId"]
+            .as_str()
+            .map(str::to_owned)
             .ok_or_else(|| "请先选择一个 Bot".to_owned())?,
     };
     let token = read_token(config).ok_or_else(|| "发送消息前请先启动 Host".to_owned())?;
@@ -839,6 +905,13 @@ fn send_message_inner(
     let mut body = json!({"botId": owner_bot_id, "text": text, "clientNonce": nonce, "attachments": upload_ids});
     if let Some(thread) = &thread {
         body["taskId"] = json!(thread.task_id);
+    }
+    if let Some(reply) = options.get("replyTo").filter(|value| !value.is_null()) {
+        // send takes an entry ID; the Host validates and builds the stored quote.
+        body["replyTo"] = reply["id"].clone();
+        if reply["part"] == true {
+            body["replyPart"] = reply["text"].clone();
+        }
     }
     let answer = api_call(&client, config, &token, "send", body)?;
     let message = answer.get("entry").and_then(message_from_entry);
@@ -1016,7 +1089,15 @@ fn send_thread_message(
     files: Vec<UploadFile>,
     thread: ThreadSelection,
 ) {
-    let result = send_message_inner(config, state, &text, request_id, files, Some(thread));
+    let result = send_message_inner(
+        config,
+        state,
+        &text,
+        request_id,
+        files,
+        Some(thread),
+        Value::Null,
+    );
     let mut current = state.lock().expect("state lock");
     current.send_result_id = request_id;
     match result {
@@ -1086,6 +1167,7 @@ fn load_older(config: &Config, state: &Arc<Mutex<Snapshot>>) {
 }
 
 fn load_page(config: &Config, state: &Arc<Mutex<Snapshot>>, page: String, body: Value) {
+    let requested_body = body.clone();
     let methods = match page.as_str() {
         "threads" => ("olderThreads", body),
         "routines" | "library" | "memory" | "memoryFile" => {
@@ -1114,6 +1196,7 @@ fn load_page(config: &Config, state: &Arc<Mutex<Snapshot>>, page: String, body: 
         "workflowRuns" => ("workflowRuns", body),
         "workflowRun" => ("workflowRun", body),
         "hello" => ("hello", json!({})),
+        "agentModels" => ("agentModels", body),
         "usage" => ("usage", json!({})),
         "devices" => ("devices", json!({})),
         "cloud" => ("cloudStatus", json!({})),
@@ -1147,6 +1230,11 @@ fn load_page(config: &Config, state: &Arc<Mutex<Snapshot>>, page: String, body: 
     };
     match api_call(&client, config, &token, methods.0, methods.1) {
         Ok(value) => {
+            let mut value = value;
+            if page == "agentModels" {
+                value["_backend"] = requested_body["backend"].clone();
+                value["_loginProfile"] = requested_body["loginProfile"].clone();
+            }
             let rendered =
                 serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
             let mut current = state.lock().expect("state lock");
@@ -1473,8 +1561,23 @@ fn apply_event(state: &Arc<Mutex<Snapshot>>, event: &Value) -> bool {
                 current.revision = current.revision.max(current.pending_revision);
             }
         }
+        "bot" if event["bot"]["deleted"] == true => {
+            if let Some(id) = event["bot"]["id"].as_str() {
+                current.bots.retain(|bot| bot.id != id);
+                if current.selected_bot.as_deref() == Some(id) {
+                    current.selected_bot = None;
+                    current.messages.clear();
+                }
+            }
+        }
         "bot" => {
             if let Some(bot) = bot_from_event(event) {
+                if current.response_bot_id.as_deref() == Some(bot.id.as_str())
+                    && matches!(bot.status.as_str(), "error" | "failed")
+                {
+                    current.response_state = "failed".into();
+                    current.notice = "Agent 运行失败；请检查 Agent 安装与登录状态。".into();
+                }
                 upsert_bot(&mut current.bots, bot);
             }
         }
@@ -1682,6 +1785,28 @@ mod host_smoke_test;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bot_tombstone_removes_roster_selection_and_chat() {
+        let state = Arc::new(Mutex::new(Snapshot::default()));
+        apply_event(
+            &state,
+            &json!({"type":"bot","bot":{"id":"b1","name":"Bot"}}),
+        );
+        state.lock().unwrap().selected_bot = Some("b1".into());
+        apply_event(
+            &state,
+            &json!({"type":"entry","entry":{"id":"u1","botId":"b1","kind":"user","data":{"text":"hi"}}}),
+        );
+        apply_event(
+            &state,
+            &json!({"type":"bot","bot":{"id":"b1","deleted":true}}),
+        );
+        let current = state.lock().unwrap();
+        assert!(current.bots.is_empty());
+        assert!(current.selected_bot.is_none());
+        assert!(current.messages.is_empty());
+    }
 
     #[test]
     fn parses_bot_and_message_wire_shapes() {

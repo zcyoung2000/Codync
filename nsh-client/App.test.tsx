@@ -2,8 +2,9 @@
 import { expect, open, test } from "nsh/test";
 
 test("account screen reports the isolated, unconfigured state without claiming a login", async () => {
-  const app = await open(".");
-  await app.press("账户");
+  const app = await open(".", { platform: "macos", width: 1200, height: 800 });
+  await app.press("电脑与连接菜单");
+  await app.chooseMenuItem("账户");
   const texts = app.texts();
   expect(texts).toContain("登录状态");
   expect(texts).toContain("未初始化");
@@ -11,8 +12,9 @@ test("account screen reports the isolated, unconfigured state without claiming a
 });
 
 test("phone pairing screen reports the isolated Host as disconnected and shows no fake QR", async () => {
-  const app = await open(".");
-  await app.press("手机配对");
+  const app = await open(".", { platform: "macos", width: 1200, height: 800 });
+  await app.press("电脑与连接菜单");
+  await app.chooseMenuItem("手机配对");
   const texts = app.texts();
   expect(texts).toContain("尚未生成配对码");
   expect(texts).toContain("Host 未连接，暂不能生成配对码");
@@ -21,8 +23,9 @@ test("phone pairing screen reports the isolated Host as disconnected and shows n
 });
 
 test("cloud page exposes the unfinished sync boundary instead of claiming phone chat works", async () => {
-  const app = await open(".");
-  await app.press("Cloud / Relay");
+  const app = await open(".", { platform: "macos", width: 1200, height: 800 });
+  await app.press("电脑与连接菜单");
+  await app.chooseMenuItem("Cloud / Relay");
   const texts = app.texts();
   expect(texts).toContain("未连接远程电脑");
   expect(texts).toContain("Host 监听范围未知；可能由外部进程管理，NSH 不会修改它");
@@ -31,7 +34,7 @@ test("cloud page exposes the unfinished sync boundary instead of claiming phone 
 });
 
 test("extensions and usage navigation entries render migrated pages with honest offline states", async () => {
-  const app = await open(".");
+  const app = await open(".", { platform: "macos", width: 1200, height: 800 });
 
   await app.press("Extensions");
   let texts = app.texts();
@@ -63,7 +66,7 @@ test("extensions and usage navigation entries render migrated pages with honest 
 });
 
 test("computers, network, settings, details panel and account popover render migrated UI with honest disabled states", async () => {
-  const app = await open(".");
+  const app = await open(".", { platform: "macos", width: 1200, height: 800 });
 
   await app.press("Computers");
   let texts = app.texts();
@@ -103,8 +106,10 @@ test("computers, network, settings, details panel and account popover render mig
 
   await app.press("Bots");
   await app.press("label:切换侧边栏");
-  await app.press("label:查看完整执行链路抽屉");
+  await app.press("label:聊天操作");
+  await app.chooseMenuItem("执行记录 / Trace");
   expect(app.texts()).toContain("Full Conversation / Trace");
+  await app.keyboard.press("Escape");
   await app.press("label:切换 Bot 详情面板");
   texts = app.texts();
   expect(texts).toContain("Details");
@@ -122,15 +127,17 @@ test("computers, network, settings, details panel and account popover render mig
 });
 
 test("renders the NSH desktop shell with the primary Bot roster and chat controls", async () => {
-  const app = await open(".");
+  const app = await open(".", { platform: "macos", width: 1200, height: 800 });
   const texts = app.texts();
   expect(texts).toContain("Codync");
   expect(texts).toContain("BOTS");
-  expect(texts).toContain("对话");
-  expect(texts).toContain("账户");
-  expect(texts).toContain("手机配对");
-  expect(texts).toContain("Cloud / Relay");
-  expect(app.enabled("label:创建 Bot（Host 未连接）")).toBe(false);
+  expect(app.shows("搜索 Bot")).toBe(true);
+  expect(texts).not.toContain("账号与设备");
+  await app.press("新建 Bot 或群聊");
+  const menu = app.menu() ?? [];
+  expect(menu.find((item) => item.label === "新建 Bot")?.disabled).toBe(true);
+  expect(menu.find((item) => item.label === "新建群聊")?.disabled).toBe(true);
+  await app.closeMenu();
   expect(app.count("text:＋")).toBeGreaterThan(0);
   expect(texts).not.toContain("Count: 0");
 });

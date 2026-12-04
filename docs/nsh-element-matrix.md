@@ -22,18 +22,20 @@
 
 ## 2. Bots 侧栏与空态 / 对话主区（ChatWindow / ChatView / Composer）
 
+本节已按本轮真实隔离 Host 2.57.2 + NSH 0.8.0 验证更新；详见 [验收记录](nsh-native-chat-validation.md)。原版 2.56.0 源码只读参考，没有同状态官方截图评分。
+
 | 页面/区域 | 官方元素与源文件 | 官方触发行为与副作用 | NSH 控件与当前实现 | 权限 / 禁用 / 确认保护 | 测试与验证证据 | 差距 / 下一步 |
 |---|---|---|---|---|---|---|
-| Bots 侧栏 | `＋` 新建 (`ChatWindow.tsx:524`) | 打开菜单：New bot / New group chat / Import bots | `＋` 按钮弹出 `alert_dialog` 输入名称并调用 `create_bot` | Host 离线时禁用（`label:创建 Bot（Host 未连接）`） | `App.test.tsx` 断言离线禁用 | 缺群聊、模板、导入和电脑选择器 |
-| Bots 侧栏 | Bot 行 (`BotRow.tsx`) | 点击选中 Bot 并加载对话；右键菜单 | `on_press` 调用 `runtime.select(bot_id)` | 仅 Host 在线有数据时显示 | `cargo check` | 缺右键菜单、拖拽排序、分组折叠、状态点 |
-| Bots 侧栏 | 刷新 / 启动 / 停止 Host | 刷新本地 Host 状态；启动/停止托管 Host | `↻` / `启动` / `停止` / `外部 Host`（禁用） | 仅 `host_owned && host_online` 允许停止 | `host_stop_available` 单测 | 对齐 `StartupRecovery` 卡片 |
+| Bots 侧栏 | 新建菜单 (`ChatWindow.tsx`, `NewBotView`) | 新建 Bot / 群聊 / 导入 | 系统 `MenuButton` → Bot/群聊表单 → 真实 `createBot`；聊天操作菜单支持配置模板预填 | 离线禁用；名称必填；群聊必须选成员；删除有系统确认 | `HostFlow.test.tsx` headless/native 创建、群聊编辑删除、模板预填通过 | 文件模板导入/导出、模板库、电脑选择器待补 |
+| Bots 侧栏 | Bot 行 (`BotRow.tsx`) | 头像/活动/未读/分组；选择与搜索 | 30px 头像 + 状态点 + 两行文本；搜索名称/Agent/分组；系统筛选全部/未读/运行/群聊/隐藏；固定与 section 分组标题 | 失败 activity 不算运行；识别 Host 删除 tombstone | Rust 筛选/失败/删除回归测试；HostFlow 跨 Bot 草稿和分组字段通过 | 行右键菜单、拖拽排序和分组折叠待补；无多电脑分组 |
+| Bots 侧栏 | 电脑 / 连接 / Host 生命周期 | 刷新、启动/停止、配对、Cloud | 底部「电脑与连接」系统菜单；账户入口保留在 NavRail；完整 Host 状态移到全宽底部 | 停止仅允许托管 Host；菜单禁用状态随在线状态更新 | `App.test.tsx` headless/native；Host 所有权单测 | Cloud、真实配对/手机互通仍未验收 |
 | Chat 空态 | `.empty-detail` (`ChatWindow.tsx:502`) | 无选中 Bot 时展示角色徽标、引导语、New bot 按钮 | 展示 `c/o/d` 徽标、Host 连接提示、禁用/可用 `新建 Bot`、离线时 `启动本机 Host` | Host 离线时 `新建 Bot` 禁用 | `nsh-01-bots.png` 视觉确认 | 真实 Host 在线有 Bot 时待截图验证 |
-| Chat 顶栏 | `线程` 按钮 | 打开当前 Bot/全局线程视图 | `push_page("threads")` + `load_page("threads")` | 始终可用 | `cargo check` | 本轮已修复此前未切页的 bug |
+| Chat 顶栏 | 工作线程 / Trace | 打开线程页或执行记录 | 收入「聊天操作」系统菜单；线程路由/加载和 Trace 抽屉均保留 | 操作菜单始终可用 | `App.test.tsx` headless/native | 线程详细功能的完整迁移仍未完成 |
 | Chat 顶栏 | `详情` (`ChatView`) | 打开右侧 `DetailsPanel` | `详情` (`label:切换 Bot 详情面板`) 切换右侧 `details_panel`（Details/Computer/Library/Memory/Settings 5 标签） | 未选中 Bot 时显示提示；未迁移子能力（Memory 文件编辑、Terminal/Browser 分屏）明确禁用 | `App.test.tsx` 验证切换与标签、`cargo test` | 待补齐分屏多窗格、WorkTimeline 与 Artifact 预览 |
-| Chat 顶栏 | `Bot 设置` | 打开 `BotEditorView` sheet | 切到 `"bot-settings"` 页并回填字段 | 无选中 Bot 时点击无副作用 | `cargo check` | 需改为 Modal Sheet 并补全字段 |
-| Chat 顶栏 | `更早` | 向上分页加载历史消息 | `runtime.load_older()` | 无更多历史/离线时由 Host 忽略 | `cargo check` | 需改为滚动顶部自动加载或显式状态 |
-| Chat 消息区 | 审批 / Decision 卡 (`PermissionCard`, `DecisionCard`) | 批准/拒绝工具权限或选择 Decision 选项 | `render_message` 内置审批与选项按钮并提交 Host | 仅待处理状态可点 | `cargo test` | 缺 Markdown 富文本、Trace 折叠与附件预览 |
-| Composer | 输入框 / `＋` 附件 / `发送` | 回车或点击发送；系统文件选择器选附件（≤100MiB） | `input().on_submit` + `OpenDialog` + `send_with_files` | Host 离线时 `发送` 禁用 | `cargo test` | 仅选中 Bot 时渲染；缺语音听写、运行选项菜单 |
+| Chat 顶栏 | 编辑 / 模板 (`BotEditorView`) | 编辑当前配置；作为模板新建 | 系统菜单打开 Bot 设置或群聊成员表单；保留名称、说明、Agent、模型、modelOptions、目录、分组、权限等；模板使用配置白名单 | 未选中 Bot 时禁用；保存要求在线；删除系统确认 | HostFlow 实际修改名称/说明/分组、重开回填、删除通过；群聊保存/删除通过 | 仍为页面表单；更多官方字段和文件导入未齐；2.57 legacy permission 被 Host 移除 |
+| Chat 顶栏 | 更早历史 | 分页加载聊天历史 | 「聊天操作 → 加载更早消息」调用 `load_older` | 离线/无 Bot 时禁用 | HostFlow 实际调用历史分页通过；Rust Host history 烟测 | 自动滚动顶部加载、无更多历史的显式状态待补；未做大量历史压力测试 |
+| Chat 消息区 | Markdown / 附件 / 消息菜单 / 审批 | 代码复制、附件查看、回复/反应和审批决策 | NSH TextView 代码块独立复制；认证读取图片后内联预览；每条消息轻量系统菜单；保留审批/Decision 卡 | 只有 user/agent 可回复；在线才可回复/反应；审批仅待处理可提交 | HostFlow 图片预览与引用落盘通过；附件 readUpload 字节一致；既有审批/SSE/筛选 Rust 测试 | 代码复制用框架内置能力，未读系统剪贴板验收；真实 Agent 审批/模型流式与全部 Entry 未验 |
+| Composer | 多行 / 附件 / Agent 模型 / 发送停止 | 编辑草稿、文件选择增删、模型选项、发送/队列/停止 | 原生 multiline，Return 换行；附件 picker + 移除；Agent/model/options 系统菜单；空稿忙碌显示停止，非空稿进入真实 Host 队列；每 Bot 保留草稿/附件/引用 | 离线/空稿/待提交禁用发送；空闲不显示停止；固定入队发送目标 | HostFlow headless/native 多行发送、失败恢复、跨 Bot 草稿通过；模型菜单可达 | 系统文件 picker 的选入/移除未自动实机测；无模型凭据，模型切换/Thinking、忙碌队列/stop 和语音未完整验收 |
 
 ## 3. 工作线程（Threads）与工作流（Workflows）
 

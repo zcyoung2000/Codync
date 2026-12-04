@@ -1,4 +1,7 @@
+mod chat_ui;
 mod pages;
+use chat_ui::{bot_form, filtered_bots, fresh_bot, model_controls, native_menu, roster_preview};
+use nsh_base::MenuButtonItem;
 use pages::{
     ComputersPageProps, DetailsPanelProps, ExtensionsPageProps, SettingsPageProps, account_popover,
     computers_page, details_panel, extensions_page, load_prefs, load_ssh_profiles, network_page,
@@ -14,7 +17,7 @@ use codync_nshm::remote::{
     secrets::Secret,
 };
 use codync_nshm::{BotSummary, Message, Runtime, UploadFile};
-use nsh_base::{AlertDialogInput, alert_dialog, input, text_view::text_view, theme};
+use nsh_base::{alert_dialog, input, text_view::text_view, theme};
 use nsh_core::element::ImageSrc;
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::file_dialog::{OpenDialog, SaveDialog};
@@ -42,7 +45,15 @@ pub fn App() -> impl IntoElement {
     let browser_opening = signal(None::<u64>);
     let remote_event_log = signal(Vec::<String>::new());
     let draft = signal(String::new());
-    let pending_send = signal(Vec::<(u64, String, Vec<UploadFile>, bool)>::new());
+    let roster_query = signal(String::new());
+    let roster_filter = signal("all".to_owned());
+    let bot_form_draft = signal(fresh_bot());
+    let reply_quote = signal(None::<Value>);
+    let pending_send = signal(Vec::<(u64, String, Vec<UploadFile>, bool, String)>::new());
+    let saved_drafts = signal(std::collections::BTreeMap::<
+        String,
+        (String, Vec<UploadFile>, Option<Value>),
+    >::new());
     let thread_draft = signal(String::new());
     let thread_attachments = signal(Vec::<UploadFile>::new());
     let attachments = signal(Vec::<UploadFile>::new());
@@ -54,6 +65,7 @@ pub fn App() -> impl IntoElement {
     let bot_setting_description = signal(String::new());
     let bot_setting_backend = signal(String::new());
     let bot_setting_model = signal(String::new());
+    let bot_model_options_text = signal(String::from("{}"));
     let bot_setting_cwd = signal(String::new());
     let bot_setting_projects = signal(String::new());
     let bot_setting_permission = signal(String::new());
@@ -145,6 +157,33 @@ pub fn App() -> impl IntoElement {
     let state = snapshot;
     set_interval(Duration::from_millis(350), move || {
         let next = polling.snapshot();
+        let previous_bot = state.get_untracked().selected_bot;
+        let changed_bot = previous_bot != next.selected_bot;
+        if changed_bot {
+            if let Some(id) = previous_bot {
+                saved_drafts.update(|drafts| {
+                    drafts.insert(
+                        id,
+                        (
+                            draft.get_untracked(),
+                            attachments.get_untracked(),
+                            reply_quote.get_untracked(),
+                        ),
+                    );
+                });
+            }
+            let saved = next
+                .selected_bot
+                .as_ref()
+                .and_then(|id| saved_drafts.with_untracked(|drafts| drafts.get(id).cloned()))
+                .unwrap_or_default();
+            draft.set(saved.0);
+            attachments.set(saved.1);
+            reply_quote.set(saved.2);
+        }
+        if page.get_untracked() == "bot-form" && changed_bot && next.selected_bot.is_some() {
+            push_page("chat");
+        }
         if state.get_untracked() != next {
             state.set(next.clone());
         }
@@ -202,7 +241,8 @@ pub fn App() -> impl IntoElement {
         }
 
         let mut pending = Vec::new();
-        for (request_id, sent_text, sent_files, is_thread) in pending_send.get_untracked() {
+        for (request_id, sent_text, sent_files, is_thread, sent_bot) in pending_send.get_untracked()
+        {
             if let Some(succeeded) = next.send_results.get(&request_id).copied() {
                 if succeeded {
                     if is_thread {
@@ -212,53 +252,44 @@ pub fn App() -> impl IntoElement {
                         if thread_attachments.get_untracked() == sent_files {
                             thread_attachments.set(Vec::new());
                         }
-                    } else {
+                    } else if next.selected_bot.as_deref() == Some(sent_bot.as_str()) {
                         if draft.get_untracked() == sent_text {
                             draft.set(String::new());
+                            reply_quote.set(None);
                         }
                         if attachments.get_untracked() == sent_files {
                             attachments.set(Vec::new());
                         }
+                    } else {
+                        saved_drafts.update(|drafts| {
+                            if let Some(saved) = drafts.get_mut(&sent_bot) {
+                                if saved.0 == sent_text {
+                                    saved.0.clear();
+                                    saved.2 = None;
+                                }
+                                if saved.1 == sent_files {
+                                    saved.1.clear();
+                                }
+                            }
+                        });
                     }
                 }
                 polling.acknowledge_send(request_id);
             } else {
-                pending.push((request_id, sent_text, sent_files, is_thread));
+                pending.push((request_id, sent_text, sent_files, is_thread, sent_bot));
             }
         }
         pending_send.set(pending);
     });
 
     let refresh_runtime = runtime.clone();
-    let start_runtime = runtime.clone();
-    let stop_runtime = runtime.clone();
     let send_runtime = runtime.clone();
     let content = move || {
         let refresh = refresh_runtime.clone();
-        let start = start_runtime.clone();
-        let stop = stop_runtime.clone();
         let sender = send_runtime.clone();
-        let create_bot = {
-            let runtime = sender.clone();
-            move || {
-                let runtime = runtime.clone();
-                spawn(async move {
-                    if let Ok(result) = alert_dialog()
-                        .title("创建 Bot")
-                        .description("使用官方 Host 默认配置创建一个 Claude Bot。其他 Backend、Model 和权限可在 Bot 设置中修改。")
-                        .input(AlertDialogInput::new().placeholder("Bot 名称").required(true))
-                        .cancel("cancel", "取消")
-                        .action("create", "创建")
-                        .show()
-                        .await
-                        && result.action.as_deref() == Some("create")
-                        && let Some(name) = result.value.map(|value| value.to_string())
-                        && !name.trim().is_empty()
-                    {
-                        runtime.create_bot(name.trim().to_owned(), "claude".into());
-                    }
-                });
-            }
+        let create_bot = move || {
+            bot_form_draft.set(fresh_bot());
+            push_page("bot-form");
         };
         let selected_for_action = move || snapshot.with(|state| state.selected_bot.clone());
         let page_data = move || {
@@ -336,6 +367,15 @@ pub fn App() -> impl IntoElement {
                     );
                     setting_permission
                         .set(config["permission"].as_str().unwrap_or_default().to_owned());
+                    bot_model_options_text.set(
+                        serde_json::to_string(
+                            &config["modelOptions"]
+                                .as_object()
+                                .cloned()
+                                .unwrap_or_default(),
+                        )
+                        .unwrap_or_else(|_| "{}".into()),
+                    );
                     setting_extra.set(config);
                     push_page("bot-settings");
                 }
@@ -343,7 +383,11 @@ pub fn App() -> impl IntoElement {
         };
         let sidebar_runtime = refresh.clone();
         let bots = each(
-            move || snapshot.with(|state| state.bots.clone()),
+            move || {
+                snapshot.with(|state| {
+                    filtered_bots(&state.bots, &roster_query.get(), &roster_filter.get())
+                })
+            },
             |bot: &BotSummary| bot.id.clone(),
             move |bot, _index| {
                 let runtime = sidebar_runtime.clone();
@@ -351,21 +395,39 @@ pub fn App() -> impl IntoElement {
                 let selected = move || {
                     snapshot.with(|state| state.selected_bot.as_deref() == Some(bot_id().as_str()))
                 };
-                view()
+                let row = view()
                     .flex_row()
                     .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_3()
-                    .rounded(px(10.0))
+                    .gap_2()
+                    .px_2()
+                    .py_2()
+                    .rounded(px(8.0))
                     .bg(rgb(0xfaf9f6))
                     .style_when(selected, |style| style.bg(rgb(0xe9e8e5)))
+                    .label(move || bot.with(|value| format!("选择 Bot:{}", value.name)))
                     .on_press(move || runtime.select(bot.get_untracked().id.clone()))
                     .child(
                         view()
-                            .w(px(34.0))
-                            .h(px(34.0))
-                            .rounded(px(11.0))
+                            .w(px(30.0))
+                            .h(px(30.0))
+                            .rounded(px(10.0))
+                            .relative()
+                            .child(
+                                view()
+                                    .absolute()
+                                    .right(px(0.0))
+                                    .bottom(px(0.0))
+                                    .w(px(6.0))
+                                    .h(px(6.0))
+                                    .rounded(px(3.0))
+                                    .bg(move || {
+                                        bot.with(|value| match value.status.as_str() {
+                                            "error" | "failed" => rgb(0xc35b4a),
+                                            "working" | "thinking" | "running" => rgb(0xc99532),
+                                            _ => rgb(0x709a7b),
+                                        })
+                                    }),
+                            )
                             .bg(rgb(0xdde8df))
                             .items_center()
                             .justify_center()
@@ -384,21 +446,15 @@ pub fn App() -> impl IntoElement {
                             .gap_1()
                             .child(
                                 text(move || bot.with(|value| value.name.clone()))
+                                    .truncate()
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD),
                             )
                             .child(
-                                text(move || {
-                                    bot.with(|value| {
-                                        if value.activity.is_empty() {
-                                            value.backend.clone()
-                                        } else {
-                                            value.activity.clone()
-                                        }
-                                    })
-                                })
-                                .text_xs()
-                                .text_color(move || theme().muted_foreground),
+                                text(move || bot.with(roster_preview))
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(move || theme().muted_foreground),
                             ),
                     )
                     .child(
@@ -413,7 +469,38 @@ pub fn App() -> impl IntoElement {
                         })
                         .text_xs()
                         .text_color(rgb(0x66786a)),
-                    )
+                    );
+                view()
+                    .gap_1()
+                    .child(dynamic(move || {
+                        let label = snapshot.with(|state| {
+                            let rows = filtered_bots(
+                                &state.bots,
+                                &roster_query.get(),
+                                &roster_filter.get(),
+                            );
+                            let position = rows.iter().position(|item| item.id == bot_id())?;
+                            let title = chat_ui::roster_section(&rows[position]);
+                            if position == 0
+                                || title != chat_ui::roster_section(&rows[position - 1])
+                            {
+                                Some(title)
+                            } else {
+                                None
+                            }
+                        });
+                        if let Some(title) = label {
+                            text(title)
+                                .text_xs()
+                                .px_2()
+                                .pt_2()
+                                .text_color(move || theme().muted_foreground)
+                                .into_element()
+                        } else {
+                            view().into_element()
+                        }
+                    }))
+                    .child(row)
             },
         );
 
@@ -431,6 +518,16 @@ pub fn App() -> impl IntoElement {
             bot_setting_extra,
         );
         let page_panel = dynamic(move || {
+            if page.get() == "bot-form" {
+                return bot_form(
+                    bot_form_draft,
+                    page_runtime.clone(),
+                    snapshot.with(|state| state.online),
+                    snapshot.with(|state| state.bots.clone()),
+                    remote_notice,
+                )
+                .into_element();
+            }
             if page.get() == "account" {
                 return account_page(
                     snapshot.with(|state| state.remote.clone()),
@@ -689,7 +786,9 @@ pub fn App() -> impl IntoElement {
                             |message: &Message| message.id.clone(),
                             move |message, _index| {
                                 let runtime = runtime.clone();
-                                dynamic(move || render_message(message.get(), runtime.clone()))
+                                dynamic(move || {
+                                    render_message(message.get(), runtime.clone(), None, snapshot)
+                                })
                             },
                         );
                         let send_runtime = detail_runtime.clone();
@@ -707,7 +806,7 @@ pub fn App() -> impl IntoElement {
                                     send_thread.clone(),
                                 );
                                 let mut pending = send_pending.get_untracked();
-                                pending.push((request_id, text, files, true));
+                                pending.push((request_id, text, files, true, String::new()));
                                 send_pending.set(pending);
                             }
                         };
@@ -728,7 +827,7 @@ pub fn App() -> impl IntoElement {
                                     keyboard_thread.clone(),
                                 );
                                 let mut pending = keyboard_pending.get_untracked();
-                                pending.push((request_id, text, files, true));
+                                pending.push((request_id, text, files, true, String::new()));
                                 keyboard_pending.set(pending);
                             }
                         };
@@ -2071,6 +2170,7 @@ pub fn App() -> impl IntoElement {
                             .child(setting_field("说明", setting_description, "Bot 用途说明"))
                             .child(setting_field("Backend", setting_backend, "官方 agent backend id"))
                             .child(setting_field("Model", setting_model, "模型 ID；留空清除"))
+                            .child(setting_field("Thinking / 模型选项", bot_model_options_text, "modelOptions JSON 对象；按 Agent 支持填写"))
                             .child(setting_field("工作目录", setting_cwd, "绝对路径"))
                             .child(setting_field("项目目录", setting_projects, "多个路径用逗号分隔"))
                             .child(setting_field("权限策略", setting_permission, "ask 或 auto"))
@@ -2091,7 +2191,11 @@ pub fn App() -> impl IntoElement {
                             .child(setting_toggle("Harness 记忆", setting_extra, "harnessMemory"))
                             .child(action_button("保存 Bot 设置", "保存 Bot 设置", move || {
                                 let id = setting_id.get_untracked();
-                                if id.is_empty() { return; }
+                                if id.is_empty() || !snapshot.with(|state| state.online) { return; }
+                                let Ok(Value::Object(model_options)) = serde_json::from_str::<Value>(&bot_model_options_text.get_untracked()) else {
+                                    remote_notice.set("模型选项必须是有效的 JSON 对象；设置未保存。".into());
+                                    return;
+                                };
                                 let projects = setting_projects.get_untracked().split(',')
                                     .map(str::trim).filter(|value| !value.is_empty())
                                     .map(str::to_owned).collect::<Vec<_>>();
@@ -2122,7 +2226,7 @@ pub fn App() -> impl IntoElement {
                                     "manageTeam": extra["manageTeam"].as_bool().unwrap_or(false),
                                     "sharedMemory": extra["sharedMemory"].as_bool().unwrap_or(false),
                                     "harnessMemory": extra["harnessMemory"].as_bool().unwrap_or(false),
-                                    "modelOptions": extra["modelOptions"].as_object().cloned().unwrap_or_default(),
+                                    "modelOptions": model_options,
                                     "fallbacks": extra["fallbacks"].as_array().cloned().unwrap_or_default(),
                                     "maxThreads": extra["maxThreads"].clone(),
                                     "threadWorktrees": extra["threadWorktrees"].clone(),
@@ -2173,27 +2277,9 @@ pub fn App() -> impl IntoElement {
                     "本机 Host 尚未连接。请启动 Host，或连接后创建你的第一个 Bot。"
                 };
                 let start_empty = page_runtime.clone();
-                let create_empty = {
-                    let runtime = page_runtime.clone();
-                    move || {
-                        let runtime = runtime.clone();
-                        spawn(async move {
-                            if let Ok(result) = alert_dialog()
-                                .title("创建 Bot")
-                                .description("使用官方 Host 默认配置创建一个 Claude Bot。其他 Backend、Model 和权限可在 Bot 设置中修改。")
-                                .input(AlertDialogInput::new().placeholder("Bot 名称").required(true))
-                                .cancel("cancel", "取消")
-                                .action("create", "创建")
-                                .show()
-                                .await
-                                && result.action.as_deref() == Some("create")
-                                && let Some(name) = result.value.map(|value| value.to_string())
-                                && !name.trim().is_empty()
-                            {
-                                runtime.create_bot(name.trim().to_owned(), "claude".into());
-                            }
-                        });
-                    }
+                let create_empty = move || {
+                    bot_form_draft.set(fresh_bot());
+                    push_page("bot-form");
                 };
                 return view()
                     .flex_1()
@@ -2295,7 +2381,9 @@ pub fn App() -> impl IntoElement {
                 |message: &Message| message.id.clone(),
                 move |message, _index| {
                     let runtime = messages_runtime.clone();
-                    dynamic(move || render_message(message.get(), runtime.clone()))
+                    dynamic(move || {
+                        render_message(message.get(), runtime.clone(), Some(reply_quote), snapshot)
+                    })
                 },
             );
             let messages = scroll()
@@ -2305,38 +2393,35 @@ pub fn App() -> impl IntoElement {
                 .w_full()
                 .child(view().flex_col().gap_2().p_4().child(message_rows));
             let composer_draft = draft;
-            let keyboard_draft = draft;
             let composer_attachments = attachments;
-            let keyboard_attachments = attachments;
             let chat_host_online = snapshot.with(|state| state.online);
-            let keyboard_sender = page_runtime.clone();
-            let keyboard_pending = pending_send;
-            let keyboard_send = move |_: &str| {
-                let (text, files) = (
-                    keyboard_draft.get_untracked(),
-                    keyboard_attachments.get_untracked(),
-                );
-                if chat_host_online && (!text.trim().is_empty() || !files.is_empty()) {
-                    let request_id = keyboard_sender.send_with_files(text.clone(), files.clone());
-                    let mut pending = keyboard_pending.get_untracked();
-                    pending.push((request_id, text, files, false));
-                    keyboard_pending.set(pending);
-                }
-            };
             let button_pending = pending_send;
             let send_runtime = page_runtime.clone();
-            let send_message = move || {
+            let send_message = std::rc::Rc::new(move || {
                 let (text, files) = (
                     composer_draft.get_untracked(),
                     composer_attachments.get_untracked(),
                 );
-                if chat_host_online && (!text.trim().is_empty() || !files.is_empty()) {
-                    let request_id = send_runtime.send_with_files(text.clone(), files.clone());
+                if chat_host_online
+                    && button_pending.with_untracked(|pending| pending.is_empty())
+                    && (!text.trim().is_empty() || !files.is_empty())
+                {
+                    let request_id = send_runtime.send_with_reply(
+                        text.clone(),
+                        files.clone(),
+                        reply_quote.get_untracked(),
+                    );
                     let mut pending = button_pending.get_untracked();
-                    pending.push((request_id, text, files, false));
+                    pending.push((
+                        request_id,
+                        text,
+                        files,
+                        false,
+                        selected_bot_id.clone().unwrap_or_default(),
+                    ));
                     button_pending.set(pending);
                 }
-            };
+            });
             let picker_files = attachments;
             let attach_files = move || {
                 let target = picker_files;
@@ -2383,6 +2468,14 @@ pub fn App() -> impl IntoElement {
                         .py_2()
                         .rounded(px(9.0))
                         .bg(rgb(0xf1f0ed))
+                        .child(if file.with(|file| chat_ui::is_image(&file.name)) {
+                            image(ImageSrc::from(format!("file://{}", path.display())))
+                                .w(px(52.0))
+                                .h(px(52.0))
+                                .into_element()
+                        } else {
+                            view().into_element()
+                        })
                         .child(text(name).text_xs())
                         .child(action_button("×", "移除附件", move || {
                             let mut current = target.get_untracked();
@@ -2391,48 +2484,155 @@ pub fn App() -> impl IntoElement {
                         }))
                 },
             );
-            let composer = view()
+            let selected_bot = snapshot.with(|state| {
+                state
+                    .selected_bot
+                    .as_deref()
+                    .and_then(|id| state.bots.iter().find(|bot| bot.id == id))
+                    .cloned()
+            });
+            let working = selected_bot.as_ref().is_some_and(chat_ui::bot_working)
+                || snapshot.with(|state| {
+                    state.response_state == "thinking"
+                        && state.response_bot_id == state.selected_bot
+                });
+            let send_enabled = move || {
+                chat_host_online
+                    && pending_send.with(|pending| pending.is_empty())
+                    && (!draft.get().trim().is_empty() || !attachments.get().is_empty())
+            };
+            let controls_runtime = page_runtime.clone();
+            let selected_config = selected_bot
+                .as_ref()
+                .map(|bot| bot.config.clone())
+                .unwrap_or_default();
+            let owner = selected_bot
+                .as_ref()
+                .map(|bot| bot.id.clone())
+                .unwrap_or_default();
+            let mut composer = view()
                 .flex_col()
                 .flex_shrink_0()
                 .gap_2()
-                .p_4()
-                .border_t_1()
-                .border_color(rgb(0xe9e7e2))
+                .m_3()
+                .p_3()
+                .border_1()
+                .rounded(px(14.0))
+                .border_color(rgb(0xdedfdc))
+                .child(dynamic(move || {
+                    if let Some(quote) = reply_quote.get() {
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                text(format!("↳ {}", quote["text"].as_str().unwrap_or_default()))
+                                    .text_xs()
+                                    .flex_1(),
+                            )
+                            .child(action_button("×", "取消回复", move || {
+                                reply_quote.set(None)
+                            }))
+                            .into_element()
+                    } else {
+                        view().into_element()
+                    }
+                }))
                 .child(
                     scroll()
                         .max_h(px(84.0))
                         .child(view().flex_row().flex_wrap().gap_2().child(remove_files)),
                 )
                 .child(
+                    input()
+                        .value(draft)
+                        .label("消息输入")
+                        .on_change(move |value: &str| composer_draft.set(value.to_owned()))
+                        .multiline(true)
+                        .submit_behavior(nsh_core::element::SubmitBehavior::Newline)
+                        .placeholder(if working {
+                            "继续输入，将加入队列…"
+                        } else {
+                            "给 Bot 发送消息…"
+                        })
+                        .h(px(96.0))
+                        .max_h(px(180.0))
+                        .w_full()
+                        .px_1()
+                        .py_2(),
+                )
+                .child(
                     view()
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(
-                            input()
-                                .value(draft)
-                                .on_change(move |value: &str| composer_draft.set(value.to_owned()))
-                                .on_submit(keyboard_send)
-                                .placeholder(
-                                    "给 Bot 发送消息…（支持 Markdown、附件、审批和排队消息）",
-                                )
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .px_4()
-                                .py_3()
-                                .rounded(px(12.0))
-                                .border_1()
-                                .border_color(rgb(0xe1dfda)),
-                        )
-                        .child(action_button("＋", "添加附件", attach_files))
                         .child(guarded_action_button(
-                            "发送",
-                            "发送消息",
+                            "＋",
+                            "添加附件",
                             chat_host_online,
-                            "Host 未连接；连接后才能发送消息。",
-                            send_message,
-                        )),
+                            "Host 未连接",
+                            attach_files,
+                        ))
+                        .child(model_controls(
+                            selected_config.clone(),
+                            snapshot.with(|state| {
+                                state
+                                    .page_data
+                                    .get("agentModels")
+                                    .cloned()
+                                    .unwrap_or_default()
+                            }),
+                            page_runtime.clone(),
+                            chat_host_online,
+                            open_bot_settings,
+                        ))
+                        .child(view().flex_1())
+                        .child(
+                            text(if !chat_host_online {
+                                "离线"
+                            } else if working {
+                                "运行中 · 可排队"
+                            } else {
+                                "Return 换行"
+                            })
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground),
+                        )
+                        .child(dynamic(move || {
+                            let controls_runtime = controls_runtime.clone();
+                            let owner = owner.clone();
+                            let send_message = send_message.clone();
+                            if working
+                                && draft.get().trim().is_empty()
+                                && attachments.get().is_empty()
+                            {
+                                guarded_action_button(
+                                    "■",
+                                    "停止 Bot",
+                                    chat_host_online,
+                                    "Host 未连接",
+                                    move || controls_runtime.stop_bot(owner.clone()),
+                                )
+                                .into_element()
+                            } else {
+                                guarded_action_button(
+                                    "↑",
+                                    "发送消息",
+                                    send_enabled(),
+                                    "消息为空、发送中或 Host 未连接",
+                                    move || send_message(),
+                                )
+                                .into_element()
+                            }
+                        })),
                 );
+            if selected_config["kind"] == "group" {
+                composer = composer.child(
+                    text("@名称 指定成员；未指定时依次回复")
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground),
+                );
+            }
             view()
                 .flex_1()
                 .flex_col()
@@ -2784,229 +2984,39 @@ pub fn App() -> impl IntoElement {
                                     .border_r_1()
                                     .border_color(rgb(0xe9e7e2))
                                     .bg(rgb(0xf8f8f6))
-                                    .child(
-                                        view()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_3()
-                                            .px_1()
-                                            .py_2()
-                                            .child(
-                                                view()
-                                                    .w(px(34.0))
-                                                    .h(px(34.0))
-                                                    .rounded(px(11.0))
-                                                    .bg(rgb(0x26352b))
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .child(
-                                                        text("c")
-                                                            .text_color(rgb(0xffffff))
-                                                            .font_weight(FontWeight::BOLD),
-                                                    ),
-                                            )
-                                            .child(
-                                                view()
-                                                    .gap_0()
-                                                    .child(
-                                                        text("Codync")
-                                                            .text_size(px(19.0))
-                                                            .font_weight(FontWeight::SEMIBOLD),
-                                                    )
-                                                    .child(text("DESKTOP").text_xs().text_color(
-                                                        move || theme().muted_foreground,
-                                                    )),
-                                            ),
-                                    )
-                                    .child(
-                                        view()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_2()
-                                            .px_3()
-                                            .py_2()
-                                            .rounded(px(9.0))
-                                            .bg(rgb(0xecefeb))
-                                            .on_press({
-                                                let runtime = sender.clone();
-                                                move || {
-                                                    push_page("chat");
-                                                    if let Some(id) = snapshot
-                                                        .with(|state| state.selected_bot.clone())
-                                                    {
-                                                        runtime.select(id);
-                                                    }
-                                                }
-                                            })
-                                            .child(text("◉").text_color(rgb(0x4f785d)))
-                                            .child(
-                                                text("对话")
-                                                    .text_sm()
-                                                    .font_weight(FontWeight::MEDIUM),
-                                            )
-                                            .flex_shrink_0(),
-                                    )
-                                    .child(
-                                        view()
-                                            .flex_col()
-                                            .gap_1()
-                                            .child(
-                                                text("账号与设备")
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(move || theme().muted_foreground),
-                                            )
-                                            .child(sidebar_nav_button(
-                                                "账户",
-                                                move || page.get() == "account",
-                                                move || push_page("account"),
-                                            ))
-                                            .child(sidebar_nav_button(
-                                                "手机配对",
-                                                move || page.get() == "phone-pairing",
-                                                {
-                                                    let runtime = sender.remote().clone();
-                                                    move || {
-                                                        push_page("phone-pairing");
-                                                        let _ = runtime
-                                                            .submit(RemoteOperation::RefreshLocal);
-                                                    }
-                                                },
-                                            ))
-                                            .child(sidebar_nav_button(
-                                                "Cloud / Relay",
-                                                move || page.get() == "cloud",
-                                                {
-                                                    let runtime = sender.remote().clone();
-                                                    move || {
-                                                        push_page("cloud");
-                                                        let _ = runtime
-                                                            .submit(RemoteOperation::RefreshLocal);
-                                                        let _ = runtime.submit(
-                                                            RemoteOperation::RefreshComputers,
-                                                        );
-                                                    }
-                                                },
-                                            )),
-                                    )
-                                    .child(
-                                        view()
-                                            .flex_row()
-                                            .items_center()
-                                            .justify_between()
-                                            .px_2()
-                                            .pt_2()
-                                            .child(
-                                                text(move || match page.get().as_str() {
-                                                    "threads" => "THREADS",
-                                                    "workflows" => "WORKFLOWS",
-                                                    "chat" => "BOTS",
-                                                    _ => "CODEYNC",
-                                                })
-                                                .text_xs()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(move || theme().muted_foreground),
-                                            )
-                                            .child(dynamic({
-                                                let snapshot = snapshot;
-                                                let create_bot = create_bot.clone();
-                                                move || {
-                                                    if snapshot.with(|state| state.online) {
-                                                        action_button("＋", "创建 Bot", {
-                                                            let create_bot = create_bot.clone();
-                                                            move || create_bot()
-                                                        })
-                                                        .into_element()
-                                                    } else {
-                                                        disabled_action_button(
-                                                            "＋",
-                                                            "创建 Bot（Host 未连接）",
-                                                            "创建 Bot 需要可用的官方 Host；连接后此控件才会启用。",
-                                                        )
-                                                        .into_element()
-                                                    }
-                                                }
-                                            })),
-                                    )
+                                    .child(view().flex_row().items_center().justify_between()
+                                        .child(text("BOTS").text_xs().font_weight(FontWeight::SEMIBOLD))
+                                        .child(chat_ui::reactive_menu("＋", "新建 Bot 或群聊", move || vec![
+                                            MenuButtonItem::new("bot", "新建 Bot").disabled(!snapshot.with(|state| state.online)),
+                                            MenuButtonItem::new("group", "新建群聊").disabled(!snapshot.with(|state| state.online)),
+                                        ], move |id| {
+                                            if !snapshot.with(|state| state.online) { return; }
+                                            bot_form_draft.set(if id == "group" { json!({"kind":"group", "name":"", "description":"", "members":[]}) } else { fresh_bot() });
+                                            push_page("bot-form");
+                                        })))
+                                    .child(view().flex_row().items_center().gap_1()
+                                        .child(input().value(roster_query).on_change(move |value: &str| roster_query.set(value.to_owned()))
+                                            .placeholder("搜索 Bot").label("搜索 Bot").flex_1().min_w(px(0.0)).px_2().py_2().rounded(px(7.0)).border_1().border_color(rgb(0xe4e3df)))
+                                        .child(chat_ui::reactive_menu("☷", "筛选 Bot", move || [
+                                            ("all", "全部"), ("unread", "未读"), ("working", "运行中"), ("groups", "群聊"), ("hidden", "已隐藏")
+                                        ].map(|(id,label)| MenuButtonItem::new(id,label).checked(roster_filter.get() == id)).to_vec(), move |id| roster_filter.set(id.to_owned()))))
                                     .child(scroll().flex_1().child(view().gap_1().child(bots)))
-                                    .child(
-                                        view()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_2()
-                                            .px_2()
-                                            .py_2()
-                                            .child(
-                                                view().w(px(8.0)).h(px(8.0)).rounded(px(4.0)).bg(
-                                                    move || {
-                                                        if snapshot.with(|state| state.online) {
-                                                            rgb(0x459361)
-                                                        } else {
-                                                            rgb(0xb0aca4)
-                                                        }
-                                                    },
-                                                ),
-                                            )
-                                            .child(
-                                                text(move || {
-                                                    snapshot.with(|state| {
-                                                        if state.online {
-                                                            format!(
-                                                                "Host 已连接 · {}",
-                                                                state.host_version
-                                                            )
-                                                        } else {
-                                                            "Host 未连接".into()
-                                                        }
-                                                    })
-                                                })
-                                                .text_xs()
-                                                .text_color(move || theme().muted_foreground)
-                                                .flex_1(),
-                                            )
-                                            .child(action_button(
-                                                "↻",
-                                                "刷新 Host 与 Bot 列表",
-                                                {
-                                                    let runtime = refresh.clone();
-                                                    move || runtime.refresh()
-                                                },
-                                            ))
-                                            .child(dynamic(move || {
-                                                let (host_online, host_owned) = snapshot
-                                                    .with(|state| (state.online, state.host_owned));
-                                                if host_stop_available(host_online, host_owned) {
-                                                    let runtime = stop.clone();
-                                                    action_button(
-                                                        "停止",
-                                                        "停止本客户端启动的 Host",
-                                                        move || runtime.stop_host(),
-                                                    )
-                                                    .into_element()
-                                                } else if host_online {
-                                                    disabled_action_button(
-                                                        "外部 Host",
-                                                        "外部管理 Host（不可由 NSH 停止）",
-                                                        "此 Host 不是由当前 NSH Runtime 启动；NSH 仅允许刷新状态，不会停止或接管它。",
-                                                    )
-                                                    .into_element()
-                                                } else {
-                                                    let runtime = start.clone();
-                                                    action_button(
-                                                        "启动",
-                                                        "启动本机 Host",
-                                                        move || runtime.start_host(),
-                                                    )
-                                                    .into_element()
-                                                }
-                                            })),
-                                    )
-                                    .child(
-                                        text(move || snapshot.with(|state| state.notice.clone()))
-                                            .text_xs()
-                                            .text_color(move || theme().muted_foreground)
-                                            .px_2(),
-                                    )
+                                    .child(chat_ui::reactive_menu("电脑与连接 ▾", "电脑与连接菜单", move || vec![
+                                        MenuButtonItem::new("computers", "电脑与设备"), MenuButtonItem::new("pairing", "手机配对"),
+                                        MenuButtonItem::new("cloud", "Cloud / Relay"), MenuButtonItem::new("account", "账户"),
+                                        MenuButtonItem::new("refresh", "刷新 Host 与 Bot 列表"),
+                                        MenuButtonItem::new("start", "启动本机 Host").disabled(snapshot.with(|state| state.online)),
+                                        MenuButtonItem::new("stop", "停止本客户端启动的 Host").disabled(!snapshot.with(|state| host_stop_available(state.online, state.host_owned))),
+                                    ], {
+                                        let runtime = sender.clone();
+                                        move |id| match id {
+                                            "refresh" => runtime.refresh(), "start" => runtime.start_host(),
+                                            "stop" if snapshot.with(|state| state.online && state.host_owned) => runtime.stop_host(),
+                                            "pairing" => { push_page("phone-pairing"); let _ = runtime.remote().submit(RemoteOperation::RefreshLocal); },
+                                            "cloud" => { push_page("cloud"); let _ = runtime.remote().submit(RemoteOperation::RefreshLocal); let _ = runtime.remote().submit(RemoteOperation::RefreshComputers); },
+                                            "account" => push_page("account"), "computers" => push_page("computers"), _ => (),
+                                        }
+                                    }))
                                     .style_when(
                                         move || page.get() != "chat" || sidebar_hidden.get(),
                                         |style| style.hidden(),
@@ -3017,161 +3027,35 @@ pub fn App() -> impl IntoElement {
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .flex_col()
-                                    .child(
-                                        view()
-                                            .h(px(62.0))
-                                            .flex_shrink_0()
-                                            .flex_row()
-                                            .items_center()
-                                            .justify_between()
-                                            .px_6()
-                                            .border_b_1()
-                                            .border_color(rgb(0xe9e7e2))
-                                            .child(
-                                                text(move || {
-                                                    snapshot.with(|state| {
-                                                        state
-                                                            .selected_bot
-                                                            .as_deref()
-                                                            .and_then(|id| {
-                                                                state
-                                                                    .bots
-                                                                    .iter()
-                                                                    .find(|bot| bot.id == id)
-                                                            })
-                                                            .map(|bot| bot.name.clone())
-                                                            .unwrap_or_else(|| "Codync".to_owned())
-                                                    })
-                                                })
-                                                .text_size(px(18.0))
-                                                .font_weight(FontWeight::SEMIBOLD),
-                                            )
-                                            .child(
-                                                view()
-                                                    .flex_row()
-                                                    .flex_wrap()
-                                                    .items_center()
-                                                    .gap_2()
-                                                    .child(action_button(
-                                                        "线程",
-                                                        "打开工作线程",
-                                                        {
-                                                            let runtime = sender.clone();
-                                                            move || {
-                                                                push_page("threads");
-                                                                runtime.load_page(
-                                                                    "threads",
-                                                                    json!({"before": null}),
-                                                                )
-                                                            }
-                                                        },
-                                                    ))
-                                                    .child(action_button(
-                                                        "详情",
-                                                        "切换 Bot 详情面板",
-                                                        move || {
-                                                            trace_drawer_open.set(false);
-                                                            details_open.set(
-                                                                !details_open.get_untracked(),
-                                                            );
-                                                        },
-                                                    ))
-                                                    .child(action_button(
-                                                        "Trace",
-                                                        "查看完整执行链路抽屉",
-                                                        move || {
-                                                            details_open.set(false);
-                                                            trace_drawer_open.set(
-                                                                !trace_drawer_open.get_untracked(),
-                                                            );
-                                                        },
-                                                    ))
-                                                    .child(action_button(
-                                                        "Bot 设置",
-                                                        "编辑当前 Bot 的基础设置",
-                                                        open_bot_settings,
-                                                    ))
-                                                    .child(action_button(
-                                                        "更早",
-                                                        "加载更早消息",
-                                                        {
-                                                            let runtime = sender.clone();
-                                                            move || runtime.load_older()
-                                                        },
-                                                    ))
-                                                    .child(
-                                                        view()
-                                                            .flex_row()
-                                                            .items_center()
-                                                            .gap_2()
-                                                            .child(
-                                                                view()
-                                                                    .w(px(8.0))
-                                                                    .h(px(8.0))
-                                                                    .rounded(px(4.0))
-                                                                    .bg(move || {
-                                                                        if snapshot.with(|state| {
-                                                                            state.online
-                                                                        }) {
-                                                                            rgb(0x459361)
-                                                                        } else {
-                                                                            rgb(0xb0aca4)
-                                                                        }
-                                                                    }),
-                                                            )
-                                                            .child(
-                                                                text(move || {
-                                                                    snapshot.with(|state| {
-                                                                        let state_label =
-                                                                            match state
-                                                                                .response_state
-                                                                                .as_str()
-                                                                            {
-                                                                                "thinking" => {
-                                                                                    "正在回复…"
-                                                                                }
-                                                                                "replied" => {
-                                                                                    "已回复"
-                                                                                }
-                                                                                "failed" => {
-                                                                                    "发送失败"
-                                                                                }
-                                                                                _ if state
-                                                                                    .online =>
-                                                                                {
-                                                                                    "已连接"
-                                                                                }
-                                                                                _ => "未连接",
-                                                                            };
-                                                                        format!(
-                                                                            "{} · {}",
-                                                                            state_label,
-                                                                            if state
-                                                                                .host_version
-                                                                                .is_empty()
-                                                                            {
-                                                                                "Host".into()
-                                                                            } else {
-                                                                                format!(
-                                                                            "Host {}",
-                                                                            state.host_version
-                                                                        )
-                                                                            }
-                                                                        )
-                                                                    })
-                                                                })
-                                                                .text_xs()
-                                                                .text_color(move || {
-                                                                    theme().muted_foreground
-                                                                }),
-                                                            ),
-                                                    ),
-                                            )
-                                            .style_when(
-                                                move || page.get() != "chat",
-                                                |style| style.hidden(),
-                                            ),
-                                    )
+                                    .child(view().h(px(46.0)).flex_shrink_0().flex_row().items_center().justify_between().px_4().border_b_1().border_color(rgb(0xe9e7e2))
+                                        .child(text(move || snapshot.with(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).map(|bot| bot.name.clone()).unwrap_or_else(|| "Codync".into()))).label(move || snapshot.with(|state| format!("当前 Bot:{}", state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).map(|bot| bot.name.as_str()).unwrap_or("Codync")))).text_sm().font_weight(FontWeight::SEMIBOLD))
+                                        .child(view().flex_row().items_center().gap_2()
+                                            .child(action_button("◫", "切换 Bot 详情面板", move || { trace_drawer_open.set(false); details_open.set(!details_open.get_untracked()); }))
+                                            .child(chat_ui::reactive_menu("•••", "聊天操作", move || vec![
+                                                MenuButtonItem::new("settings", "编辑 Bot").disabled(snapshot.with(|state| state.selected_bot.is_none())),
+                                                MenuButtonItem::new("template", "以此 Bot 为模板新建").disabled(snapshot.with(|state| state.selected_bot.is_none())),
+                                                MenuButtonItem::new("threads", "工作线程"), MenuButtonItem::new("trace", "执行记录 / Trace"),
+                                                MenuButtonItem::new("older", "加载更早消息").disabled(!snapshot.with(|state| state.online && state.selected_bot.is_some())),
+                                            ], {
+                                                let runtime = sender.clone();
+                                                move |id| match id {
+                                                    "settings" => {
+                                                        let group = snapshot.with(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).filter(|bot| bot.config["kind"] == "group").map(|bot| bot.config.clone()));
+                                                        if let Some(group) = group { bot_form_draft.set(group); push_page("bot-form"); } else { open_bot_settings(); }
+                                                    },
+                                                    "template" => {
+                                                        if let Some(mut config) = snapshot.with(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).map(|bot| bot.config.clone())) {
+                                                            config.as_object_mut().unwrap().retain(|key, _| chat_ui::TEMPLATE_FIELDS.contains(&key.as_str()));
+                                                            config["name"] = json!(format!("{} 副本", config["name"].as_str().unwrap_or("Bot")));
+                                                            bot_form_draft.set(config); push_page("bot-form");
+                                                        }
+                                                    },
+                                                    "threads" => { push_page("threads"); runtime.load_page("threads", json!({"before":null})); },
+                                                    "trace" => { details_open.set(false); trace_drawer_open.set(!trace_drawer_open.get_untracked()); },
+                                                    "older" => runtime.load_older(), _ => (),
+                                                }
+                                            })))
+                                        .style_when(move || page.get() != "chat", |style| style.hidden()))
                                     .child(
                                         view()
                                             .flex_1()
@@ -3327,6 +3211,9 @@ pub fn App() -> impl IntoElement {
                                                 .into_element()
                                             })),
                                     )
+                                    .child(view().flex_row().items_center().gap_2().px_3().py_1().border_t_1().border_color(rgb(0xe9e7e2))
+                                        .child(text(move || snapshot.with(|state| if state.online { format!("Host 已连接 · {}", state.host_version) } else { "Host 未连接".into() })).text_xs().text_color(move || theme().muted_foreground))
+                                        .child(text(move || { let notice = remote_notice.get(); if notice.is_empty() { snapshot.with(|state| state.notice.clone()) } else { notice } }).text_xs().flex_1().text_color(move || theme().muted_foreground)))
                                     .child(dynamic(move || {
                                         if !account_menu_open.get() {
                                             return view().into_element();
@@ -3356,7 +3243,12 @@ pub fn App() -> impl IntoElement {
         .content(content)
 }
 
-fn render_message(message: Message, runtime: Runtime) -> impl IntoElement {
+fn render_message(
+    message: Message,
+    runtime: Runtime,
+    reply: Option<Signal<Option<Value>>>,
+    snapshot: Signal<codync_nshm::Snapshot>,
+) -> impl IntoElement {
     let mine = message.kind == "user";
     let is_permission = message.kind == "permission";
     let is_decision = message.kind == "notice" && message.data["decision"] == true;
@@ -3438,32 +3330,69 @@ fn render_message(message: Message, runtime: Runtime) -> impl IntoElement {
                 let runtime = runtime.clone();
                 let owner = bot_id.clone();
                 let save_name = name.clone();
+                let preview_rt = runtime.clone();
+                let preview_owner = owner.clone();
+                let preview_id = upload_id.clone();
+                let preview_name = name.clone();
+                let key = format!("preview:{owner}:{upload_id}");
                 view()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
+                    .gap_2()
                     .px_3()
                     .py_2()
                     .rounded(px(9.0))
                     .bg(rgb(0xe8e9e6))
-                    .child(text(format!("📎 {name} · {}", format_size(size))).text_xs())
-                    .child(action_button("保存", "保存附件", move || {
-                        let runtime = runtime.clone();
-                        let owner = owner.clone();
-                        let upload_id = upload_id.clone();
-                        let name = save_name.clone();
-                        spawn(async move {
-                            if let Ok(Some(path)) = pick_save_path(
-                                SaveDialog::new()
-                                    .file_name(name.clone())
-                                    .button_label("保存附件"),
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                text(format!("📎 {name} · {}", format_size(size)))
+                                    .text_xs()
+                                    .flex_1(),
                             )
-                            .await
-                            {
-                                runtime.save_upload(owner, upload_id, name, path);
-                            }
-                        });
+                            .child(if chat_ui::is_image(&name) {
+                                action_button("预览", "预览图片附件", move || {
+                                    preview_rt.preview_upload(
+                                        preview_owner.clone(),
+                                        preview_id.clone(),
+                                        preview_name.clone(),
+                                    )
+                                })
+                                .into_element()
+                            } else {
+                                view().into_element()
+                            })
+                            .child(action_button("保存", "保存附件", move || {
+                                let runtime = runtime.clone();
+                                let owner = owner.clone();
+                                let upload_id = upload_id.clone();
+                                let name = save_name.clone();
+                                spawn(async move {
+                                    if let Ok(Some(path)) = pick_save_path(
+                                        SaveDialog::new()
+                                            .file_name(name.clone())
+                                            .button_label("保存附件"),
+                                    )
+                                    .await
+                                    {
+                                        runtime.save_upload(owner, upload_id, name, path);
+                                    }
+                                });
+                            })),
+                    )
+                    .child(dynamic(move || {
+                        if let Some(path) =
+                            snapshot.with(|state| state.page_data.get(&key).cloned())
+                        {
+                            image(ImageSrc::from(format!("file://{path}")))
+                                .label("图片附件预览")
+                                .max_w(px(360.0))
+                                .h(px(180.0))
+                                .into_element()
+                        } else {
+                            view().into_element()
+                        }
                     }))
             }
         },
@@ -3490,21 +3419,6 @@ fn render_message(message: Message, runtime: Runtime) -> impl IntoElement {
             }
         },
     );
-    let quick_reactions = ["👍", "❤️", "🎉", "👀"].into_iter().map({
-        let runtime = runtime.clone();
-        let entry_id = entry_id.clone();
-        move |emoji| {
-            let runtime = runtime.clone();
-            let entry_id = entry_id.clone();
-            action_button(emoji, "添加表情反应", move || {
-                runtime.api_action(
-                    "react",
-                    json!({"entryId": entry_id, "emoji": emoji}),
-                    "更新表情反应",
-                );
-            })
-        }
-    });
     let queue_controls = if queued {
         let now_runtime = runtime.clone();
         let now_bot = bot_id.clone();
@@ -3705,78 +3619,108 @@ fn render_message(message: Message, runtime: Runtime) -> impl IntoElement {
     } else if body_text.is_empty() {
         view().into_element()
     } else {
-        let copy_text = body_text.clone();
-        let copy_done = signal(false);
-        view()
-            .gap_2()
-            .child(
-                text_view()
-                    .markdown(body_text.clone())
-                    .selectable(true)
-                    .links(nsh_base::text_view::TextViewLinks::Open)
-                    .options(nsh_base::text_view::MarkdownOptions {
-                        streaming,
-                        ..Default::default()
-                    }),
-            )
-            .child(view().flex_row().justify_end().child(action_button(
-                if copy_done.get() {
-                    "已复制"
-                } else {
-                    "复制文本"
-                },
-                "复制消息内容",
-                move || {
-                    copy_text_to_clipboard(&copy_text);
-                    copy_done.set(true);
-                },
-            )))
+        text_view()
+            .markdown(body_text.clone())
+            .selectable(true)
+            .links(nsh_base::text_view::TextViewLinks::Open)
+            .code_block_actions(vec![
+                nsh_base::text_view::TextViewCodeAction::new("copy").with_label("复制代码"),
+            ])
+            .options(nsh_base::text_view::MarkdownOptions {
+                streaming,
+                ..Default::default()
+            })
             .into_element()
     };
-    let reactions_panel = view()
-        .flex_row()
-        .flex_wrap()
+    let reactions_panel = view().flex_row().flex_wrap().gap_1().child(reaction_rows);
+    let online = runtime.snapshot().online;
+    let menu = native_menu(
+        "•••",
+        format!("消息操作:{}", message.id),
+        vec![
+            MenuButtonItem::new("copy", "复制消息"),
+            MenuButtonItem::new("reply", "回复").disabled(
+                reply.is_none()
+                    || !online
+                    || !matches!(message.kind.as_str(), "user" | "agent")
+                    || entry_id.starts_with("local-"),
+            ),
+            MenuButtonItem::submenu(
+                "表情反应",
+                ["👍", "❤️", "🎉", "👀"]
+                    .map(|emoji| MenuButtonItem::new(emoji, emoji).disabled(!online)),
+            ),
+        ],
+        {
+            let entry = message.id.clone();
+            let owner = bot_id.clone();
+            let body = body_text.clone();
+            move |id| match id {
+                "copy" => copy_text_to_clipboard(&body),
+                "reply" => {
+                    if let Some(reply) = reply {
+                        reply.set(Some(json!({"id":entry,"author": if mine { "user" } else { &owner },"text":body.chars().take(500).collect::<String>()})));
+                    }
+                }
+                emoji if online => runtime.api_action(
+                    "react",
+                    json!({"entryId":entry,"emoji":emoji}),
+                    "更新表情反应",
+                ),
+                _ => (),
+            }
+        },
+    );
+    let mut bubble = view()
+        .max_w(relative(0.9))
         .gap_1()
-        .child(reaction_rows)
-        .children(quick_reactions);
+        .px_3()
+        .py_2()
+        .rounded(px(12.0))
+        .bg(if mine { rgb(0xe8efe9) } else { rgb(0xf3f2ef) });
+    if is_permission || is_decision || is_trace {
+        bubble = bubble.child(
+            text(role)
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().muted_foreground),
+        );
+    }
+    if let Some(quote) = data.get("replyTo").filter(|value| !value.is_null()) {
+        bubble = bubble.child(
+            text(format!("↳ {}", quote["text"].as_str().unwrap_or_default()))
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        );
+    }
+    if let Some(title) = thread_title {
+        bubble = bubble.child(
+            text(format!("线程 · {title}"))
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        );
+    }
+    bubble = bubble.child(content);
+    if data["attachments"]
+        .as_array()
+        .is_some_and(|files| !files.is_empty())
+    {
+        bubble = bubble.child(view().gap_1().child(file_cards));
+    }
+    if queued {
+        bubble = bubble
+            .child(text("等待处理").text_xs())
+            .child(queue_controls);
+    }
+    if data["reactions"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+    {
+        bubble = bubble.child(reactions_panel);
+    }
     view()
         .flex_row()
-        .justify_between()
-        .child(
-            view()
-                .max_w(relative(0.9))
-                .gap_2()
-                .px_4()
-                .py_3()
-                .rounded(px(14.0))
-                .bg(if mine { rgb(0xe8efe9) } else { rgb(0xf3f2ef) })
-                .child(
-                    text(role)
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().muted_foreground),
-                )
-                .child(if let Some(title) = thread_title {
-                    text(format!("线程 · {title}"))
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground)
-                        .into_element()
-                } else {
-                    view().into_element()
-                })
-                .child(content)
-                .child(view().gap_1().child(file_cards))
-                .child(if queued {
-                    text("等待处理")
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground)
-                        .into_element()
-                } else {
-                    view().into_element()
-                })
-                .child(queue_controls)
-                .child(reactions_panel),
-        )
+        .child(bubble.child(view().flex_row().justify_end().child(menu)))
         .into_element()
 }
 
@@ -3957,6 +3901,7 @@ fn extra_setting_field(
         .child(text(label).text_xs().font_weight(FontWeight::SEMIBOLD))
         .child(
             input()
+                .label(label)
                 .value(shown)
                 .on_change(move |value: &str| {
                     let mut draft = state.get_untracked();
@@ -4001,6 +3946,7 @@ fn extra_setting_list_field(
         .child(text(label).text_xs().font_weight(FontWeight::SEMIBOLD))
         .child(
             input()
+                .label(label)
                 .value(shown)
                 .on_change(move |value: &str| {
                     let values = value
@@ -4085,6 +4031,7 @@ fn setting_field(
         .child(text(label).text_xs().font_weight(FontWeight::SEMIBOLD))
         .child(
             input()
+                .label(label)
                 .value(state)
                 .on_change(move |value: &str| state.set(value.to_owned()))
                 .placeholder(placeholder)
@@ -4233,23 +4180,6 @@ fn rail_icon_svg(glyph: &str) -> &'static str {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="2.7"/><path d="M9 1.5v1.3m0 12.4v1.3m7.5-7.5h-1.3M2.8 9H1.5m12.8-5.3-.9.9M4.6 13.9l-.9.9m10.6 0-.9-.9M4.6 4.1l-.9-.9"/></svg>"#
         }
     }
-}
-
-fn sidebar_nav_button(
-    label: &'static str,
-    selected: impl Fn() -> bool + 'static,
-    action: impl Fn() + 'static,
-) -> impl IntoElement {
-    view()
-        .flex_row()
-        .items_center()
-        .px_3()
-        .py_2()
-        .rounded(px(9.0))
-        .bg(rgb(0xfaf9f6))
-        .style_when(selected, |style| style.bg(rgb(0xe9e8e5)))
-        .on_press(action)
-        .child(text(label).text_sm().font_weight(FontWeight::MEDIUM))
 }
 
 fn disabled_control(label: &'static str) -> impl IntoElement {
