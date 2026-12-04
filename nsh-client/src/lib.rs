@@ -72,6 +72,12 @@ pub fn App() -> impl IntoElement {
     let custom_skill_name = signal(String::new());
     let custom_skill_desc = signal(String::new());
     let custom_skill_prompt = signal(String::new());
+    let custom_conn_name = signal(String::new());
+    let custom_conn_cmd = signal(String::new());
+    let custom_conn_url = signal(String::new());
+    let login_site = signal(String::new());
+    let login_user = signal(String::new());
+    let login_pass = signal(String::new());
     let visit_history = signal(vec!["chat".to_owned()]);
     let visit_index = signal(0usize);
     let sidebar_hidden = signal(false);
@@ -525,6 +531,12 @@ pub fn App() -> impl IntoElement {
                     skill_name: custom_skill_name,
                     skill_desc: custom_skill_desc,
                     skill_prompt: custom_skill_prompt,
+                    conn_name: custom_conn_name,
+                    conn_cmd: custom_conn_cmd,
+                    conn_url: custom_conn_url,
+                    login_site,
+                    login_user,
+                    login_pass,
                     host_online,
                     raw_market,
                     raw_skills,
@@ -2411,6 +2423,19 @@ fn render_message(message: Message, runtime: Runtime) -> impl IntoElement {
     let is_permission = message.kind == "permission";
     let is_decision = message.kind == "notice" && message.data["decision"] == true;
     let is_tool = message.kind == "tool";
+    let is_trace = matches!(message.kind.as_str(), "tool" | "thought" | "plan");
+    let diff_old = message.data["oldText"]
+        .as_str()
+        .or_else(|| message.data["old"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    let diff_new = message.data["newText"]
+        .as_str()
+        .or_else(|| message.data["new"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    let has_diff = !diff_old.is_empty() || !diff_new.is_empty();
+    let trace_expanded = signal(false);
     let entry_id = message.id.clone();
     let bot_id = message.bot_id.clone();
     let data = message.data.clone();
@@ -2662,24 +2687,81 @@ fn render_message(message: Message, runtime: Runtime) -> impl IntoElement {
                 view().into_element()
             })
             .into_element()
-    } else if is_tool {
+    } else if is_tool || is_trace {
         let tool_status = if status.is_empty() {
             "进行中".to_owned()
         } else {
             status.clone()
         };
+        let trace_title = if message.kind == "thought" {
+            "思考过程".to_owned()
+        } else if message.kind == "plan" {
+            "执行计划".to_owned()
+        } else {
+            title.clone()
+        };
+        let detail_text = if !output.is_empty() {
+            output.clone()
+        } else {
+            body_text.clone()
+        };
         view()
             .gap_2()
-            .child(text(title.clone()).font_weight(FontWeight::SEMIBOLD))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(text(trace_title).font_weight(FontWeight::SEMIBOLD))
+                    .child(action_button(
+                        if trace_expanded.get() {
+                            "收起"
+                        } else {
+                            "展开"
+                        },
+                        "展开或收起工具与推理详情",
+                        move || trace_expanded.set(!trace_expanded.get_untracked()),
+                    )),
+            )
             .child(
                 text(tool_status)
                     .text_xs()
                     .text_color(move || theme().muted_foreground),
             )
-            .child(if output.is_empty() {
+            .child(if !trace_expanded.get() {
                 view().into_element()
             } else {
-                text(output.clone()).text_sm().into_element()
+                view()
+                    .gap_2()
+                    .child(if detail_text.is_empty() {
+                        view().into_element()
+                    } else {
+                        text_view()
+                            .markdown(detail_text)
+                            .selectable(true)
+                            .into_element()
+                    })
+                    .child(if !has_diff {
+                        view().into_element()
+                    } else {
+                        view()
+                            .p_2()
+                            .rounded(px(8.0))
+                            .bg(rgb(0xeae8e2))
+                            .gap_1()
+                            .child(
+                                text(format!("- {diff_old}"))
+                                    .text_xs()
+                                    .text_color(rgb(0x9a3412)),
+                            )
+                            .child(
+                                text(format!("+ {diff_new}"))
+                                    .text_xs()
+                                    .text_color(rgb(0x166534)),
+                            )
+                            .into_element()
+                    })
+                    .into_element()
             })
             .into_element()
     } else if body_text.is_empty() {

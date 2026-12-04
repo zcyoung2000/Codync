@@ -1539,6 +1539,12 @@ pub(crate) struct ExtensionsPageProps {
     pub(crate) skill_name: Signal<String>,
     pub(crate) skill_desc: Signal<String>,
     pub(crate) skill_prompt: Signal<String>,
+    pub(crate) conn_name: Signal<String>,
+    pub(crate) conn_cmd: Signal<String>,
+    pub(crate) conn_url: Signal<String>,
+    pub(crate) login_site: Signal<String>,
+    pub(crate) login_user: Signal<String>,
+    pub(crate) login_pass: Signal<String>,
     pub(crate) host_online: bool,
     pub(crate) raw_market: String,
     pub(crate) raw_skills: String,
@@ -1552,6 +1558,12 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
         skill_name,
         skill_desc,
         skill_prompt,
+        conn_name,
+        conn_cmd,
+        conn_url,
+        login_site,
+        login_user,
+        login_pass,
         host_online,
         raw_market,
         raw_skills,
@@ -1621,7 +1633,79 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
                             .contains(&query)
                 })
                 .collect::<Vec<_>>();
-            if !host_online {
+            let rt_add_conn = runtime.clone();
+            let custom_conn_card = view()
+                .p_4()
+                .rounded(px(14.0))
+                .border_1()
+                .border_color(rgb(0xe7e5df))
+                .bg(rgb(0xffffff))
+                .gap_2()
+                .child(text("添加自定义 Connector").text_sm().font_weight(FontWeight::SEMIBOLD))
+                .child(
+                    nsh_base::input()
+                        .value(conn_name)
+                        .on_change(move |value: &str| conn_name.set(value.to_owned()))
+                        .placeholder("Connector 名称")
+                        .px_3()
+                        .py_2()
+                        .rounded(px(9.0))
+                        .border_1()
+                        .border_color(rgb(0xe1dfda)),
+                )
+                .child(
+                    nsh_base::input()
+                        .value(conn_cmd)
+                        .on_change(move |value: &str| conn_cmd.set(value.to_owned()))
+                        .placeholder("命令（如 npx -y @modelcontextprotocol/server-filesystem ...，与 URL 二选一）")
+                        .px_3()
+                        .py_2()
+                        .rounded(px(9.0))
+                        .border_1()
+                        .border_color(rgb(0xe1dfda)),
+                )
+                .child(
+                    nsh_base::input()
+                        .value(conn_url)
+                        .on_change(move |value: &str| conn_url.set(value.to_owned()))
+                        .placeholder("或远程 HTTPS MCP URL")
+                        .px_3()
+                        .py_2()
+                        .rounded(px(9.0))
+                        .border_1()
+                        .border_color(rgb(0xe1dfda)),
+                )
+                .child(guarded_action_button(
+                    "添加自定义 Connector",
+                    "安装自定义 Connector",
+                    host_online,
+                    "Host 未连接；连接后可添加自定义 Connector。",
+                    move || {
+                        let name = conn_name.get_untracked();
+                        let cmd = conn_cmd.get_untracked();
+                        let url = conn_url.get_untracked();
+                        if name.trim().is_empty() || (cmd.trim().is_empty() && url.trim().is_empty())
+                        {
+                            return;
+                        }
+                        rt_add_conn.api_action(
+                            "installConnector",
+                            json!({
+                                "name": name.trim(),
+                                "command": if cmd.trim().is_empty() { Value::Null } else { json!(cmd.trim()) },
+                                "url": if url.trim().is_empty() { Value::Null } else { json!(url.trim()) },
+                                "env": {},
+                                "headers": {},
+                            }),
+                            "添加自定义 Connector",
+                        );
+                        conn_name.set(String::new());
+                        conn_cmd.set(String::new());
+                        conn_url.set(String::new());
+                        rt_add_conn.load_page("marketplace", json!({}));
+                    },
+                ));
+            let list_body = if !host_online {
                 text("本机 Host 未连接；连接后可浏览并安装 Connectors。")
                     .text_sm()
                     .text_color(move || theme().muted_foreground)
@@ -1691,7 +1775,12 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
                             })
                     }))
                     .into_element()
-            }
+            };
+            view()
+                .gap_3()
+                .child(custom_conn_card)
+                .child(list_body)
+                .into_element()
         }
         "skills" => {
             let filtered = skills
@@ -1713,7 +1802,11 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
                 .border_color(rgb(0xe7e5df))
                 .bg(rgb(0xffffff))
                 .gap_2()
-                .child(text("编写自定义 Skill").text_sm().font_weight(FontWeight::SEMIBOLD))
+                .child(
+                    text("编写自定义 Skill")
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
                 .child(
                     nsh_base::input()
                         .value(skill_name)
@@ -1816,37 +1909,117 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
                                     ),
                             )
                             .child(action_button("安装 Skill", "安装 Skill", move || {
-                                rt.api_action("installSkill", json!({"source": source}), "安装 Skill");
+                                rt.api_action(
+                                    "installSkill",
+                                    json!({"source": source}),
+                                    "安装 Skill",
+                                );
                                 rt.load_page("skills", json!({}));
                             }))
                     }))
                     .into_element()
             };
-            view().gap_3().child(custom_skill_card).child(list_body).into_element()
+            view()
+                .gap_3()
+                .child(custom_skill_card)
+                .child(list_body)
+                .into_element()
         }
-        _ => view()
-            .gap_3()
-            .child(
-                view()
-                    .p_4()
-                    .rounded(px(14.0))
-                    .border_1()
-                    .border_color(rgb(0xe7e5df))
-                    .bg(rgb(0xffffff))
-                    .gap_2()
-                    .child(text("Agents & Login Profiles").font_weight(FontWeight::SEMIBOLD))
-                    .child(
-                        text("支持切换 Connectors / Skills 标签并调用 Host 安装 API；Agent 安装向导与 LoginProfiles 面板仍待后续补齐。")
-                            .text_sm()
-                            .text_color(move || theme().muted_foreground),
-                    )
-                    .child(disabled_action_button(
-                        "安装 Agent / 管理登录配置（尚未迁移）",
-                        "Agent 安装向导暂不可用",
-                        "AgentSheet 与 LoginProfilesPanel 交互向导尚未迁移到 NSH。",
-                    )),
-            )
-            .into_element(),
+        _ => {
+            let rt_login = runtime.clone();
+            view()
+                .gap_3()
+                .child(
+                    view()
+                        .p_4()
+                        .rounded(px(14.0))
+                        .border_1()
+                        .border_color(rgb(0xe7e5df))
+                        .bg(rgb(0xffffff))
+                        .gap_2()
+                        .child(text("保存网站/应用登录凭证（Credential Logins）").text_sm().font_weight(FontWeight::SEMIBOLD))
+                        .child(
+                            nsh_base::input()
+                                .value(login_site)
+                                .on_change(move |value: &str| login_site.set(value.to_owned()))
+                                .placeholder("站点或应用名称（如 github.com）")
+                                .px_3()
+                                .py_2()
+                                .rounded(px(9.0))
+                                .border_1()
+                                .border_color(rgb(0xe1dfda)),
+                        )
+                        .child(
+                            nsh_base::input()
+                                .value(login_user)
+                                .on_change(move |value: &str| login_user.set(value.to_owned()))
+                                .placeholder("用户名 / 邮箱")
+                                .px_3()
+                                .py_2()
+                                .rounded(px(9.0))
+                                .border_1()
+                                .border_color(rgb(0xe1dfda)),
+                        )
+                        .child(
+                            nsh_base::input()
+                                .value(login_pass)
+                                .on_change(move |value: &str| login_pass.set(value.to_owned()))
+                                .placeholder("密码或访问令牌")
+                                .px_3()
+                                .py_2()
+                                .rounded(px(9.0))
+                                .border_1()
+                                .border_color(rgb(0xe1dfda)),
+                        )
+                        .child(guarded_action_button(
+                            "保存登录凭证",
+                            "保存登录凭证到 Host 钥匙串",
+                            host_online,
+                            "Host 未连接；连接后可保存登录凭证。",
+                            move || {
+                                let site = login_site.get_untracked();
+                                let username = login_user.get_untracked();
+                                let password = login_pass.get_untracked();
+                                if site.trim().is_empty() || username.trim().is_empty() {
+                                    return;
+                                }
+                                rt_login.api_action(
+                                    "credentialSaveLogin",
+                                    json!({
+                                        "site": site.trim(),
+                                        "username": username.trim(),
+                                        "password": password,
+                                    }),
+                                    "保存登录凭证",
+                                );
+                                login_site.set(String::new());
+                                login_user.set(String::new());
+                                login_pass.set(String::new());
+                            },
+                        )),
+                )
+                .child(
+                    view()
+                        .p_4()
+                        .rounded(px(14.0))
+                        .border_1()
+                        .border_color(rgb(0xe7e5df))
+                        .bg(rgb(0xffffff))
+                        .gap_2()
+                        .child(text("Agents & Login Profiles").font_weight(FontWeight::SEMIBOLD))
+                        .child(
+                            text("Agent 交互式终端安装向导（agentSetup PTY）尚未迁移到 NSH；已开放自定义 Connector、自定义 Skill 与登录凭证保存。")
+                                .text_sm()
+                                .text_color(move || theme().muted_foreground),
+                        )
+                        .child(disabled_action_button(
+                            "安装 Agent / 管理登录配置（尚未迁移）",
+                            "Agent 安装向导暂不可用",
+                            "AgentSheet 终端交互与 LoginProfilesPanel 列表尚未迁移到 NSH。",
+                        )),
+                )
+                .into_element()
+        }
     };
 
     let rt = runtime.clone();

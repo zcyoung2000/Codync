@@ -39,10 +39,14 @@ test("extensions and usage navigation entries render migrated pages with honest 
   expect(texts).toContain("Agents");
   expect(texts).toContain("Connectors");
   expect(texts).toContain("Skills");
+  expect(texts).toContain("保存网站/应用登录凭证（Credential Logins）");
+  expect(app.enabled("label:保存登录凭证到 Host 钥匙串")).toBe(false);
   expect(texts).toContain("Agents & Login Profiles");
   expect(app.enabled("label:Agent 安装向导暂不可用")).toBe(false);
 
   await app.press("label:扩展标签:Connectors");
+  expect(app.texts()).toContain("添加自定义 Connector");
+  expect(app.enabled("label:安装自定义 Connector")).toBe(false);
   expect(app.texts()).toContain("本机 Host 未连接；连接后可浏览并安装 Connectors。");
 
   await app.press("label:扩展标签:Skills");
