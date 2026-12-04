@@ -114,6 +114,11 @@ test("computers, network, settings, details panel and account popover render mig
 
   await app.press("Account");
   expect(app.texts()).toContain("查看账户状态");
+
+  await app.press("label:打开全局搜索面板");
+  expect(app.texts()).toContain("页面 · Workflows（工作流）");
+  await app.press("label:搜索结果:页面 · Workflows（工作流）");
+  expect(app.texts()).toContain("工作流");
 });
 
 test("renders the NSH desktop shell with the primary Bot roster and chat controls", async () => {

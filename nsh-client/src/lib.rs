@@ -77,6 +77,14 @@ pub fn App() -> impl IntoElement {
     let selected_workflow_id = signal(String::new());
     let selected_workflow_title = signal(String::new());
     let workflow_run_input = signal(String::new());
+    let wf_edit_node_id = signal(String::new());
+    let wf_edit_node_title = signal(String::new());
+    let wf_edit_node_kind = signal("prompt".to_owned());
+    let wf_edit_node_prompt = signal(String::new());
+    let wf_edge_from = signal(String::new());
+    let wf_edge_to = signal(String::new());
+    let search_open = signal(false);
+    let search_query = signal(String::new());
     let network_create_name = signal(String::new());
     let network_join_invite = signal(String::new());
     let custom_skill_name = signal(String::new());
@@ -1648,6 +1656,14 @@ pub fn App() -> impl IntoElement {
                                                             )
                                                         };
                                                         let nid_del = nid.clone();
+                                                        let nid_edit = nid.clone();
+                                                        let title_edit = title.clone();
+                                                        let kind_edit = kind.clone();
+                                                        let prompt_edit = node["fields"]["prompt"]
+                                                            .as_str()
+                                                            .or_else(|| node["prompt"].as_str())
+                                                            .unwrap_or("")
+                                                            .to_owned();
                                                         let wf_id_del = wf.id.clone();
                                                         let rt_del = page_runtime.clone();
                                                         let g_del = graph_for_del.clone();
@@ -1659,10 +1675,24 @@ pub fn App() -> impl IntoElement {
                                                             .rounded(px(8.0))
                                                             .bg(rgb(0xf5f4f1))
                                                             .child(text(line).text_xs())
-                                                            .child(action_button(
-                                                                "删除节点",
-                                                                "从工作流删除此节点并保存",
-                                                                move || {
+                                                            .child(
+                                                                view()
+                                                                    .flex_row()
+                                                                    .gap_1()
+                                                                    .child(action_button(
+                                                                        "编辑",
+                                                                        "编辑此节点属性",
+                                                                        move || {
+                                                                            wf_edit_node_id.set(nid_edit.clone());
+                                                                            wf_edit_node_title.set(title_edit.clone());
+                                                                            wf_edit_node_kind.set(kind_edit.clone());
+                                                                            wf_edit_node_prompt.set(prompt_edit.clone());
+                                                                        },
+                                                                    ))
+                                                                    .child(action_button(
+                                                                        "删除节点",
+                                                                        "从工作流删除此节点并保存",
+                                                                        move || {
                                                                     let mut next_graph = g_del.clone();
                                                                     let nodes = next_graph["nodes"]
                                                                         .as_array()
@@ -1693,9 +1723,161 @@ pub fn App() -> impl IntoElement {
                                                                         json!({"id": wf_id_del, "reveal": false}),
                                                                     );
                                                                 },
-                                                            ))
+                                                            )),
+                                                            )
                                                     }))
                                                     .into_element()
+                                            })
+                                            .child({
+                                                let edit_id = wf_edit_node_id.get();
+                                                if edit_id.is_empty() {
+                                                    view().into_element()
+                                                } else {
+                                                    let wf_id_save = wf.id.clone();
+                                                    let rt_save = page_runtime.clone();
+                                                    let g_save = wf_detail_parsed
+                                                        .as_ref()
+                                                        .map(|v| v["workflow"]["graph"].clone())
+                                                        .unwrap_or_else(|| json!({"nodes": [], "edges": []}));
+                                                    view()
+                                                        .p_3()
+                                                        .rounded(px(10.0))
+                                                        .border_1()
+                                                        .border_color(rgb(0xe1dfda))
+                                                        .bg(rgb(0xfaf9f6))
+                                                        .gap_2()
+                                                        .child(
+                                                            text(format!("编辑节点属性：{edit_id}"))
+                                                                .text_xs()
+                                                                .font_weight(FontWeight::SEMIBOLD),
+                                                        )
+                                                        .child(
+                                                            input()
+                                                                .value(wf_edit_node_title)
+                                                                .on_change(move |v: &str| wf_edit_node_title.set(v.to_owned()))
+                                                                .placeholder("节点标题"),
+                                                        )
+                                                        .child(
+                                                            input()
+                                                                .value(wf_edit_node_kind)
+                                                                .on_change(move |v: &str| wf_edit_node_kind.set(v.to_owned()))
+                                                                .placeholder("节点类型（trigger / prompt / script）"),
+                                                        )
+                                                        .child(
+                                                            input()
+                                                                .value(wf_edit_node_prompt)
+                                                                .on_change(move |v: &str| wf_edit_node_prompt.set(v.to_owned()))
+                                                                .placeholder("节点指令 / Prompt"),
+                                                        )
+                                                        .child(
+                                                            view()
+                                                                .flex_row()
+                                                                .gap_2()
+                                                                .child(guarded_action_button(
+                                                                    "保存节点属性",
+                                                                    "保存修改到工作流图",
+                                                                    host_online,
+                                                                    "Host 未连接；连接后可保存节点。",
+                                                                    move || {
+                                                                        let mut next_graph = g_save.clone();
+                                                                        let target_id = wf_edit_node_id.get_untracked();
+                                                                        let next_title = wf_edit_node_title.get_untracked();
+                                                                        let next_kind = wf_edit_node_kind.get_untracked();
+                                                                        let next_prompt = wf_edit_node_prompt.get_untracked();
+                                                                        let nodes = next_graph["nodes"]
+                                                                            .as_array()
+                                                                            .cloned()
+                                                                            .unwrap_or_default()
+                                                                            .into_iter()
+                                                                            .map(|mut n| {
+                                                                                if n["id"].as_str() == Some(target_id.as_str()) {
+                                                                                    n["title"] = json!(next_title);
+                                                                                    n["kind"] = json!(next_kind);
+                                                                                    if n["fields"].is_object() {
+                                                                                        n["fields"]["prompt"] = json!(next_prompt);
+                                                                                    } else {
+                                                                                        n["fields"] = json!({"prompt": next_prompt});
+                                                                                    }
+                                                                                }
+                                                                                n
+                                                                            })
+                                                                            .collect::<Vec<_>>();
+                                                                        next_graph["nodes"] = Value::Array(nodes);
+                                                                        rt_save.api_action(
+                                                                            "saveWorkflowGraph",
+                                                                            json!({"id": wf_id_save, "baseRevision": wf_rev, "graph": next_graph}),
+                                                                            "保存节点属性",
+                                                                        );
+                                                                        rt_save.load_page(
+                                                                            "workflow",
+                                                                            json!({"id": wf_id_save, "reveal": false}),
+                                                                        );
+                                                                        wf_edit_node_id.set(String::new());
+                                                                    },
+                                                                ))
+                                                                .child(action_button("取消", "取消编辑节点", move || {
+                                                                    wf_edit_node_id.set(String::new());
+                                                                })),
+                                                        )
+                                                        .into_element()
+                                                }
+                                            })
+                                            .child({
+                                                let wf_id_edge = wf.id.clone();
+                                                let rt_edge = page_runtime.clone();
+                                                let g_edge = wf_detail_parsed
+                                                    .as_ref()
+                                                    .map(|v| v["workflow"]["graph"].clone())
+                                                    .unwrap_or_else(|| json!({"nodes": [], "edges": []}));
+                                                view()
+                                                    .pt_2()
+                                                    .gap_2()
+                                                    .child(text("连线管理（Edges）").text_xs().font_weight(FontWeight::SEMIBOLD))
+                                                    .child(
+                                                        view()
+                                                            .flex_row()
+                                                            .gap_2()
+                                                            .child(
+                                                                input()
+                                                                    .value(wf_edge_from)
+                                                                    .on_change(move |v: &str| wf_edge_from.set(v.to_owned()))
+                                                                    .placeholder("起点节点 ID"),
+                                                            )
+                                                            .child(
+                                                                input()
+                                                                    .value(wf_edge_to)
+                                                                    .on_change(move |v: &str| wf_edge_to.set(v.to_owned()))
+                                                                    .placeholder("终点节点 ID"),
+                                                            )
+                                                            .child(guarded_action_button(
+                                                                "添加连线",
+                                                                "添加节点连线并保存",
+                                                                host_online,
+                                                                "Host 未连接；连接后可添加连线。",
+                                                                move || {
+                                                                    let from = wf_edge_from.get_untracked().trim().to_owned();
+                                                                    let to = wf_edge_to.get_untracked().trim().to_owned();
+                                                                    if from.is_empty() || to.is_empty() {
+                                                                        return;
+                                                                    }
+                                                                    let mut next_graph = g_edge.clone();
+                                                                    let mut edges = next_graph["edges"].as_array().cloned().unwrap_or_default();
+                                                                    edges.push(json!({"id": format!("e-{}", edges.len() + 1), "from": from, "to": to}));
+                                                                    next_graph["edges"] = Value::Array(edges);
+                                                                    rt_edge.api_action(
+                                                                        "saveWorkflowGraph",
+                                                                        json!({"id": wf_id_edge, "baseRevision": wf_rev, "graph": next_graph}),
+                                                                        "添加工作流连线",
+                                                                    );
+                                                                    rt_edge.load_page(
+                                                                        "workflow",
+                                                                        json!({"id": wf_id_edge, "reveal": false}),
+                                                                    );
+                                                                    wf_edge_from.set(String::new());
+                                                                    wf_edge_to.set(String::new());
+                                                                },
+                                                            )),
+                                                    )
                                             })
                                             .child(if wf_versions.is_empty() {
                                                 view().into_element()
@@ -2330,8 +2512,119 @@ pub fn App() -> impl IntoElement {
                         text(move || page_title(&page.get()).to_owned())
                             .text_sm()
                             .text_color(move || theme().muted_foreground),
-                    ),
+                    )
+                    .child(view().flex_1())
+                    .child(action_button("🔍 搜索", "打开全局搜索面板", move || {
+                        search_open.set(!search_open.get_untracked());
+                    })),
             )
+            .child(dynamic({
+                let search_rt = runtime.clone();
+                move || {
+                    if !search_open.get() {
+                        return view().into_element();
+                    }
+                    let q = search_query.get().trim().to_lowercase();
+                    let bots = snapshot.with(|state| state.bots.clone());
+                    type SearchResultItem = (String, String, Box<dyn Fn() + 'static>);
+                    let mut results: Vec<SearchResultItem> = Vec::new();
+                    for bot in bots {
+                        let bid = bot.id.clone();
+                        let rt_bot = search_rt.clone();
+                        let label = format!("Bot · {}", bot.name);
+                        if q.is_empty() || label.to_lowercase().contains(&q) {
+                            results.push((
+                                label,
+                                bot.backend,
+                                Box::new(move || {
+                                    push_page("chat");
+                                    rt_bot.select(bid.clone());
+                                    search_open.set(false);
+                                }),
+                            ));
+                        }
+                    }
+                    let nav_targets = [
+                        ("页面 · Bots / 对话", "chat", None),
+                        ("页面 · Threads（工作线程）", "threads", Some("threads")),
+                        ("页面 · Workflows（工作流）", "workflows", Some("workflows")),
+                        ("页面 · Computers & devices", "computers", None),
+                        ("页面 · Network", "network", Some("network")),
+                        ("页面 · Extensions", "extensions", Some("marketplace")),
+                        ("页面 · Usage", "usage", Some("usage")),
+                        ("页面 · Settings", "settings", None),
+                        ("页面 · Account", "account", None),
+                    ];
+                    for (title, route, load_key) in nav_targets {
+                        if q.is_empty() || title.to_lowercase().contains(&q) {
+                            let rt_nav = search_rt.clone();
+                            results.push((
+                                title.to_owned(),
+                                route.to_owned(),
+                                Box::new(move || {
+                                    push_page(route);
+                                    if let Some(key) = load_key {
+                                        rt_nav.load_page(key, json!({}));
+                                    }
+                                    search_open.set(false);
+                                }),
+                            ));
+                        }
+                    }
+                    view()
+                        .p_3()
+                        .mx_4()
+                        .mb_2()
+                        .rounded(px(12.0))
+                        .border_1()
+                        .border_color(rgb(0xe1dfda))
+                        .bg(rgb(0xffffff))
+                        .gap_2()
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    input()
+                                        .value(search_query)
+                                        .on_change(move |v: &str| search_query.set(v.to_owned()))
+                                        .placeholder("搜索 Bots 或跳转到功能页面…"),
+                                )
+                                .child(action_button("关闭", "关闭全局搜索", move || {
+                                    search_open.set(false);
+                                })),
+                        )
+                        .child(if results.is_empty() {
+                            text("没有匹配的 Bot 或页面。")
+                                .text_xs()
+                                .text_color(move || theme().muted_foreground)
+                                .into_element()
+                        } else {
+                            view()
+                                .gap_1()
+                                .children(results.into_iter().take(10).map(|(title, sub, act)| {
+                                    view()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .p_2()
+                                        .rounded(px(8.0))
+                                        .bg(rgb(0xf5f4f1))
+                                        .on_press(act)
+                                        .label(format!("搜索结果:{title}"))
+                                        .child(text(title).text_xs().font_weight(FontWeight::MEDIUM))
+                                        .child(
+                                            text(sub)
+                                                .text_xs()
+                                                .text_color(move || theme().muted_foreground),
+                                        )
+                                }))
+                                .into_element()
+                        })
+                        .into_element()
+                }
+            }))
             .child(
                 dynamic(move || {
                     let active_page = page.get();
