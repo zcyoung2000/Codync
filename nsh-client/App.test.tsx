@@ -41,6 +41,7 @@ test("extensions and usage navigation entries render migrated pages with honest 
   expect(texts).toContain("Skills");
   expect(texts).toContain("保存网站/应用登录凭证（Credential Logins）");
   expect(app.enabled("label:保存登录凭证到 Host 钥匙串")).toBe(false);
+  expect(app.enabled("label:刷新 Credential Logins 列表")).toBe(false);
   expect(texts).toContain("Agents & Login Profiles");
   expect(app.enabled("label:Agent 安装向导暂不可用")).toBe(false);
 

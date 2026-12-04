@@ -829,6 +829,7 @@ pub(crate) struct DetailsPanelProps {
     pub(crate) host_online: bool,
     pub(crate) tab: Signal<String>,
     pub(crate) library_raw: String,
+    pub(crate) memory_raw: String,
     pub(crate) runtime: Runtime,
     pub(crate) on_close: Box<dyn Fn() + 'static>,
     pub(crate) on_open_bot_settings: Box<dyn Fn() + 'static>,
@@ -841,13 +842,14 @@ pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
         host_online,
         tab,
         library_raw,
+        memory_raw,
         runtime,
         on_close,
         on_open_bot_settings,
         on_open_thread,
     } = props;
     let active = tab.get();
-    let tab_btn = |id: &'static str, title: &'static str, load_lib: bool| {
+    let tab_btn = |id: &'static str, title: &'static str, load_key: Option<&'static str>| {
         let is_selected = active == id;
         let rt = runtime.clone();
         view()
@@ -861,8 +863,8 @@ pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
             })
             .on_press(move || {
                 tab.set(id.to_owned());
-                if load_lib {
-                    rt.load_page("library", json!({}));
+                if let Some(key) = load_key {
+                    rt.load_page(key, json!({}));
                 }
             })
             .label(format!("详情标签:{title}"))
@@ -961,9 +963,30 @@ pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
                 let harness_opt = bot.config["harnessMemory"].as_bool();
                 let rt_shared = runtime.clone();
                 let rt_harness = runtime.clone();
+                let rt_mem_refresh = runtime.clone();
                 let bot_id_h = bot.id.clone();
+                let mem_parsed = serde_json::from_str::<Value>(&memory_raw).ok();
+                let bot_entries = mem_parsed
+                    .as_ref()
+                    .and_then(|v| v["bot"]["entries"].as_array().cloned())
+                    .unwrap_or_default();
+                let your_entries = mem_parsed
+                    .as_ref()
+                    .and_then(|v| v["yours"]["entries"].as_array().cloned())
+                    .unwrap_or_default();
+                let files = mem_parsed
+                    .as_ref()
+                    .and_then(|v| v["files"].as_array().cloned())
+                    .unwrap_or_default();
                 view()
                     .gap_3()
+                    .child(guarded_action_button(
+                        "刷新 Memory",
+                        "从 Host 加载 Bot Memory",
+                        host_online,
+                        "Host 未连接；连接后可读取 Memory。",
+                        move || rt_mem_refresh.load_page("memory", json!({})),
+                    ))
                     .child(
                         view()
                             .flex_row()
@@ -1008,19 +1031,76 @@ pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
                             ))
                             .into_element()
                     } else {
-                        cloud_status_row("Harness 记忆", "跟随系统共享".to_owned())
-                            .into_element()
+                        cloud_status_row("Harness 记忆", "跟随系统共享".to_owned()).into_element()
                     })
                     .child(
-                        text("NSH 运行时当前未开放只读 `memory` / `memoryFile` 读取通道，记忆条目浏览暂不可用。")
-                            .text_xs()
-                            .text_color(move || theme().muted_foreground),
+                        view()
+                            .gap_1()
+                            .child(
+                                text(format!("本 Bot 记忆条目（{}）", bot_entries.len()))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(if bot_entries.is_empty() {
+                                text("暂无本 Bot 记忆条目或尚未点击「刷新 Memory」。")
+                                    .text_xs()
+                                    .text_color(move || theme().muted_foreground)
+                                    .into_element()
+                            } else {
+                                view()
+                                    .gap_1()
+                                    .children(bot_entries.into_iter().take(15).map(|entry| {
+                                        let txt =
+                                            entry["text"].as_str().unwrap_or_default().to_owned();
+                                        view()
+                                            .p_2()
+                                            .rounded(px(8.0))
+                                            .bg(rgb(0xf2f1ec))
+                                            .child(text(txt).text_xs())
+                                    }))
+                                    .into_element()
+                            }),
                     )
-                    .child(disabled_action_button(
-                        "Memory 条目与文件浏览（待扩展 Host 通道）",
-                        "Memory 条目浏览暂不可用",
-                        "官方 memory / memoryFile RPC 尚未接入 nshm load_page。",
-                    ))
+                    .child(if your_entries.is_empty() {
+                        view().into_element()
+                    } else {
+                        view()
+                            .gap_1()
+                            .child(
+                                text(format!("跨 Bot 共享记忆（{}）", your_entries.len()))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .children(your_entries.into_iter().take(10).map(|entry| {
+                                let txt = entry["text"].as_str().unwrap_or_default().to_owned();
+                                view()
+                                    .p_2()
+                                    .rounded(px(8.0))
+                                    .bg(rgb(0xf2f1ec))
+                                    .child(text(txt).text_xs())
+                            }))
+                            .into_element()
+                    })
+                    .child(if files.is_empty() {
+                        view().into_element()
+                    } else {
+                        view()
+                            .gap_1()
+                            .child(
+                                text(format!("记忆文件（{}）", files.len()))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .children(files.into_iter().take(10).map(|file| {
+                                let name = file["name"].as_str().unwrap_or("memory.md").to_owned();
+                                view()
+                                    .p_2()
+                                    .rounded(px(8.0))
+                                    .bg(rgb(0xf2f1ec))
+                                    .child(text(name).text_xs())
+                            }))
+                            .into_element()
+                    })
                     .into_element()
             }
             "settings" => view()
@@ -1195,11 +1275,11 @@ pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
                         .flex_row()
                         .flex_wrap()
                         .gap_1()
-                        .child(tab_btn("details", "Details", false))
-                        .child(tab_btn("computer", "Computer", false))
-                        .child(tab_btn("library", "Library", true))
-                        .child(tab_btn("memory", "Memory", false))
-                        .child(tab_btn("settings", "Settings", false)),
+                        .child(tab_btn("details", "Details", None))
+                        .child(tab_btn("computer", "Computer", None))
+                        .child(tab_btn("library", "Library", Some("library")))
+                        .child(tab_btn("memory", "Memory", Some("memory")))
+                        .child(tab_btn("settings", "Settings", None)),
                 )
                 .child(action_button("×", "关闭详情面板", move || {
                     on_close()
@@ -1548,6 +1628,7 @@ pub(crate) struct ExtensionsPageProps {
     pub(crate) host_online: bool,
     pub(crate) raw_market: String,
     pub(crate) raw_skills: String,
+    pub(crate) raw_logins: String,
     pub(crate) runtime: Runtime,
 }
 
@@ -1567,6 +1648,7 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
         host_online,
         raw_market,
         raw_skills,
+        raw_logins,
         runtime,
     } = props;
     let active = tab.get();
@@ -1927,6 +2009,12 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
         }
         _ => {
             let rt_login = runtime.clone();
+            let rt_logins_refresh = runtime.clone();
+            let logins_parsed = serde_json::from_str::<Value>(&raw_logins).ok();
+            let saved_logins = logins_parsed
+                .as_ref()
+                .and_then(|v| v["items"].as_array().cloned())
+                .unwrap_or_default();
             view()
                 .gap_3()
                 .child(
@@ -1971,32 +2059,82 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
                                 .border_1()
                                 .border_color(rgb(0xe1dfda)),
                         )
-                        .child(guarded_action_button(
-                            "保存登录凭证",
-                            "保存登录凭证到 Host 钥匙串",
-                            host_online,
-                            "Host 未连接；连接后可保存登录凭证。",
-                            move || {
-                                let site = login_site.get_untracked();
-                                let username = login_user.get_untracked();
-                                let password = login_pass.get_untracked();
-                                if site.trim().is_empty() || username.trim().is_empty() {
-                                    return;
-                                }
-                                rt_login.api_action(
-                                    "credentialSaveLogin",
-                                    json!({
-                                        "site": site.trim(),
-                                        "username": username.trim(),
-                                        "password": password,
-                                    }),
+                        .child(
+                            view()
+                                .flex_row()
+                                .gap_2()
+                                .child(guarded_action_button(
                                     "保存登录凭证",
-                                );
-                                login_site.set(String::new());
-                                login_user.set(String::new());
-                                login_pass.set(String::new());
-                            },
-                        )),
+                                    "保存登录凭证到 Host 钥匙串",
+                                    host_online,
+                                    "Host 未连接；连接后可保存登录凭证。",
+                                    move || {
+                                        let site = login_site.get_untracked();
+                                        let username = login_user.get_untracked();
+                                        let password = login_pass.get_untracked();
+                                        if site.trim().is_empty() || username.trim().is_empty() {
+                                            return;
+                                        }
+                                        rt_login.api_action(
+                                            "credentialSaveLogin",
+                                            json!({
+                                                "site": site.trim(),
+                                                "username": username.trim(),
+                                                "password": password,
+                                            }),
+                                            "保存登录凭证",
+                                        );
+                                        login_site.set(String::new());
+                                        login_user.set(String::new());
+                                        login_pass.set(String::new());
+                                        rt_login.load_page("logins", json!({}));
+                                    },
+                                ))
+                                .child(guarded_action_button(
+                                    "刷新已保存凭证",
+                                    "刷新 Credential Logins 列表",
+                                    host_online,
+                                    "Host 未连接；连接后可读取已保存凭证。",
+                                    move || rt_logins_refresh.load_page("logins", json!({})),
+                                )),
+                        )
+                        .child(if saved_logins.is_empty() {
+                            text("暂无已保存凭证或尚未点击「刷新已保存凭证」。")
+                                .text_xs()
+                                .text_color(move || theme().muted_foreground)
+                                .into_element()
+                        } else {
+                            view()
+                                .gap_2()
+                                .children(saved_logins.into_iter().map(|item| {
+                                    let id = item["id"].as_str().unwrap_or_default().to_owned();
+                                    let site = item["site"].as_str().unwrap_or("站点").to_owned();
+                                    let user =
+                                        item["username"].as_str().unwrap_or("").to_owned();
+                                    let rt_del = runtime.clone();
+                                    view()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .p_3()
+                                        .rounded(px(9.0))
+                                        .bg(rgb(0xf5f4f1))
+                                        .child(
+                                            text(format!("{site} · {user}"))
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM),
+                                        )
+                                        .child(action_button("删除", "删除已保存凭证", move || {
+                                            rt_del.api_action(
+                                                "credentialRemoveLogin",
+                                                json!({"id": id}),
+                                                "删除登录凭证",
+                                            );
+                                            rt_del.load_page("logins", json!({}));
+                                        }))
+                                }))
+                                .into_element()
+                        }),
                 )
                 .child(
                     view()
@@ -2008,7 +2146,7 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
                         .gap_2()
                         .child(text("Agents & Login Profiles").font_weight(FontWeight::SEMIBOLD))
                         .child(
-                            text("Agent 交互式终端安装向导（agentSetup PTY）尚未迁移到 NSH；已开放自定义 Connector、自定义 Skill 与登录凭证保存。")
+                            text("Agent 交互式终端安装向导（agentSetup PTY）尚未迁移到 NSH；已开放自定义 Connector、自定义 Skill 与登录凭证管理。")
                                 .text_sm()
                                 .text_color(move || theme().muted_foreground),
                         )

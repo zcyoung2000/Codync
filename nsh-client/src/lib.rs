@@ -540,6 +540,8 @@ pub fn App() -> impl IntoElement {
                     host_online,
                     raw_market,
                     raw_skills,
+                    raw_logins: snapshot
+                        .with(|state| state.page_data.get("logins").cloned().unwrap_or_default()),
                     runtime: page_runtime.clone(),
                 })
                 .into_element();
@@ -1049,7 +1051,21 @@ pub fn App() -> impl IntoElement {
                         .child(scroll().flex_1().child(view().gap_2().child(rows))).into_element();
                 }
                 if page.get() == "workflows" {
-                    let host_online = snapshot.with(|state| state.online);
+                    let (host_online, raw_runs, raw_run_detail) = snapshot.with(|state| {
+                        (
+                            state.online,
+                            state
+                                .page_data
+                                .get("workflowRuns")
+                                .cloned()
+                                .unwrap_or_default(),
+                            state
+                                .page_data
+                                .get("workflowRun")
+                                .cloned()
+                                .unwrap_or_default(),
+                        )
+                    });
                     let raw = page_data();
                     let value = serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null);
                     let workflow_list = workflow_rows(&value);
@@ -1074,6 +1090,7 @@ pub fn App() -> impl IntoElement {
                             let runtime = workflows_runtime.clone();
                             let data = workflow.get_untracked();
                             let id = data.id.clone();
+                            let id_runs = data.id.clone();
                             let title_for_select = data.title.clone();
                             let display_name = data.title.clone();
                             let selected_row = active_wf_id == data.id;
@@ -1091,9 +1108,16 @@ pub fn App() -> impl IntoElement {
                                 } else {
                                     rgb(0xf5f4f1)
                                 })
-                                .on_press(move || {
-                                    selected_workflow_id.set(id.clone());
-                                    selected_workflow_title.set(title_for_select.clone());
+                                .on_press({
+                                    let rt_runs = runtime.clone();
+                                    move || {
+                                        selected_workflow_id.set(id.clone());
+                                        selected_workflow_title.set(title_for_select.clone());
+                                        rt_runs.load_page(
+                                            "workflowRuns",
+                                            json!({"id": id_runs, "limit": 20}),
+                                        );
+                                    }
                                 })
                                 .child(
                                     view()
@@ -1189,97 +1213,259 @@ pub fn App() -> impl IntoElement {
                     let detail_panel = if let Some(wf) = active_wf {
                         let wf_id = wf.id.clone();
                         let wf_id_run = wf.id.clone();
+                        let wf_id_runs = wf.id.clone();
                         let wf_title = wf.title.clone();
                         let rt_run = page_runtime.clone();
-                        view()
+                        let rt_runs_refresh = page_runtime.clone();
+                        let runs_parsed = serde_json::from_str::<Value>(&raw_runs).ok();
+                        let runs_list = runs_parsed
+                            .as_ref()
+                            .and_then(|v| v["runs"].as_array().cloned())
+                            .unwrap_or_default();
+                        let run_detail_parsed = serde_json::from_str::<Value>(&raw_run_detail).ok();
+                        let run_steps = run_detail_parsed
+                            .as_ref()
+                            .and_then(|v| v["run"]["steps"].as_array().cloned())
+                            .unwrap_or_default();
+                        let run_detail_status = run_detail_parsed
+                            .as_ref()
+                            .and_then(|v| v["run"]["status"].as_str())
+                            .unwrap_or("")
+                            .to_owned();
+                        scroll()
                             .flex_1()
                             .p_5()
-                            .gap_4()
                             .child(
                                 view()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
+                                    .gap_4()
                                     .child(
                                         view()
-                                            .gap_1()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_between()
                                             .child(
-                                                text(wf_title)
-                                                    .text_size(px(20.0))
+                                                view()
+                                                    .gap_1()
+                                                    .child(
+                                                        text(wf_title)
+                                                            .text_size(px(20.0))
+                                                            .font_weight(FontWeight::SEMIBOLD),
+                                                    )
+                                                    .child(
+                                                        text(format!(
+                                                            "ID：{wf_id} · revision {} · {}",
+                                                            wf.revision,
+                                                            if wf.enabled { "已启用" } else { "已停用" }
+                                                        ))
+                                                        .text_xs()
+                                                        .text_color(move || theme().muted_foreground),
+                                                    ),
+                                            )
+                                            .child(
+                                                view()
+                                                    .flex_row()
+                                                    .gap_2()
+                                                    .child(guarded_action_button(
+                                                        "刷新运行历史",
+                                                        "加载 workflowRuns",
+                                                        host_online,
+                                                        "Host 未连接；连接后可读取运行历史。",
+                                                        move || {
+                                                            rt_runs_refresh.load_page(
+                                                                "workflowRuns",
+                                                                json!({"id": wf_id_runs, "limit": 20}),
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child(guarded_action_button(
+                                                        "立即运行",
+                                                        "运行选中工作流",
+                                                        host_online,
+                                                        "Host 未连接；连接后才能运行工作流。",
+                                                        move || {
+                                                            let input_val =
+                                                                workflow_run_input.get_untracked();
+                                                            rt_run.api_action(
+                                                                "startWorkflowRun",
+                                                                json!({
+                                                                    "id": wf_id_run,
+                                                                    "requestId": unique_request_id(),
+                                                                    "input": input_val,
+                                                                }),
+                                                                "运行工作流",
+                                                            );
+                                                            rt_run.load_page("workflows", json!({}));
+                                                        },
+                                                    )),
+                                            ),
+                                    )
+                                    .child(
+                                        view()
+                                            .p_4()
+                                            .rounded(px(14.0))
+                                            .border_1()
+                                            .border_color(rgb(0xe7e5df))
+                                            .bg(rgb(0xffffff))
+                                            .gap_2()
+                                            .child(
+                                                text("运行输入参数（Input）")
+                                                    .text_sm()
                                                     .font_weight(FontWeight::SEMIBOLD),
                                             )
                                             .child(
-                                                text(format!(
-                                                    "ID：{wf_id} · revision {} · {}",
-                                                    wf.revision,
-                                                    if wf.enabled { "已启用" } else { "已停用" }
-                                                ))
-                                                .text_xs()
-                                                .text_color(move || theme().muted_foreground),
+                                                input()
+                                                    .value(workflow_run_input)
+                                                    .on_change(move |value: &str| {
+                                                        workflow_run_input.set(value.to_owned());
+                                                    })
+                                                    .placeholder("可选：传递给工作流运行的初始输入…")
+                                                    .px_3()
+                                                    .py_2()
+                                                    .rounded(px(9.0))
+                                                    .border_1()
+                                                    .border_color(rgb(0xe1dfda)),
                                             ),
                                     )
-                                    .child(guarded_action_button(
-                                        "立即运行",
-                                        "运行选中工作流",
-                                        host_online,
-                                        "Host 未连接；连接后才能运行工作流。",
-                                        move || {
-                                            let input_val = workflow_run_input.get_untracked();
-                                            rt_run.api_action(
-                                                "startWorkflowRun",
-                                                json!({
-                                                    "id": wf_id_run,
-                                                    "requestId": unique_request_id(),
-                                                    "input": input_val,
-                                                }),
-                                                "运行工作流",
-                                            );
-                                            rt_run.load_page("workflows", json!({}));
-                                        },
-                                    )),
-                            )
-                            .child(
-                                view()
-                                    .p_4()
-                                    .rounded(px(14.0))
-                                    .border_1()
-                                    .border_color(rgb(0xe7e5df))
-                                    .bg(rgb(0xffffff))
-                                    .gap_2()
-                                    .child(text("运行输入参数（Input）").text_sm().font_weight(FontWeight::SEMIBOLD))
                                     .child(
-                                        input()
-                                            .value(workflow_run_input)
-                                            .on_change(move |value: &str| {
-                                                workflow_run_input.set(value.to_owned());
-                                            })
-                                            .placeholder("可选：传递给工作流运行的初始输入…")
-                                            .px_3()
-                                            .py_2()
-                                            .rounded(px(9.0))
+                                        view()
+                                            .p_4()
+                                            .rounded(px(14.0))
                                             .border_1()
-                                            .border_color(rgb(0xe1dfda)),
-                                    ),
-                            )
-                            .child(
-                                view()
-                                    .flex_1()
-                                    .p_5()
-                                    .rounded(px(14.0))
-                                    .border_1()
-                                    .border_color(rgb(0xe7e5df))
-                                    .bg(rgb(0xffffff))
-                                    .gap_3()
-                                    .child(text("Workflow Canvas & Runs").font_weight(FontWeight::SEMIBOLD))
+                                            .border_color(rgb(0xe7e5df))
+                                            .bg(rgb(0xffffff))
+                                            .gap_2()
+                                            .child(
+                                                text("运行历史（Workflow Runs）")
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::SEMIBOLD),
+                                            )
+                                            .child(if runs_list.is_empty() {
+                                                text("暂无运行记录，可点击右上角「刷新运行历史」。")
+                                                    .text_xs()
+                                                    .text_color(move || theme().muted_foreground)
+                                                    .into_element()
+                                            } else {
+                                                view()
+                                                    .gap_2()
+                                                    .children(runs_list.into_iter().map(|run| {
+                                                        let run_id = run["id"]
+                                                            .as_str()
+                                                            .unwrap_or_default()
+                                                            .to_owned();
+                                                        let status = run["status"]
+                                                            .as_str()
+                                                            .unwrap_or("unknown")
+                                                            .to_owned();
+                                                        let rt_detail = page_runtime.clone();
+                                                        let rid = run_id.clone();
+                                                        view()
+                                                            .flex_row()
+                                                            .items_center()
+                                                            .justify_between()
+                                                            .p_3()
+                                                            .rounded(px(10.0))
+                                                            .bg(rgb(0xf5f4f1))
+                                                            .child(
+                                                                view()
+                                                                    .gap_1()
+                                                                    .child(
+                                                                        text(format!(
+                                                                            "Run {run_id}"
+                                                                        ))
+                                                                        .text_xs()
+                                                                        .font_weight(
+                                                                            FontWeight::SEMIBOLD,
+                                                                        ),
+                                                                    )
+                                                                    .child(
+                                                                        text(format!(
+                                                                            "状态：{status}"
+                                                                        ))
+                                                                        .text_xs()
+                                                                        .text_color(move || {
+                                                                            theme().muted_foreground
+                                                                        }),
+                                                                    ),
+                                                            )
+                                                            .child(action_button(
+                                                                "查看步骤",
+                                                                "加载单次运行步骤时间线",
+                                                                move || {
+                                                                    rt_detail.load_page(
+                                                                        "workflowRun",
+                                                                        json!({"runId": rid}),
+                                                                    );
+                                                                },
+                                                            ))
+                                                    }))
+                                                    .into_element()
+                                            }),
+                                    )
                                     .child(
-                                        text("支持带输入参数触发 startWorkflowRun、启停与删除工作流；官方节点画布（WorkflowCanvas）及运行步骤时间线（workflowRuns/workflowRun）将在后续补齐只读/编辑视图。")
-                                            .text_sm()
-                                            .text_color(move || theme().muted_foreground),
+                                        view()
+                                            .p_4()
+                                            .rounded(px(14.0))
+                                            .border_1()
+                                            .border_color(rgb(0xe7e5df))
+                                            .bg(rgb(0xffffff))
+                                            .gap_2()
+                                            .child(
+                                                text(if run_detail_status.is_empty() {
+                                                    "步骤时间线（Run Steps）".to_owned()
+                                                } else {
+                                                    format!("步骤时间线 · 状态：{run_detail_status}")
+                                                })
+                                                .text_sm()
+                                                .font_weight(FontWeight::SEMIBOLD),
+                                            )
+                                            .child(if run_steps.is_empty() {
+                                                text("在上方点击任意运行的「查看步骤」以加载步骤详情。")
+                                                    .text_xs()
+                                                    .text_color(move || theme().muted_foreground)
+                                                    .into_element()
+                                            } else {
+                                                view()
+                                                    .gap_2()
+                                                    .children(run_steps.into_iter().map(|step| {
+                                                        let sid = step["nodeId"]
+                                                            .as_str()
+                                                            .or_else(|| step["id"].as_str())
+                                                            .unwrap_or("step")
+                                                            .to_owned();
+                                                        let s_status = step["status"]
+                                                            .as_str()
+                                                            .unwrap_or("pending")
+                                                            .to_owned();
+                                                        let s_out = step["output"]
+                                                            .as_str()
+                                                            .or_else(|| step["error"].as_str())
+                                                            .unwrap_or("")
+                                                            .to_owned();
+                                                        view()
+                                                            .p_3()
+                                                            .rounded(px(9.0))
+                                                            .bg(rgb(0xf5f4f1))
+                                                            .gap_1()
+                                                            .child(
+                                                                text(format!("{sid} · {s_status}"))
+                                                                    .text_xs()
+                                                                    .font_weight(
+                                                                        FontWeight::SEMIBOLD,
+                                                                    ),
+                                                            )
+                                                            .child(if s_out.is_empty() {
+                                                                view().into_element()
+                                                            } else {
+                                                                text(s_out).text_xs().into_element()
+                                                            })
+                                                    }))
+                                                    .into_element()
+                                            }),
                                     )
                                     .child(disabled_action_button(
                                         "打开节点画布编辑（尚未迁移）",
                                         "节点画布未迁移，暂不可编辑",
-                                        "WorkflowCanvas 图形编辑与运行步骤详情将在后续阶段接入。",
+                                        "WorkflowCanvas 图形编辑将在后续阶段接入。",
                                     )),
                             )
                             .into_element()
@@ -1919,6 +2105,7 @@ pub fn App() -> impl IntoElement {
                                         push_page("extensions");
                                         runtime.load_page("marketplace", json!({}));
                                         runtime.load_page("skills", json!({}));
+                                        runtime.load_page("logins", json!({}));
                                     }
                                 },
                             ))
@@ -2353,30 +2540,40 @@ pub fn App() -> impl IntoElement {
                                                 if page.get() != "chat" || !details_open.get() {
                                                     return view().into_element();
                                                 }
-                                                let (selected_bot, host_online, library_raw) =
-                                                    snapshot.with(|state| {
-                                                        let bot = state
-                                                            .selected_bot
-                                                            .as_deref()
-                                                            .and_then(|id| {
-                                                                state
-                                                                    .bots
-                                                                    .iter()
-                                                                    .find(|item| item.id == id)
-                                                            })
-                                                            .cloned();
-                                                        let lib = state
-                                                            .page_data
-                                                            .get("library")
-                                                            .cloned()
-                                                            .unwrap_or_default();
-                                                        (bot, state.online, lib)
-                                                    });
+                                                let (
+                                                    selected_bot,
+                                                    host_online,
+                                                    library_raw,
+                                                    memory_raw,
+                                                ) = snapshot.with(|state| {
+                                                    let bot = state
+                                                        .selected_bot
+                                                        .as_deref()
+                                                        .and_then(|id| {
+                                                            state
+                                                                .bots
+                                                                .iter()
+                                                                .find(|item| item.id == id)
+                                                        })
+                                                        .cloned();
+                                                    let lib = state
+                                                        .page_data
+                                                        .get("library")
+                                                        .cloned()
+                                                        .unwrap_or_default();
+                                                    let mem = state
+                                                        .page_data
+                                                        .get("memory")
+                                                        .cloned()
+                                                        .unwrap_or_default();
+                                                    (bot, state.online, lib, mem)
+                                                });
                                                 details_panel(DetailsPanelProps {
                                                     bot: selected_bot,
                                                     host_online,
                                                     tab: details_tab,
                                                     library_raw,
+                                                    memory_raw,
                                                     runtime: sender.clone(),
                                                     on_close: Box::new(move || {
                                                         details_open.set(false);

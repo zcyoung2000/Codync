@@ -1088,7 +1088,7 @@ fn load_older(config: &Config, state: &Arc<Mutex<Snapshot>>) {
 fn load_page(config: &Config, state: &Arc<Mutex<Snapshot>>, page: String, body: Value) {
     let methods = match page.as_str() {
         "threads" => ("olderThreads", body),
-        "routines" | "library" => {
+        "routines" | "library" | "memory" | "memoryFile" => {
             let bot_id = state
                 .lock()
                 .ok()
@@ -1097,16 +1097,19 @@ fn load_page(config: &Config, state: &Arc<Mutex<Snapshot>>, page: String, body: 
                 set_offline(state, format!("加载 {page} 前请先选择一个 Bot。"));
                 return;
             };
-            let method = if page == "routines" {
-                "routines"
-            } else {
-                "library"
+            let method = match page.as_str() {
+                "routines" => "routines",
+                "library" => "library",
+                "memory" => "memory",
+                _ => "memoryFile",
             };
             let mut body = body;
             body["botId"] = json!(bot_id);
             (method, body)
         }
         "workflows" => ("workflows", json!({})),
+        "workflowRuns" => ("workflowRuns", body),
+        "workflowRun" => ("workflowRun", body),
         "usage" => ("usage", json!({})),
         "devices" => ("devices", json!({})),
         "cloud" => ("cloudStatus", json!({})),
@@ -1117,6 +1120,7 @@ fn load_page(config: &Config, state: &Arc<Mutex<Snapshot>>, page: String, body: 
         "voice" => ("voiceStatus", json!({})),
         "marketplace" => ("marketConnectors", json!({})),
         "skills" => ("skills", json!({})),
+        "logins" => ("credentialLogins", json!({})),
         "updates" => ("hostUpdateStatus", json!({})),
         _ => {
             set_offline(state, format!("未知页面：{page}"));
