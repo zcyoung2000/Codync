@@ -26,9 +26,11 @@ for key in list(env):
 with socket.socket() as sock:
     sock.bind(('127.0.0.1', 0))
     port = sock.getsockname()[1]
-env.update(HOME=str(home), CODYNC_HOME=str(home / '.codync'),
+env.update(NSH_REAL_HOME=str(real_home), HOME=str(home), CODYNC_HOME=str(home / '.codync'),
            CODYNC_PORT=str(port), CODYNC_URL=f'http://127.0.0.1:{port}',
-           CODYNC_DISABLE_ACCOUNT_BOOTSTRAP='1')
+           CODYNC_DISABLE_ACCOUNT_BOOTSTRAP='1', CODYNC_CLOUD='off',
+           XDG_CONFIG_HOME=str(home / '.config'), XDG_DATA_HOME=str(home / '.local/share'),
+           XDG_CACHE_HOME=str(home / '.cache'))
 # NSH's downloaded compilers/runtimes are immutable build inputs, not user state.
 cache = real_home / '.nsh'
 if cache.is_dir():

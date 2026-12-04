@@ -26,9 +26,11 @@ pub fn reactive_menu(
     select: impl Fn(&str) + 'static,
 ) -> impl IntoElement {
     let select = std::rc::Rc::new(select);
+    // Preserve native AppKit menu tracking during unrelated SSE/status updates.
+    let items = computed(items);
     dynamic(move || {
         let select = select.clone();
-        native_menu(label, accessibility, items(), move |id| select(id))
+        native_menu(label, accessibility, items.get(), move |id| select(id))
     })
 }
 
@@ -61,7 +63,7 @@ pub fn roster_preview(bot: &BotSummary) -> String {
             bot.config["members"].as_array().map_or(0, Vec::len)
         )
     } else {
-        bot.backend.clone()
+        "尚无消息".to_owned()
     };
     preview.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -155,8 +157,8 @@ pub const TEMPLATE_FIELDS: &[&str] = &[
     "backend",
     "model",
     "modelOptions",
-    "loginProfile",
     "command",
+    "cwd",
     "permission",
     "mode",
     "avatarColor",
@@ -171,11 +173,12 @@ pub const TEMPLATE_FIELDS: &[&str] = &[
     "sharedMemory",
     "harnessMemory",
     "fastMode",
-    "fallbacks",
     "maxThreads",
     "threadWorktrees",
     "worktreeMode",
     "slowNearLimit",
+    "compaction",
+    "sharedFolders",
 ];
 
 pub fn fresh_bot() -> Value {
@@ -261,6 +264,7 @@ pub fn bot_form(
                 false,
             ))
             .child(draft_field("自定义命令", draft, "command", false))
+            .child(draft_field("分组", draft, "section", false))
             .child(native_menu(
                 "权限策略 ▾",
                 "选择新 Bot 权限",
@@ -401,7 +405,10 @@ pub fn model_controls(
                         format!("option:{index}:{id}"),
                         value["name"].as_str().unwrap_or(id).to_owned(),
                     )
-                    .checked(config["modelOptions"][key] == id)
+                    .checked(
+                        config["modelOptions"][key] == id
+                            || (config["modelOptions"][key].is_null() && option["default"] == id),
+                    )
                     .disabled(!online)
                 });
             items.push(MenuButtonItem::submenu(
@@ -415,7 +422,12 @@ pub fn model_controls(
     let label = format!(
         "{} · {} ▾",
         config["backend"].as_str().unwrap_or("Agent"),
-        config["model"].as_str().unwrap_or("默认模型")
+        models
+            .iter()
+            .find(|model| model["id"] == config["model"]
+                || (config["model"].is_null() && model["id"] == catalog["currentModelId"]))
+            .and_then(|model| model["name"].as_str())
+            .unwrap_or_else(|| config["model"].as_str().unwrap_or("默认模型"))
     );
     native_menu(label, "Agent 与模型设置", items, move |id| {
         if !online {

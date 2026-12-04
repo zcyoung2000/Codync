@@ -14,6 +14,9 @@ test("isolated official Host: roster, reply, drafts, models, create, group, edit
     await app.keyboard.press("Escape");
   };
   app.onDialog((dialog) => dialog.buttons.includes("删除") ? "删除" : null);
+  await app.waitFor("label:切换分组:对话", { timeout: 15000 });
+  await capture(".nsh/visual/native-fold-restored.png");
+  if (!app.shows("label:选择 Bot:NSH Native QA")) await app.press("label:切换分组:对话");
   await app.waitFor("label:选择 Bot:NSH Native QA", { timeout: 15000 });
   await app.press("label:选择 Bot:NSH Native QA");
   await app.waitFor("text:Isolated attachment probe", { timeout: 15000 });
@@ -95,6 +98,13 @@ test("isolated official Host: roster, reply, drafts, models, create, group, edit
   await app.press("Bots");
   await app.waitFor("label:选择 Bot:UI Edited QA", { timeout: 15000 });
   expect(app.shows("text:QA")).toBe(true);
+  await app.press("label:切换分组:QA");
+  expect(app.shows("label:选择 Bot:UI Edited QA")).toBe(false);
+  await app.type("label:搜索 Bot", "UI Edited QA");
+  expect(app.shows("label:选择 Bot:UI Edited QA")).toBe(true);
+  await app.clear("label:搜索 Bot");
+  expect(app.shows("label:选择 Bot:UI Edited QA")).toBe(false);
+  await app.press("label:切换分组:QA");
   await app.press("label:选择 Bot:UI Edited QA");
   await app.waitFor("label:当前 Bot:UI Edited QA");
   await app.press("label:聊天操作");
@@ -104,4 +114,7 @@ test("isolated official Host: roster, reply, drafts, models, create, group, edit
   await app.press("label:删除当前 Bot");
   await app.press("Bots");
   await app.waitUntil(() => !app.shows("label:选择 Bot:UI Edited QA"), { timeout: 15000 });
-});
+  await app.press("label:切换分组:对话");
+  expect(app.shows("label:选择 Bot:NSH Native QA")).toBe(false);
+  await capture(".nsh/visual/native-roster-folded.png");
+}, 90000);

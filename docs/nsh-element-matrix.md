@@ -26,16 +26,16 @@
 
 | 页面/区域 | 官方元素与源文件 | 官方触发行为与副作用 | NSH 控件与当前实现 | 权限 / 禁用 / 确认保护 | 测试与验证证据 | 差距 / 下一步 |
 |---|---|---|---|---|---|---|
-| Bots 侧栏 | 新建菜单 (`ChatWindow.tsx`, `NewBotView`) | 新建 Bot / 群聊 / 导入 | 系统 `MenuButton` → Bot/群聊表单 → 真实 `createBot`；聊天操作菜单支持配置模板预填 | 离线禁用；名称必填；群聊必须选成员；删除有系统确认 | `HostFlow.test.tsx` headless/native 创建、群聊编辑删除、模板预填通过 | 文件模板导入/导出、模板库、电脑选择器待补 |
-| Bots 侧栏 | Bot 行 (`BotRow.tsx`) | 头像/活动/未读/分组；选择与搜索 | 30px 头像 + 状态点 + 两行文本；搜索名称/Agent/分组；系统筛选全部/未读/运行/群聊/隐藏；固定与 section 分组标题 | 失败 activity 不算运行；识别 Host 删除 tombstone | Rust 筛选/失败/删除回归测试；HostFlow 跨 Bot 草稿和分组字段通过 | 行右键菜单、拖拽排序和分组折叠待补；无多电脑分组 |
-| Bots 侧栏 | 电脑 / 连接 / Host 生命周期 | 刷新、启动/停止、配对、Cloud | 底部「电脑与连接」系统菜单；账户入口保留在 NavRail；完整 Host 状态移到全宽底部 | 停止仅允许托管 Host；菜单禁用状态随在线状态更新 | `App.test.tsx` headless/native；Host 所有权单测 | Cloud、真实配对/手机互通仍未验收 |
-| Chat 空态 | `.empty-detail` (`ChatWindow.tsx:502`) | 无选中 Bot 时展示角色徽标、引导语、New bot 按钮 | 展示 `c/o/d` 徽标、Host 连接提示、禁用/可用 `新建 Bot`、离线时 `启动本机 Host` | Host 离线时 `新建 Bot` 禁用 | `nsh-01-bots.png` 视觉确认 | 真实 Host 在线有 Bot 时待截图验证 |
-| Chat 顶栏 | 工作线程 / Trace | 打开线程页或执行记录 | 收入「聊天操作」系统菜单；线程路由/加载和 Trace 抽屉均保留 | 操作菜单始终可用 | `App.test.tsx` headless/native | 线程详细功能的完整迁移仍未完成 |
+| Bots 侧栏 | 新建菜单 (`ChatWindow.tsx`, `NewBotView`) | 新建 Bot / 群聊 / 导入 | 系统 `MenuButton` → Bot/群聊表单 → 真实 `createBot`；新建菜单另有模板文件导入；聊天操作菜单提供模板预填和文件导出（导入先确认草稿） | 离线禁用；名称必填；群聊必须选成员；删除有系统确认 | `HostFlow.test.tsx` headless/native 创建、群聊编辑删除、模板预填通过 | 模板 JSON 文件往返/过滤通过 Rust 回归；系统 picker 点选未自动实机验收；模板库、电脑选择器待补 |
+| Bots 侧栏 | Bot 行 (`BotRow.tsx`) | 头像/活动/未读/分组；选择与搜索 | 30px 头像 + 状态点 + 两行文本；搜索名称/Agent/分组；系统筛选全部/未读/运行/群聊/隐藏；固定与 section 分组标题；本地持久化折叠，搜索临时展开匹配项 | 失败 activity 不算运行；识别 Host 删除 tombstone | Rust 筛选/失败/删除回归测试；HostFlow 跨 Bot 草稿和分组字段通过 | HostFlow headless/native 已验折叠、搜索和持久化/重启恢复；行右键、拖拽排序、多电脑分组待补 |
+| Bots 侧栏 | 电脑 / 连接 / Host 生命周期 | 刷新、启动/停止、配对、Cloud | 底部「电脑与连接」系统菜单；账户入口保留在 NavRail；完整 Host 状态在电脑页，正常在线不常驻底栏；离线提示和操作反馈仍可见 | 停止仅允许托管 Host；菜单禁用状态随在线状态更新 | `App.test.tsx` headless/native；Host 所有权单测 | Cloud、真实配对/手机互通仍未验收 |
+| Chat 空态 | `.empty-detail` (`ChatWindow.tsx:502`) | 无选中 Bot 时展示角色徽标、引导语、New bot 按钮 | 展示 `c/o/d` 徽标、Host 连接提示、禁用/可用 `新建 Bot`、离线时 `启动本机 Host` | Host 离线时 `新建 Bot` 禁用 | `nsh-01-bots.png` 视觉确认 | 真实 Pi 在线聊天已采集 core-real-chat-*.png；无同状态官方对照 |
+| Chat 顶栏 | 工作线程 / Trace | 打开线程页或执行记录 | 收入「聊天操作」系统菜单；线程路由/加载和可见 Trace 抽屉均保留；Trace 独立显示流式增量/工具文本并合并历史 | 操作菜单始终可用 | `App.test.tsx` headless/native | 线程详细功能的完整迁移仍未完成 |
 | Chat 顶栏 | `详情` (`ChatView`) | 打开右侧 `DetailsPanel` | `详情` (`label:切换 Bot 详情面板`) 切换右侧 `details_panel`（Details/Computer/Library/Memory/Settings 5 标签） | 未选中 Bot 时显示提示；未迁移子能力（Memory 文件编辑、Terminal/Browser 分屏）明确禁用 | `App.test.tsx` 验证切换与标签、`cargo test` | 待补齐分屏多窗格、WorkTimeline 与 Artifact 预览 |
-| Chat 顶栏 | 编辑 / 模板 (`BotEditorView`) | 编辑当前配置；作为模板新建 | 系统菜单打开 Bot 设置或群聊成员表单；保留名称、说明、Agent、模型、modelOptions、目录、分组、权限等；模板使用配置白名单 | 未选中 Bot 时禁用；保存要求在线；删除系统确认 | HostFlow 实际修改名称/说明/分组、重开回填、删除通过；群聊保存/删除通过 | 仍为页面表单；更多官方字段和文件导入未齐；2.57 legacy permission 被 Host 移除 |
+| Chat 顶栏 | 编辑 / 模板 (`BotEditorView`) | 编辑当前配置；作为模板新建 | 系统菜单打开 Bot 设置或群聊成员表单；保留名称、说明、Agent、模型、modelOptions、目录、分组、权限等；模板使用官方兼容设置白名单，排除对话 ID、登录身份和运行状态 | 未选中 Bot 时禁用；保存要求在线；删除系统确认 | HostFlow 实际修改名称/说明/分组、重开回填、删除通过；群聊保存/删除通过 | 仍为页面表单；更多官方字段/模板库未齐；文件导入导出已实现，picker 点选未自动实机验收；2.57 legacy permission 被 Host 移除 |
 | Chat 顶栏 | 更早历史 | 分页加载聊天历史 | 「聊天操作 → 加载更早消息」调用 `load_older` | 离线/无 Bot 时禁用 | HostFlow 实际调用历史分页通过；Rust Host history 烟测 | 自动滚动顶部加载、无更多历史的显式状态待补；未做大量历史压力测试 |
-| Chat 消息区 | Markdown / 附件 / 消息菜单 / 审批 | 代码复制、附件查看、回复/反应和审批决策 | NSH TextView 代码块独立复制；认证读取图片后内联预览；每条消息轻量系统菜单；保留审批/Decision 卡 | 只有 user/agent 可回复；在线才可回复/反应；审批仅待处理可提交 | HostFlow 图片预览与引用落盘通过；附件 readUpload 字节一致；既有审批/SSE/筛选 Rust 测试 | 代码复制用框架内置能力，未读系统剪贴板验收；真实 Agent 审批/模型流式与全部 Entry 未验 |
-| Composer | 多行 / 附件 / Agent 模型 / 发送停止 | 编辑草稿、文件选择增删、模型选项、发送/队列/停止 | 原生 multiline，Return 换行；附件 picker + 移除；Agent/model/options 系统菜单；空稿忙碌显示停止，非空稿进入真实 Host 队列；每 Bot 保留草稿/附件/引用 | 离线/空稿/待提交禁用发送；空闲不显示停止；固定入队发送目标 | HostFlow headless/native 多行发送、失败恢复、跨 Bot 草稿通过；模型菜单可达 | 系统文件 picker 的选入/移除未自动实机测；无模型凭据，模型切换/Thinking、忙碌队列/stop 和语音未完整验收 |
+| Chat 消息区 | Markdown / 附件 / 消息菜单 / 审批 | 代码复制、附件查看、回复/反应和审批决策 | NSH TextView 代码块独立复制；认证读取图片后内联预览；每条消息轻量系统菜单；保留审批/Decision 卡 | 只有 user/agent 可回复；在线才可回复/反应；审批仅待处理可提交 | HostFlow 图片预览与引用落盘通过；附件 readUpload 字节一致；既有审批/SSE/筛选 Rust 测试 | 代码复制用框架内置能力，未读系统剪贴板验收；真实 Pi 三轮回复与 SSE 增量通过；审批允许/拒绝已由受控 ACP 原生验证，真实模型审批和全部 Entry 未验 |
+| Composer | 多行 / 附件 / Agent 模型 / 发送停止 | 编辑草稿、文件选择增删、模型选项、发送/队列/停止 | 原生 multiline 36–164px 随内容增长，Return 换行；SSE 不重建输入或未变化的模型菜单；附件 picker + 移除；Agent/model/options 系统菜单；空稿忙碌显示停止，非空稿进入真实 Host 队列；每 Bot 保留草稿/附件/引用 | 离线/空稿/待提交禁用发送；空闲不显示停止；固定入队发送目标 | HostFlow headless/native 多行发送、失败恢复、跨 Bot 草稿通过；真实 Pi 模型/Thinking=high 由 Host 事件确认；受控 ACP 验证输出中编辑草稿、队列/撤回/停止/审批 | 系统文件 picker 的选入/移除未自动实机测；真实模型长任务停止/排队/审批及语音尚未单独验收；对应状态机由受控 ACP 验证 |
 
 ## 3. 工作线程（Threads）与工作流（Workflows）
 

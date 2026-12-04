@@ -77,6 +77,8 @@ pub struct Snapshot {
     pub bots: Vec<BotSummary>,
     pub selected_bot: Option<String>,
     pub messages: Vec<Message>,
+    /// All selected-chat entries, including live ACP/tool updates, for the Trace drawer.
+    pub trace_messages: Vec<Message>,
     pub selected_thread: Option<ThreadSelection>,
     pub thread_messages: Vec<Message>,
     pub thread_title: String,
@@ -110,6 +112,7 @@ impl Default for Snapshot {
             bots: Vec::new(),
             selected_bot: None,
             messages: Vec::new(),
+            trace_messages: Vec::new(),
             selected_thread: None,
             thread_messages: Vec::new(),
             thread_title: String::new(),
@@ -480,6 +483,18 @@ fn command_loop(
                     Err(error) => current.notice = format!("预览附件失败：{error}"),
                 }
             }
+            Command::LoadPage { page, body } if page == "agentModels" => {
+                // Do not offer the previous backend's cached models while discovery is pending.
+                state
+                    .lock()
+                    .expect("state lock")
+                    .page_data
+                    .remove("agentModels");
+                // Agent discovery may start an ACP process; never hold up send/stop/approval commands.
+                let config = config.clone();
+                let state = state.clone();
+                thread::spawn(move || load_page(&config, &state, page, body));
+            }
             Command::LoadPage { page, body } => load_page(&config, &state, page, body),
             Command::LoadOlder => load_older(&config, &state),
             Command::LoadThread(thread) => load_thread(&config, &state, thread),
@@ -694,6 +709,7 @@ fn select_bot(config: &Config, state: &Arc<Mutex<Snapshot>>, bot_id: String) {
         current.selected_bot = Some(bot_id.clone());
         current.selected_thread = None;
         current.messages.clear();
+        current.trace_messages.clear();
         current.response_state = "idle".into();
         current.response_bot_id = None;
         current.response_after_seq = 0;
@@ -714,6 +730,12 @@ fn select_bot(config: &Config, state: &Arc<Mutex<Snapshot>>, bot_id: String) {
         json!({"botId": bot_id, "beforeSeq": i64::MAX, "limit": 200}),
     ) {
         Ok(answer) => {
+            let traces: Vec<Message> = answer["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(trace_message_from_entry)
+                .collect();
             let messages: Vec<Message> = answer["entries"]
                 .as_array()
                 .map(|entries| entries.iter().filter_map(message_from_entry).collect())
@@ -729,6 +751,16 @@ fn select_bot(config: &Config, state: &Arc<Mutex<Snapshot>>, bot_id: String) {
             }
             merged.sort_by_key(|message| message.seq);
             current.messages = merged;
+            for message in traces {
+                if !current
+                    .trace_messages
+                    .iter()
+                    .any(|live| live.id == message.id)
+                {
+                    current.trace_messages.push(message);
+                }
+            }
+            current.trace_messages.sort_by_key(|message| message.seq);
             current.notice = format!(
                 "{} · 已加载最近聊天记录",
                 bot_name(
@@ -1123,7 +1155,7 @@ fn load_older(config: &Config, state: &Arc<Mutex<Snapshot>>) {
             return;
         };
         let before = current
-            .messages
+            .trace_messages
             .iter()
             .map(|message| message.seq)
             .min()
@@ -1159,6 +1191,15 @@ fn load_older(config: &Config, state: &Arc<Mutex<Snapshot>>) {
             for message in older {
                 upsert_message_locked(&mut current.messages, message);
             }
+            for message in answer["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(trace_message_from_entry)
+            {
+                upsert_message_locked(&mut current.trace_messages, message);
+            }
+            current.trace_messages.sort_by_key(|message| message.seq);
             current.messages.sort_by_key(|message| message.seq);
             current.notice = format!("已加载更早消息（共 {} 条可见消息）", current.messages.len());
         }
@@ -1238,6 +1279,18 @@ fn load_page(config: &Config, state: &Arc<Mutex<Snapshot>>, page: String, body: 
             let rendered =
                 serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
             let mut current = state.lock().expect("state lock");
+            if page == "agentModels" {
+                let selected = current
+                    .bots
+                    .iter()
+                    .find(|bot| Some(&bot.id) == current.selected_bot.as_ref());
+                if selected.is_some_and(|bot| {
+                    bot.backend != requested_body["backend"].as_str().unwrap_or_default()
+                        || bot.config["loginProfile"] != requested_body["loginProfile"]
+                }) {
+                    return;
+                }
+            }
             current.page_data.insert(page.clone(), rendered);
             current.notice = format!("{page} 数据已从官方 Host 刷新");
         }
@@ -1282,11 +1335,20 @@ fn api_action(
         _ => None,
     };
     let select_created_bot = method == "createBot";
+    let stopped_bot = (method == "stop")
+        .then(|| body["botId"].as_str().map(str::to_owned))
+        .flatten();
     match api_call(&client, config, &token, &method, body) {
         Ok(answer) => {
             let mut created_bot_id = None;
             let mut current = state.lock().expect("state lock");
-            current.notice = format!("{label}成功");
+            if method != "markRead" {
+                current.notice = format!("{label}成功");
+            }
+            if stopped_bot.is_some() && current.response_bot_id == stopped_bot {
+                current.response_state = "stopped".into();
+                current.response_bot_id = None;
+            }
             if let Some(bot) = answer.get("bot").and_then(bot_from_value) {
                 created_bot_id = Some(bot.id.clone());
                 upsert_bot(&mut current.bots, bot);
@@ -1567,6 +1629,7 @@ fn apply_event(state: &Arc<Mutex<Snapshot>>, event: &Value) -> bool {
                 if current.selected_bot.as_deref() == Some(id) {
                     current.selected_bot = None;
                     current.messages.clear();
+                    current.trace_messages.clear();
                 }
             }
         }
@@ -1587,10 +1650,22 @@ fn apply_event(state: &Arc<Mutex<Snapshot>>, event: &Value) -> bool {
                 if current.selected_bot.as_deref() == Some(id) {
                     current.selected_bot = None;
                     current.messages.clear();
+                    current.trace_messages.clear();
                 }
             }
         }
         "entry" => {
+            if event["entry"]["data"]["removed"] == true
+                && let Some(id) = event["entry"]["id"].as_str()
+            {
+                current.messages.retain(|message| message.id != id);
+                current.thread_messages.retain(|message| message.id != id);
+            }
+            if let Some(message) = event.get("entry").and_then(trace_message_from_entry)
+                && current.selected_bot.as_deref() == Some(message.bot_id.as_str())
+            {
+                upsert_message_locked(&mut current.trace_messages, message);
+            }
             if let Some(entry) = event.get("entry")
                 && entry["kind"] == "agent"
                 && entry["data"]["final"] == true
@@ -1687,6 +1762,14 @@ fn upsert_bot(bots: &mut Vec<BotSummary>, bot: BotSummary) {
 }
 
 fn message_from_entry(entry: &Value) -> Option<Message> {
+    entry_message(entry, true)
+}
+
+fn trace_message_from_entry(entry: &Value) -> Option<Message> {
+    entry_message(entry, false)
+}
+
+fn entry_message(entry: &Value, chat_only: bool) -> Option<Message> {
     let data = entry.get("data").cloned().unwrap_or_else(|| json!({}));
     let kind = entry["kind"].as_str().unwrap_or("notice");
     // Match official Electron's `isChat`: tool traces/agent reasoning are not transcript rows,
@@ -1707,7 +1790,7 @@ fn message_from_entry(entry: &Value) -> Option<Message> {
             _ => false,
         }
     };
-    if !visible {
+    if chat_only && !visible {
         return None;
     }
     let text = data["text"]
@@ -1923,6 +2006,39 @@ mod tests {
         assert!(message_from_entry(&json!({"id":"decision","botId":"b1","kind":"notice","data":{"decision":true,"text":"Choose","status":"pending"}})).is_some());
         assert!(message_from_entry(&json!({"id":"approval","botId":"b1","kind":"permission","data":{"status":"pending","title":"Approve"}})).is_some());
         assert!(message_from_entry(&json!({"id":"handoff","botId":"b1","kind":"notice","data":{"text":"kept","handoff":{"status":"kept"}}})).is_none());
+    }
+
+    #[test]
+    fn streaming_trace_is_retained_and_withdrawn_queue_rows_are_removed() {
+        let state = Arc::new(Mutex::new(Snapshot {
+            selected_bot: Some("b1".into()),
+            ..Snapshot::default()
+        }));
+        apply_event(
+            &state,
+            &json!({"type":"entry","entry":{"id":"u1","botId":"b1","seq":1,"kind":"user","data":{"text":"queued","status":"pending"}}}),
+        );
+        apply_event(
+            &state,
+            &json!({"type":"entry","entry":{"id":"a1","botId":"b1","seq":2,"kind":"agent","data":{"text":"chunk one","final":false}}}),
+        );
+        apply_event(
+            &state,
+            &json!({"type":"entry","entry":{"id":"a1","botId":"b1","seq":2,"kind":"agent","data":{"text":"chunk one two","final":false}}}),
+        );
+        {
+            let current = state.lock().unwrap();
+            assert_eq!(current.messages.len(), 1);
+            assert_eq!(current.trace_messages.len(), 2);
+            assert_eq!(current.trace_messages[1].text, "chunk one two");
+        }
+        apply_event(
+            &state,
+            &json!({"type":"entry","entry":{"id":"u1","botId":"b1","seq":1,"kind":"user","data":{"text":"queued","removed":true}}}),
+        );
+        let current = state.lock().unwrap();
+        assert!(current.messages.is_empty());
+        assert_eq!(current.trace_messages[0].data["removed"], true);
     }
 
     #[test]

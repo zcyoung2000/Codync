@@ -257,6 +257,7 @@ pub(crate) struct LocalPrefs {
     pub(crate) usage_icon_style: String,
     pub(crate) bots_by_computer: bool,
     pub(crate) notify_replies: bool,
+    pub(crate) collapsed_roster_sections: std::collections::BTreeSet<String>,
 }
 
 impl Default for LocalPrefs {
@@ -268,6 +269,7 @@ impl Default for LocalPrefs {
             usage_icon_style: "character".to_owned(),
             bots_by_computer: true,
             notify_replies: true,
+            collapsed_roster_sections: Default::default(),
         }
     }
 }
@@ -310,6 +312,14 @@ pub(crate) fn load_prefs() -> LocalPrefs {
             .as_bool()
             .unwrap_or(def.bots_by_computer),
         notify_replies: val["notifyReplies"].as_bool().unwrap_or(def.notify_replies),
+        collapsed_roster_sections: val["collapsedRosterSections"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect(),
     }
 }
 
@@ -327,6 +337,7 @@ pub(crate) fn save_prefs(prefs: &LocalPrefs) {
         "usageIconStyle": prefs.usage_icon_style,
         "botsByComputer": prefs.bots_by_computer,
         "notifyReplies": prefs.notify_replies,
+        "collapsedRosterSections": prefs.collapsed_roster_sections,
     });
     if let Ok(text) = serde_json::to_string_pretty(&body) {
         let _ = std::fs::write(path, text);

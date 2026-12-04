@@ -68,6 +68,9 @@ try:
             report.setdefault('uiRuns', []).append({'target': target or ['headless'], 'exitCode': result.returncode})
             if result.returncode:
                 raise RuntimeError(f'native flow failed: {target}')
+            saved_prefs = json.loads((STORE / 'nsh-prefs.json').read_text())
+            assert '对话' in saved_prefs.get('collapsedRosterSections', []), 'roster fold not persisted'
+            report.setdefault('persistedRosterFold', []).append({'target': target or ['headless'], 'folded': saved_prefs['collapsedRosterSections']})
     final_history = api('history', {'botId': bot_id, 'beforeSeq': 9223372036854775807, 'limit': 200})
     report['finalHistory'] = final_history
     report['download'] = api('readUpload', {'botId': bot_id, 'uploadId': upload_id, 'offset': 0})
