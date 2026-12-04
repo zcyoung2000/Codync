@@ -46,6 +46,8 @@ test("extensions and usage navigation entries render migrated pages with honest 
   expect(app.texts()).toContain("本机 Host 未连接；连接后可浏览并安装 Connectors。");
 
   await app.press("label:扩展标签:Skills");
+  expect(app.texts()).toContain("编写自定义 Skill");
+  expect(app.enabled("label:创建并安装自定义 Skill")).toBe(false);
   expect(app.texts()).toContain("本机 Host 未连接；连接后可读取与安装 Skills。");
 
   await app.press("Usage");
@@ -69,8 +71,9 @@ test("computers, network, settings, details panel and account popover render mig
   texts = app.texts();
   expect(texts).toContain("Network");
   expect(texts).toContain("Connect your computers so bots on one can message bots on another.");
-  expect(app.enabled("label:创建网络暂不可用")).toBe(false);
-  expect(app.enabled("label:加入网络暂不可用")).toBe(false);
+  expect(texts).toContain("创建或加入网络");
+  expect(app.enabled("label:创建 codync-network")).toBe(false);
+  expect(app.enabled("label:通过邀请码加入网络")).toBe(false);
 
   await app.press("Settings");
   texts = app.texts();

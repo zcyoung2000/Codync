@@ -621,6 +621,8 @@ pub(crate) fn computers_page(props: ComputersPageProps) -> impl IntoElement {
 pub(crate) fn network_page(
     host_online: bool,
     raw_network: String,
+    create_name: Signal<String>,
+    join_invite: Signal<String>,
     runtime: Runtime,
 ) -> impl IntoElement {
     let parsed = serde_json::from_str::<Value>(&raw_network).ok();
@@ -629,6 +631,8 @@ pub(crate) fn network_page(
         .and_then(|value| value["networks"].as_array().cloned())
         .unwrap_or_default();
     let rt = runtime.clone();
+    let rt_create = runtime.clone();
+    let rt_join = runtime.clone();
     scroll().flex_1().p_6().child(
         view()
             .max_w(px(900.0))
@@ -658,19 +662,85 @@ pub(crate) fn network_page(
             )
             .child(
                 view()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(disabled_action_button(
-                        "创建网络（尚未迁移）",
-                        "创建网络暂不可用",
-                        "NetworkSetupSheet 创建向导尚未迁移到 NSH。",
-                    ))
-                    .child(disabled_action_button(
-                        "加入网络（尚未迁移）",
-                        "加入网络暂不可用",
-                        "邀请码加入与恢复流程尚未迁移到 NSH。",
-                    )),
+                    .p_4()
+                    .rounded(px(14.0))
+                    .border_1()
+                    .border_color(rgb(0xe7e5df))
+                    .bg(rgb(0xffffff))
+                    .gap_3()
+                    .child(text("创建或加入网络").text_sm().font_weight(FontWeight::SEMIBOLD))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                nsh_base::input()
+                                    .value(create_name)
+                                    .on_change(move |value: &str| create_name.set(value.to_owned()))
+                                    .placeholder("新网络名称（可选）")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(px(9.0))
+                                    .border_1()
+                                    .border_color(rgb(0xe1dfda)),
+                            )
+                            .child(guarded_action_button(
+                                "创建网络",
+                                "创建 codync-network",
+                                host_online,
+                                "Host 未连接；连接后可创建网络。",
+                                move || {
+                                    let name = create_name.get_untracked();
+                                    let name_val = if name.trim().is_empty() {
+                                        Value::Null
+                                    } else {
+                                        json!(name.trim())
+                                    };
+                                    rt_create.api_action(
+                                        "networkCreate",
+                                        json!({"network": name_val, "name": Value::Null}),
+                                        "创建网络",
+                                    );
+                                    rt_create.load_page("network", json!({}));
+                                },
+                            )),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                nsh_base::input()
+                                    .value(join_invite)
+                                    .on_change(move |value: &str| join_invite.set(value.to_owned()))
+                                    .placeholder("粘贴网络邀请码…")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(px(9.0))
+                                    .border_1()
+                                    .border_color(rgb(0xe1dfda)),
+                            )
+                            .child(guarded_action_button(
+                                "加入网络",
+                                "通过邀请码加入网络",
+                                host_online,
+                                "Host 未连接；连接后可加入网络。",
+                                move || {
+                                    let invite = join_invite.get_untracked();
+                                    if invite.trim().is_empty() {
+                                        return;
+                                    }
+                                    rt_join.api_action(
+                                        "networkJoin",
+                                        json!({"invite": invite.trim(), "network": Value::Null, "name": Value::Null}),
+                                        "加入网络",
+                                    );
+                                    rt_join.load_page("network", json!({}));
+                                },
+                            )),
+                    ),
             )
             .child(if !host_online {
                 view()
@@ -705,14 +775,44 @@ pub(crate) fn network_page(
                         let name = net["name"].as_str().unwrap_or("未命名网络").to_owned();
                         let id = net["id"].as_str().unwrap_or_default().to_owned();
                         let members = net["computers"].as_array().map_or(0, Vec::len);
+                        let rt_invite = runtime.clone();
+                        let rt_leave = runtime.clone();
+                        let id_invite = id.clone();
+                        let id_leave = id.clone();
                         view()
                             .p_4()
                             .rounded(px(14.0))
                             .border_1()
                             .border_color(rgb(0xe7e5df))
                             .bg(rgb(0xffffff))
-                            .gap_1()
-                            .child(text(name).font_weight(FontWeight::SEMIBOLD))
+                            .gap_2()
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(text(name).font_weight(FontWeight::SEMIBOLD))
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .gap_2()
+                                            .child(action_button("生成邀请", "生成网络邀请码", move || {
+                                                rt_invite.api_action(
+                                                    "networkInvite",
+                                                    json!({"network": id_invite}),
+                                                    "生成网络邀请码",
+                                                );
+                                            }))
+                                            .child(action_button("离开网络", "离开此网络", move || {
+                                                rt_leave.api_action(
+                                                    "networkLeave",
+                                                    json!({"network": id_leave}),
+                                                    "离开网络",
+                                                );
+                                                rt_leave.load_page("network", json!({}));
+                                            })),
+                                    ),
+                            )
                             .child(
                                 text(format!("ID: {id} · {members} 台成员电脑"))
                                     .text_xs()
@@ -732,6 +832,7 @@ pub(crate) struct DetailsPanelProps {
     pub(crate) runtime: Runtime,
     pub(crate) on_close: Box<dyn Fn() + 'static>,
     pub(crate) on_open_bot_settings: Box<dyn Fn() + 'static>,
+    pub(crate) on_open_thread: Box<dyn Fn(String, String) + 'static>,
 }
 
 pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
@@ -743,6 +844,7 @@ pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
         runtime,
         on_close,
         on_open_bot_settings,
+        on_open_thread,
     } = props;
     let active = tab.get();
     let tab_btn = |id: &'static str, title: &'static str, load_lib: bool| {
@@ -783,9 +885,27 @@ pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
                     "桌面操作权限",
                     status_text(bot.config["computer"].as_bool()),
                 ))
+                .child(cloud_status_row(
+                    "权限策略",
+                    bot.config["permission"]
+                        .as_str()
+                        .unwrap_or("ask")
+                        .to_owned(),
+                ))
                 .into_element(),
             "library" => {
                 let rt = runtime.clone();
+                let parsed = serde_json::from_str::<Value>(&library_raw).ok();
+                let files = parsed
+                    .as_ref()
+                    .and_then(|value| {
+                        value["items"]
+                            .as_array()
+                            .or_else(|| value["files"].as_array())
+                            .or_else(|| value.as_array())
+                            .cloned()
+                    })
+                    .unwrap_or_default();
                 view()
                     .gap_2()
                     .child(guarded_action_button(
@@ -795,33 +915,114 @@ pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
                         "Host 未连接；连接后可读取 Library。",
                         move || rt.load_page("library", json!({})),
                     ))
-                    .child(
+                    .child(if files.is_empty() {
                         text(if library_raw.trim().is_empty() {
                             "尚未加载 Library 或当前 Bot 无产物记录。".to_owned()
                         } else {
                             library_raw
                         })
                         .text_xs()
-                        .text_color(move || theme().muted_foreground),
-                    )
+                        .text_color(move || theme().muted_foreground)
+                        .into_element()
+                    } else {
+                        view()
+                            .gap_1()
+                            .children(files.into_iter().take(20).map(|item| {
+                                let name = item["name"]
+                                    .as_str()
+                                    .or_else(|| item["title"].as_str())
+                                    .or_else(|| item["path"].as_str())
+                                    .unwrap_or("文件")
+                                    .to_owned();
+                                let kind = item["kind"]
+                                    .as_str()
+                                    .or_else(|| item["mime"].as_str())
+                                    .unwrap_or("artifact")
+                                    .to_owned();
+                                view()
+                                    .p_2()
+                                    .rounded(px(8.0))
+                                    .bg(rgb(0xf3f2ee))
+                                    .gap_1()
+                                    .child(text(name).text_xs().font_weight(FontWeight::MEDIUM))
+                                    .child(
+                                        text(kind)
+                                            .text_xs()
+                                            .text_color(move || theme().muted_foreground),
+                                    )
+                            }))
+                            .into_element()
+                    })
                     .into_element()
             }
-            "memory" => view()
-                .gap_2()
-                .child(cloud_status_row(
-                    "共享记忆",
-                    status_text(bot.config["sharedMemory"].as_bool()),
-                ))
-                .child(cloud_status_row(
-                    "Harness 记忆",
-                    status_text(bot.config["harnessMemory"].as_bool()),
-                ))
-                .child(disabled_action_button(
-                    "Memory 文件编辑器（尚未迁移）",
-                    "Memory 文件编辑暂不可用",
-                    "官方 MemoryFiles 浏览与编辑视图尚未迁移。",
-                ))
-                .into_element(),
+            "memory" => {
+                let bot_id = bot.id.clone();
+                let shared_on = bot.config["sharedMemory"].as_bool().unwrap_or(false);
+                let harness_opt = bot.config["harnessMemory"].as_bool();
+                let rt_shared = runtime.clone();
+                let rt_harness = runtime.clone();
+                let bot_id_h = bot.id.clone();
+                view()
+                    .gap_3()
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(cloud_status_row("共享记忆", status_text(Some(shared_on))))
+                            .child(guarded_action_button(
+                                if shared_on { "关闭" } else { "开启" },
+                                "切换共享记忆",
+                                host_online,
+                                "Host 未连接；连接后可修改记忆设置。",
+                                move || {
+                                    rt_shared.api_action(
+                                        "updateBot",
+                                        json!({"id": bot_id, "sharedMemory": !shared_on}),
+                                        "更新共享记忆",
+                                    );
+                                },
+                            )),
+                    )
+                    .child(if let Some(harness_on) = harness_opt {
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(cloud_status_row(
+                                "Harness 记忆",
+                                status_text(Some(harness_on)),
+                            ))
+                            .child(guarded_action_button(
+                                if harness_on { "关闭" } else { "开启" },
+                                "切换 Harness 记忆",
+                                host_online,
+                                "Host 未连接；连接后可修改记忆设置。",
+                                move || {
+                                    rt_harness.api_action(
+                                        "updateBot",
+                                        json!({"id": bot_id_h, "harnessMemory": !harness_on}),
+                                        "更新 Harness 记忆",
+                                    );
+                                },
+                            ))
+                            .into_element()
+                    } else {
+                        cloud_status_row("Harness 记忆", "跟随系统共享".to_owned())
+                            .into_element()
+                    })
+                    .child(
+                        text("NSH 运行时当前未开放只读 `memory` / `memoryFile` 读取通道，记忆条目浏览暂不可用。")
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground),
+                    )
+                    .child(disabled_action_button(
+                        "Memory 条目与文件浏览（待扩展 Host 通道）",
+                        "Memory 条目浏览暂不可用",
+                        "官方 memory / memoryFile RPC 尚未接入 nshm load_page。",
+                    ))
+                    .into_element()
+            }
             "settings" => view()
                 .gap_2()
                 .child(cloud_status_row(
@@ -848,23 +1049,123 @@ pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
                     on_open_bot_settings,
                 ))
                 .into_element(),
-            _ => view()
-                .gap_2()
-                .child(cloud_status_row("Bot", bot.name))
-                .child(cloud_status_row("ID", bot.id))
-                .child(cloud_status_row(
-                    "工作线程数",
-                    bot.config["work"]
-                        .as_array()
-                        .map_or(0, Vec::len)
-                        .to_string(),
-                ))
-                .child(disabled_action_button(
-                    "Terminal / Browser 分屏标签（尚未迁移）",
-                    "分屏终端与浏览器暂不可用",
-                    "DetailsPanel 多窗格 TerminalTab / BrowserTab 尚未迁移。",
-                ))
-                .into_element(),
+            _ => {
+                let work = bot.config["work"].as_array().cloned().unwrap_or_default();
+                let bot_id = bot.id.clone();
+                view()
+                    .gap_3()
+                    .child(cloud_status_row("Bot", bot.name))
+                    .child(cloud_status_row("ID", bot.id))
+                    .child(cloud_status_row("工作线程数", work.len().to_string()))
+                    .child(
+                        view()
+                            .gap_2()
+                            .child(text("WorkTimeline").text_xs().font_weight(FontWeight::SEMIBOLD))
+                            .child(if work.is_empty() {
+                                text("当前没有活动或近期工作线程。")
+                                    .text_xs()
+                                    .text_color(move || theme().muted_foreground)
+                                    .into_element()
+                            } else {
+                                view()
+                                    .gap_2()
+                                    .children(work.into_iter().take(12).map(|task| {
+                                        let task_id = task["id"].as_str().unwrap_or_default().to_owned();
+                                        let thread_id = task["thread"]
+                                            .as_str()
+                                            .unwrap_or(&task_id)
+                                            .to_owned();
+                                        let title = task["title"]
+                                            .as_str()
+                                            .or_else(|| task["goal"].as_str())
+                                            .or_else(|| task["instruction"].as_str())
+                                            .unwrap_or("工作任务")
+                                            .to_owned();
+                                        let status = task["status"].as_str().unwrap_or("done").to_owned();
+                                        let can_retry = matches!(status.as_str(), "error" | "stopped" | "failed");
+                                        let rt_retry = runtime.clone();
+                                        let rt_drop = runtime.clone();
+                                        let b_retry = bot_id.clone();
+                                        let b_drop = bot_id.clone();
+                                        let t_retry = task_id.clone();
+                                        let t_drop = task_id.clone();
+                                        let t_open = task_id.clone();
+                                        let th_open = thread_id.clone();
+                                        let has_thread = task["thread"].as_str().is_some();
+                                        let open_cb = &on_open_thread;
+                                        let _ = open_cb;
+                                        view()
+                                            .p_2()
+                                            .rounded(px(9.0))
+                                            .bg(rgb(0xf2f1ec))
+                                            .gap_1()
+                                            .child(
+                                                view()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .child(text(title).text_xs().font_weight(FontWeight::MEDIUM))
+                                                    .child(
+                                                        text(status)
+                                                            .text_xs()
+                                                            .text_color(move || theme().muted_foreground),
+                                                    ),
+                                            )
+                                            .child(
+                                                view()
+                                                    .flex_row()
+                                                    .gap_1()
+                                                    .child(if can_retry {
+                                                        guarded_action_button(
+                                                            "重试",
+                                                            "重试工作任务",
+                                                            host_online,
+                                                            "Host 未连接；连接后可重试任务。",
+                                                            move || {
+                                                                rt_retry.api_action(
+                                                                    "retryWork",
+                                                                    json!({"botId": b_retry, "taskId": t_retry}),
+                                                                    "重试工作任务",
+                                                                );
+                                                            },
+                                                        )
+                                                        .into_element()
+                                                    } else {
+                                                        view().into_element()
+                                                    })
+                                                    .child(guarded_action_button(
+                                                        "移除",
+                                                        "移除工作任务",
+                                                        host_online,
+                                                        "Host 未连接；连接后可移除任务。",
+                                                        move || {
+                                                            rt_drop.api_action(
+                                                                "dropWork",
+                                                                json!({"botId": b_drop, "taskId": t_drop}),
+                                                                "移除工作任务",
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child(if has_thread {
+                                                        text(format!("线程:{t_open}/{th_open}"))
+                                                            .text_xs()
+                                                            .text_color(move || theme().muted_foreground)
+                                                            .into_element()
+                                                    } else {
+                                                        view().into_element()
+                                                    }),
+                                            )
+                                    }))
+                                    .into_element()
+                            }),
+                    )
+                    .child(disabled_action_button(
+                        "Terminal / Browser 分屏标签（尚未迁移）",
+                        "分屏终端与浏览器暂不可用",
+                        "DetailsPanel 多窗格 TerminalTab / BrowserTab 尚未迁移。",
+                    ))
+                    .into_element()
+            }
         }
     } else {
         text("请先选择一个 Bot 查看详情。")
@@ -1235,6 +1536,9 @@ fn custom_text_present(win: &Value) -> bool {
 pub(crate) struct ExtensionsPageProps {
     pub(crate) tab: Signal<String>,
     pub(crate) search: Signal<String>,
+    pub(crate) skill_name: Signal<String>,
+    pub(crate) skill_desc: Signal<String>,
+    pub(crate) skill_prompt: Signal<String>,
     pub(crate) host_online: bool,
     pub(crate) raw_market: String,
     pub(crate) raw_skills: String,
@@ -1245,6 +1549,9 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
     let ExtensionsPageProps {
         tab,
         search,
+        skill_name,
+        skill_desc,
+        skill_prompt,
         host_online,
         raw_market,
         raw_skills,
@@ -1398,7 +1705,76 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
                             .contains(&query)
                 })
                 .collect::<Vec<_>>();
-            if !host_online {
+            let rt_add_skill = runtime.clone();
+            let custom_skill_card = view()
+                .p_4()
+                .rounded(px(14.0))
+                .border_1()
+                .border_color(rgb(0xe7e5df))
+                .bg(rgb(0xffffff))
+                .gap_2()
+                .child(text("编写自定义 Skill").text_sm().font_weight(FontWeight::SEMIBOLD))
+                .child(
+                    nsh_base::input()
+                        .value(skill_name)
+                        .on_change(move |value: &str| skill_name.set(value.to_owned()))
+                        .placeholder("Skill 名称")
+                        .px_3()
+                        .py_2()
+                        .rounded(px(9.0))
+                        .border_1()
+                        .border_color(rgb(0xe1dfda)),
+                )
+                .child(
+                    nsh_base::input()
+                        .value(skill_desc)
+                        .on_change(move |value: &str| skill_desc.set(value.to_owned()))
+                        .placeholder("简短说明")
+                        .px_3()
+                        .py_2()
+                        .rounded(px(9.0))
+                        .border_1()
+                        .border_color(rgb(0xe1dfda)),
+                )
+                .child(
+                    nsh_base::input()
+                        .value(skill_prompt)
+                        .on_change(move |value: &str| skill_prompt.set(value.to_owned()))
+                        .placeholder("Skill 指令内容（SKILL.md 正文）")
+                        .px_3()
+                        .py_2()
+                        .rounded(px(9.0))
+                        .border_1()
+                        .border_color(rgb(0xe1dfda)),
+                )
+                .child(guarded_action_button(
+                    "保存自定义 Skill",
+                    "创建并安装自定义 Skill",
+                    host_online,
+                    "Host 未连接；连接后可创建自定义 Skill。",
+                    move || {
+                        let name = skill_name.get_untracked();
+                        let desc = skill_desc.get_untracked();
+                        let instructions = skill_prompt.get_untracked();
+                        if name.trim().is_empty() || instructions.trim().is_empty() {
+                            return;
+                        }
+                        rt_add_skill.api_action(
+                            "installSkill",
+                            json!({
+                                "name": name.trim(),
+                                "description": desc.trim(),
+                                "instructions": instructions.trim(),
+                            }),
+                            "创建自定义 Skill",
+                        );
+                        skill_name.set(String::new());
+                        skill_desc.set(String::new());
+                        skill_prompt.set(String::new());
+                        rt_add_skill.load_page("skills", json!({}));
+                    },
+                ));
+            let list_body = if !host_online {
                 text("本机 Host 未连接；连接后可读取与安装 Skills。")
                     .text_sm()
                     .text_color(move || theme().muted_foreground)
@@ -1445,7 +1821,8 @@ pub(crate) fn extensions_page(props: ExtensionsPageProps) -> impl IntoElement {
                             }))
                     }))
                     .into_element()
-            }
+            };
+            view().gap_3().child(custom_skill_card).child(list_body).into_element()
         }
         _ => view()
             .gap_3()

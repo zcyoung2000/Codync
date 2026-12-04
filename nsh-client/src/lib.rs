@@ -66,6 +66,12 @@ pub fn App() -> impl IntoElement {
     let extensions_search = signal(String::new());
     let selected_workflow_id = signal(String::new());
     let selected_workflow_title = signal(String::new());
+    let workflow_run_input = signal(String::new());
+    let network_create_name = signal(String::new());
+    let network_join_invite = signal(String::new());
+    let custom_skill_name = signal(String::new());
+    let custom_skill_desc = signal(String::new());
+    let custom_skill_prompt = signal(String::new());
     let visit_history = signal(vec!["chat".to_owned()]);
     let visit_index = signal(0usize);
     let sidebar_hidden = signal(false);
@@ -483,7 +489,14 @@ pub fn App() -> impl IntoElement {
                         state.page_data.get("network").cloned().unwrap_or_default(),
                     )
                 });
-                return network_page(host_online, raw_network, page_runtime.clone()).into_element();
+                return network_page(
+                    host_online,
+                    raw_network,
+                    network_create_name,
+                    network_join_invite,
+                    page_runtime.clone(),
+                )
+                .into_element();
             }
             if page.get() == "usage" {
                 let (host_online, raw_usage) = snapshot.with(|state| {
@@ -509,6 +522,9 @@ pub fn App() -> impl IntoElement {
                 return extensions_page(ExtensionsPageProps {
                     tab: extensions_tab,
                     search: extensions_search,
+                    skill_name: custom_skill_name,
+                    skill_desc: custom_skill_desc,
+                    skill_prompt: custom_skill_prompt,
                     host_online,
                     raw_market,
                     raw_skills,
@@ -1160,6 +1176,7 @@ pub fn App() -> impl IntoElement {
                     );
                     let detail_panel = if let Some(wf) = active_wf {
                         let wf_id = wf.id.clone();
+                        let wf_id_run = wf.id.clone();
                         let wf_title = wf.title.clone();
                         let rt_run = page_runtime.clone();
                         view()
@@ -1195,14 +1212,42 @@ pub fn App() -> impl IntoElement {
                                         host_online,
                                         "Host 未连接；连接后才能运行工作流。",
                                         move || {
+                                            let input_val = workflow_run_input.get_untracked();
                                             rt_run.api_action(
                                                 "startWorkflowRun",
-                                                json!({"id": wf_id, "requestId": unique_request_id(), "input": ""}),
+                                                json!({
+                                                    "id": wf_id_run,
+                                                    "requestId": unique_request_id(),
+                                                    "input": input_val,
+                                                }),
                                                 "运行工作流",
                                             );
                                             rt_run.load_page("workflows", json!({}));
                                         },
                                     )),
+                            )
+                            .child(
+                                view()
+                                    .p_4()
+                                    .rounded(px(14.0))
+                                    .border_1()
+                                    .border_color(rgb(0xe7e5df))
+                                    .bg(rgb(0xffffff))
+                                    .gap_2()
+                                    .child(text("运行输入参数（Input）").text_sm().font_weight(FontWeight::SEMIBOLD))
+                                    .child(
+                                        input()
+                                            .value(workflow_run_input)
+                                            .on_change(move |value: &str| {
+                                                workflow_run_input.set(value.to_owned());
+                                            })
+                                            .placeholder("可选：传递给工作流运行的初始输入…")
+                                            .px_3()
+                                            .py_2()
+                                            .rounded(px(9.0))
+                                            .border_1()
+                                            .border_color(rgb(0xe1dfda)),
+                                    ),
                             )
                             .child(
                                 view()
@@ -1215,7 +1260,7 @@ pub fn App() -> impl IntoElement {
                                     .gap_3()
                                     .child(text("Workflow Canvas & Runs").font_weight(FontWeight::SEMIBOLD))
                                     .child(
-                                        text("官方节点画布（WorkflowCanvas）、HUD、版本历史与运行步骤时间线尚未迁移到 NSH；当前支持工作流列表、启停、运行与删除。")
+                                        text("支持带输入参数触发 startWorkflowRun、启停与删除工作流；官方节点画布（WorkflowCanvas）及运行步骤时间线（workflowRuns/workflowRun）将在后续补齐只读/编辑视图。")
                                             .text_sm()
                                             .text_color(move || theme().muted_foreground),
                                     )
@@ -2327,6 +2372,7 @@ pub fn App() -> impl IntoElement {
                                                     on_open_bot_settings: Box::new(
                                                         open_bot_settings,
                                                     ),
+                                                    on_open_thread: Box::new(|_, _| {}),
                                                 })
                                                 .into_element()
                                             })),

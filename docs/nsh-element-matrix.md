@@ -65,5 +65,5 @@
 | Computers | `This Mac` 直连/配对/设备撤销 | 切换直连绑定、跳往配对二维码、撤销授权设备 | `confirm_host_bind` / `on_open_pairing` / `paired_device_card` | 外部 Host 禁用直连；撤销与直连变更带确认 | `App.test.tsx`, `nsh-07-computers.png` | 缺 `McpAccessSection` / `ResetSection` |
 | Computers | `Over SSH` 添加按钮 | 打开 `SSHProfileEditor` sheet | `disabled_action_button("添加 SSH 电脑（尚未迁移）", ...)` | **明确禁用** | `App.test.tsx` 断言 `enabled === false` | 待迁移 SSH 配置文件管理 |
 | Network | `刷新网络` (`NetworkSection.tsx`) | 调用 `networkView` 读取本机网络与成员 | `load_page("network", {})` 并渲染网络卡片 | Host 离线时禁用 | `App.test.tsx`, `nsh-08-network.png` | 缺成员规则卡片编辑 |
-| Network | `创建网络` / `加入网络` | 打开 `NetworkSetupSheet` | `disabled_action_button` 明确禁用 | **明确禁用** | `App.test.tsx` 断言 `enabled === false` | 待迁移向导弹窗 |
+| Network | `创建网络` / `加入网络` / `生成邀请` / `离开网络` | 打开 `NetworkSetupSheet` 并提交 `networkCreate` / `networkJoin` / `networkInvite` / `networkLeave` | 表单输入 + Host API 接线完成，离线时通过 `guarded_action_button` 禁用 | Host 离线时禁用 | `App.test.tsx`, `nsh-08-network.png` | 缺成员角色提升/移除及恢复码弹窗 |
 | Settings | 左侧栏 (`General` / `Voice chat` / `Computer access` / `Updates`) | 切换设置子页并按需向 Host 拉取状态 | `settings_tab` 切换 + `load_page("voice"/"access"/"updates")` | 离线时子页刷新按钮禁用 | `App.test.tsx`, `nsh-09-settings.png` | 缺 `prefs` 持久化与 `RuleSheet` |
