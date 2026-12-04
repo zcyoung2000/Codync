@@ -12,8 +12,93 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
 
+#[derive(Clone, PartialEq)]
+pub(crate) struct LocalPrefs {
+    pub(crate) text_size: u32,
+    pub(crate) appearance: String,
+    pub(crate) language: String,
+    pub(crate) usage_icon_style: String,
+    pub(crate) bots_by_computer: bool,
+    pub(crate) notify_replies: bool,
+}
+
+impl Default for LocalPrefs {
+    fn default() -> Self {
+        Self {
+            text_size: 13,
+            appearance: "system".to_owned(),
+            language: "zh-CN".to_owned(),
+            usage_icon_style: "character".to_owned(),
+            bots_by_computer: true,
+            notify_replies: true,
+        }
+    }
+}
+
+fn prefs_path() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("CODYNC_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".codync"))
+        })?;
+    Some(base.join("nsh-prefs.json"))
+}
+
+pub(crate) fn load_prefs() -> LocalPrefs {
+    let Some(path) = prefs_path() else {
+        return LocalPrefs::default();
+    };
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return LocalPrefs::default();
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return LocalPrefs::default();
+    };
+    let def = LocalPrefs::default();
+    LocalPrefs {
+        text_size: val["textSize"]
+            .as_u64()
+            .map(|v| v.clamp(11, 18) as u32)
+            .unwrap_or(def.text_size),
+        appearance: val["appearance"]
+            .as_str()
+            .unwrap_or(&def.appearance)
+            .to_owned(),
+        language: val["language"].as_str().unwrap_or(&def.language).to_owned(),
+        usage_icon_style: val["usageIconStyle"]
+            .as_str()
+            .unwrap_or(&def.usage_icon_style)
+            .to_owned(),
+        bots_by_computer: val["botsByComputer"]
+            .as_bool()
+            .unwrap_or(def.bots_by_computer),
+        notify_replies: val["notifyReplies"].as_bool().unwrap_or(def.notify_replies),
+    }
+}
+
+pub(crate) fn save_prefs(prefs: &LocalPrefs) {
+    let Some(path) = prefs_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let body = json!({
+        "textSize": prefs.text_size,
+        "appearance": prefs.appearance,
+        "language": prefs.language,
+        "usageIconStyle": prefs.usage_icon_style,
+        "botsByComputer": prefs.bots_by_computer,
+        "notifyReplies": prefs.notify_replies,
+    });
+    if let Ok(text) = serde_json::to_string_pretty(&body) {
+        let _ = std::fs::write(path, text);
+    }
+}
+
 pub(crate) struct SettingsPageProps {
     pub(crate) settings_tab: Signal<String>,
+    pub(crate) prefs_state: Signal<LocalPrefs>,
     pub(crate) host_online: bool,
     pub(crate) page_data: std::collections::BTreeMap<String, String>,
     pub(crate) remote: RemoteSnapshot,
@@ -24,6 +109,7 @@ pub(crate) struct SettingsPageProps {
 pub(crate) fn settings_page(props: SettingsPageProps) -> impl IntoElement {
     let SettingsPageProps {
         settings_tab,
+        prefs_state,
         host_online,
         page_data,
         remote,
@@ -252,27 +338,188 @@ pub(crate) fn settings_page(props: SettingsPageProps) -> impl IntoElement {
                         .child(text("账户").font_weight(FontWeight::SEMIBOLD))
                         .child(cloud_status_row("登录状态", phase.to_owned()))
                         .child(cloud_status_row("当前账户", email))
-                        .child(action_button("打开账户详情", "前往账户页面", move || {
-                            on_open_account();
-                        })),
+                        .child(action_button(
+                            "打开账户详情",
+                            "前往账户页面",
+                            move || {
+                                on_open_account();
+                            },
+                        )),
                 )
-                .child(
+                .child({
+                    let current = prefs_state.get();
+                    let next_theme = match current.appearance.as_str() {
+                        "system" => "light",
+                        "light" => "dark",
+                        _ => "system",
+                    };
+                    let theme_label = match current.appearance.as_str() {
+                        "light" => "浅色（Light）",
+                        "dark" => "深色（Dark）",
+                        _ => "跟随系统（System）",
+                    };
+                    let next_lang = if current.language == "zh-CN" {
+                        "en"
+                    } else {
+                        "zh-CN"
+                    };
+                    let lang_label = if current.language == "zh-CN" {
+                        "简体中文"
+                    } else {
+                        "English"
+                    };
+                    let next_usage_style = if current.usage_icon_style == "character" {
+                        "original"
+                    } else {
+                        "character"
+                    };
+                    let current_size = current.text_size;
+                    let next_bots_group = !current.bots_by_computer;
+                    let next_notify = !current.notify_replies;
                     view()
                         .p_4()
                         .rounded(px(14.0))
                         .border_1()
                         .border_color(rgb(0xe7e5df))
                         .bg(rgb(0xffffff))
-                        .gap_2()
-                        .child(text("外观与偏好").font_weight(FontWeight::SEMIBOLD))
-                        .child(cloud_status_row("外观主题", "跟随系统（NSH 默认）".into()))
-                        .child(cloud_status_row("应用语言", "简体中文".into()))
-                        .child(disabled_action_button(
-                            "外观 / 字号 / Dock / 灵动岛偏好（尚未迁移）",
-                            "通用偏好设置暂不可修改",
-                            "官方 prefs（appearance、textSize、language、Dock、Island）持久化尚未迁移。",
-                        )),
-                )
+                        .gap_3()
+                        .child(text("外观与偏好（本地持久化）").font_weight(FontWeight::SEMIBOLD))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(cloud_status_row("外观主题", theme_label.into()))
+                                .child(action_button(
+                                    "切换主题",
+                                    "切换外观主题",
+                                    move || {
+                                        let mut next = prefs_state.get_untracked();
+                                        next.appearance = next_theme.to_owned();
+                                        save_prefs(&next);
+                                        prefs_state.set(next);
+                                    },
+                                )),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(cloud_status_row("应用语言", lang_label.into()))
+                                .child(action_button(
+                                    "切换语言",
+                                    "切换应用语言",
+                                    move || {
+                                        let mut next = prefs_state.get_untracked();
+                                        next.language = next_lang.to_owned();
+                                        save_prefs(&next);
+                                        prefs_state.set(next);
+                                    },
+                                )),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(cloud_status_row("对话字号", format!("{current_size} px")))
+                                .child(
+                                    view()
+                                        .flex_row()
+                                        .gap_1()
+                                        .child(action_button(
+                                            "A-",
+                                            "减小对话字号",
+                                            move || {
+                                                let mut next = prefs_state.get_untracked();
+                                                next.text_size =
+                                                    next.text_size.saturating_sub(1).max(11);
+                                                save_prefs(&next);
+                                                prefs_state.set(next);
+                                            },
+                                        ))
+                                        .child(action_button(
+                                            "A+",
+                                            "增大对话字号",
+                                            move || {
+                                                let mut next = prefs_state.get_untracked();
+                                                next.text_size = (next.text_size + 1).min(18);
+                                                save_prefs(&next);
+                                                prefs_state.set(next);
+                                            },
+                                        )),
+                                ),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(cloud_status_row(
+                                    "Usage 图标样式",
+                                    current.usage_icon_style.clone(),
+                                ))
+                                .child(action_button(
+                                    "切换图标样式",
+                                    "切换 Usage 图标样式",
+                                    move || {
+                                        let mut next = prefs_state.get_untracked();
+                                        next.usage_icon_style = next_usage_style.to_owned();
+                                        save_prefs(&next);
+                                        prefs_state.set(next);
+                                    },
+                                )),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(cloud_status_row(
+                                    "按电脑分组 Bots",
+                                    status_text(Some(current.bots_by_computer)),
+                                ))
+                                .child(action_button(
+                                    if current.bots_by_computer {
+                                        "关闭分组"
+                                    } else {
+                                        "开启分组"
+                                    },
+                                    "切换按电脑分组显示",
+                                    move || {
+                                        let mut next = prefs_state.get_untracked();
+                                        next.bots_by_computer = next_bots_group;
+                                        save_prefs(&next);
+                                        prefs_state.set(next);
+                                    },
+                                )),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(cloud_status_row(
+                                    "回复通知",
+                                    status_text(Some(current.notify_replies)),
+                                ))
+                                .child(action_button(
+                                    if current.notify_replies {
+                                        "关闭通知"
+                                    } else {
+                                        "开启通知"
+                                    },
+                                    "切换回复通知偏好",
+                                    move || {
+                                        let mut next = prefs_state.get_untracked();
+                                        next.notify_replies = next_notify;
+                                        save_prefs(&next);
+                                        prefs_state.set(next);
+                                    },
+                                )),
+                        )
+                })
                 .into_element()
         }
     };
@@ -830,6 +1077,7 @@ pub(crate) struct DetailsPanelProps {
     pub(crate) tab: Signal<String>,
     pub(crate) library_raw: String,
     pub(crate) memory_raw: String,
+    pub(crate) memory_file_raw: String,
     pub(crate) runtime: Runtime,
     pub(crate) on_close: Box<dyn Fn() + 'static>,
     pub(crate) on_open_bot_settings: Box<dyn Fn() + 'static>,
@@ -843,6 +1091,7 @@ pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
         tab,
         library_raw,
         memory_raw,
+        memory_file_raw,
         runtime,
         on_close,
         on_open_bot_settings,
@@ -974,10 +1223,28 @@ pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
                     .as_ref()
                     .and_then(|v| v["yours"]["entries"].as_array().cloned())
                     .unwrap_or_default();
-                let files = mem_parsed
+                let bot_files = mem_parsed
+                    .as_ref()
+                    .and_then(|v| v["files"]["bot"]["files"].as_array().cloned())
+                    .unwrap_or_default();
+                let shared_files = mem_parsed
+                    .as_ref()
+                    .and_then(|v| v["files"]["yours"]["files"].as_array().cloned())
+                    .unwrap_or_default();
+                let legacy_files = mem_parsed
                     .as_ref()
                     .and_then(|v| v["files"].as_array().cloned())
                     .unwrap_or_default();
+                let file_detail_parsed = serde_json::from_str::<Value>(&memory_file_raw).ok();
+                let file_detail_content = file_detail_parsed
+                    .as_ref()
+                    .and_then(|v| v["content"].as_str())
+                    .map(str::to_owned);
+                let file_detail_path = file_detail_parsed
+                    .as_ref()
+                    .and_then(|v| v["path"].as_str())
+                    .unwrap_or("")
+                    .to_owned();
                 view()
                     .gap_3()
                     .child(guarded_action_button(
@@ -1081,25 +1348,81 @@ pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
                             }))
                             .into_element()
                     })
-                    .child(if files.is_empty() {
-                        view().into_element()
-                    } else {
-                        view()
-                            .gap_1()
-                            .child(
-                                text(format!("记忆文件（{}）", files.len()))
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD),
-                            )
-                            .children(files.into_iter().take(10).map(|file| {
-                                let name = file["name"].as_str().unwrap_or("memory.md").to_owned();
+                    .child({
+                        let mut file_cards = Vec::new();
+                        for (file, shared) in bot_files
+                            .into_iter()
+                            .map(|f| (f, false))
+                            .chain(shared_files.into_iter().map(|f| (f, true)))
+                            .chain(legacy_files.into_iter().map(|f| (f, false)))
+                            .take(12)
+                        {
+                            let name = file["name"].as_str().unwrap_or("memory.md").to_owned();
+                            let file_req = name.clone();
+                            let rt_file = runtime.clone();
+                            file_cards.push(
                                 view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
                                     .p_2()
                                     .rounded(px(8.0))
                                     .bg(rgb(0xf2f1ec))
-                                    .child(text(name).text_xs())
-                            }))
+                                    .child(
+                                        text(if shared {
+                                            format!("{name}（共享）")
+                                        } else {
+                                            name.clone()
+                                        })
+                                        .text_xs(),
+                                    )
+                                    .child(action_button(
+                                        "查看",
+                                        "读取记忆文件正文",
+                                        move || {
+                                            rt_file.load_page(
+                                                "memoryFile",
+                                                json!({"file": file_req, "shared": shared}),
+                                            );
+                                        },
+                                    )),
+                            );
+                        }
+                        if file_cards.is_empty() {
+                            view().into_element()
+                        } else {
+                            view()
+                                .gap_1()
+                                .child(
+                                    text(format!("记忆文件（{}）", file_cards.len()))
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD),
+                                )
+                                .children(file_cards)
+                                .into_element()
+                        }
+                    })
+                    .child(if let Some(content) = file_detail_content {
+                        view()
+                            .p_3()
+                            .rounded(px(10.0))
+                            .border_1()
+                            .border_color(rgb(0xe1dfda))
+                            .bg(rgb(0xffffff))
+                            .gap_1()
+                            .child(
+                                text(if file_detail_path.is_empty() {
+                                    "记忆文件正文".to_owned()
+                                } else {
+                                    file_detail_path
+                                })
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(text(content).text_xs())
                             .into_element()
+                    } else {
+                        view().into_element()
                     })
                     .into_element()
             }

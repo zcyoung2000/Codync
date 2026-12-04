@@ -1108,6 +1108,9 @@ fn load_page(config: &Config, state: &Arc<Mutex<Snapshot>>, page: String, body: 
             (method, body)
         }
         "workflows" => ("workflows", json!({})),
+        "workflow" => ("workflow", body),
+        "workflowVersions" => ("workflowVersions", body),
+        "workflowVersion" => ("workflowVersion", body),
         "workflowRuns" => ("workflowRuns", body),
         "workflowRun" => ("workflowRun", body),
         "usage" => ("usage", json!({})),

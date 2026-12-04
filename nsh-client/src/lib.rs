@@ -1,7 +1,8 @@
 mod pages;
 use pages::{
     ComputersPageProps, DetailsPanelProps, ExtensionsPageProps, SettingsPageProps, account_popover,
-    computers_page, details_panel, extensions_page, network_page, settings_page, usage_page,
+    computers_page, details_panel, extensions_page, load_prefs, network_page, settings_page,
+    usage_page,
 };
 
 use codync_nshm::remote::{
@@ -59,6 +60,7 @@ pub fn App() -> impl IntoElement {
     let bot_setting_extra = signal(json!({}));
     let page = signal("chat".to_owned());
     let settings_tab = signal("general".to_owned());
+    let prefs_state = signal(load_prefs());
     let details_open = signal(false);
     let details_tab = signal("details".to_owned());
     let account_menu_open = signal(false);
@@ -460,6 +462,7 @@ pub fn App() -> impl IntoElement {
                     .with(|state| (state.online, state.page_data.clone(), state.remote.clone()));
                 return settings_page(SettingsPageProps {
                     settings_tab,
+                    prefs_state,
                     host_online,
                     page_data,
                     remote: remote_state,
@@ -1051,21 +1054,28 @@ pub fn App() -> impl IntoElement {
                         .child(scroll().flex_1().child(view().gap_2().child(rows))).into_element();
                 }
                 if page.get() == "workflows" {
-                    let (host_online, raw_runs, raw_run_detail) = snapshot.with(|state| {
-                        (
-                            state.online,
-                            state
-                                .page_data
-                                .get("workflowRuns")
-                                .cloned()
-                                .unwrap_or_default(),
-                            state
-                                .page_data
-                                .get("workflowRun")
-                                .cloned()
-                                .unwrap_or_default(),
-                        )
-                    });
+                    let (host_online, raw_runs, raw_run_detail, raw_wf_detail, raw_wf_versions) =
+                        snapshot.with(|state| {
+                            (
+                                state.online,
+                                state
+                                    .page_data
+                                    .get("workflowRuns")
+                                    .cloned()
+                                    .unwrap_or_default(),
+                                state
+                                    .page_data
+                                    .get("workflowRun")
+                                    .cloned()
+                                    .unwrap_or_default(),
+                                state.page_data.get("workflow").cloned().unwrap_or_default(),
+                                state
+                                    .page_data
+                                    .get("workflowVersions")
+                                    .cloned()
+                                    .unwrap_or_default(),
+                            )
+                        });
                     let raw = page_data();
                     let value = serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null);
                     let workflow_list = workflow_rows(&value);
@@ -1110,9 +1120,19 @@ pub fn App() -> impl IntoElement {
                                 })
                                 .on_press({
                                     let rt_runs = runtime.clone();
+                                    let id_detail = id.clone();
+                                    let id_versions = id.clone();
                                     move || {
                                         selected_workflow_id.set(id.clone());
                                         selected_workflow_title.set(title_for_select.clone());
+                                        rt_runs.load_page(
+                                            "workflow",
+                                            json!({"id": id_detail, "reveal": false}),
+                                        );
+                                        rt_runs.load_page(
+                                            "workflowVersions",
+                                            json!({"id": id_versions}),
+                                        );
                                         rt_runs.load_page(
                                             "workflowRuns",
                                             json!({"id": id_runs, "limit": 20}),
@@ -1232,6 +1252,25 @@ pub fn App() -> impl IntoElement {
                             .and_then(|v| v["run"]["status"].as_str())
                             .unwrap_or("")
                             .to_owned();
+                        let wf_detail_parsed = serde_json::from_str::<Value>(&raw_wf_detail).ok();
+                        let wf_nodes = wf_detail_parsed
+                            .as_ref()
+                            .and_then(|v| v["workflow"]["graph"]["nodes"].as_array().cloned())
+                            .unwrap_or_default();
+                        let wf_edges = wf_detail_parsed
+                            .as_ref()
+                            .and_then(|v| v["workflow"]["graph"]["edges"].as_array().cloned())
+                            .unwrap_or_default();
+                        let wf_versions_parsed =
+                            serde_json::from_str::<Value>(&raw_wf_versions).ok();
+                        let wf_versions = wf_versions_parsed
+                            .as_ref()
+                            .and_then(|v| v["versions"].as_array().cloned())
+                            .unwrap_or_default();
+                        let wf_id_topo = wf.id.clone();
+                        let wf_id_ver = wf.id.clone();
+                        let rt_topo = page_runtime.clone();
+                        let rt_ver = page_runtime.clone();
                         scroll()
                             .flex_1()
                             .p_5()
@@ -1462,10 +1501,129 @@ pub fn App() -> impl IntoElement {
                                                     .into_element()
                                             }),
                                     )
+                                    .child(
+                                        view()
+                                            .p_4()
+                                            .rounded(px(14.0))
+                                            .border_1()
+                                            .border_color(rgb(0xe7e5df))
+                                            .bg(rgb(0xffffff))
+                                            .gap_2()
+                                            .child(
+                                                view()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .child(
+                                                        text(format!(
+                                                            "节点拓扑只读视图（{} 节点 / {} 连线）",
+                                                            wf_nodes.len(),
+                                                            wf_edges.len()
+                                                        ))
+                                                        .text_sm()
+                                                        .font_weight(FontWeight::SEMIBOLD),
+                                                    )
+                                                    .child(guarded_action_button(
+                                                        "加载拓扑与版本",
+                                                        "加载 workflow 与 workflowVersions",
+                                                        host_online,
+                                                        "Host 未连接；连接后可读取工作流拓扑。",
+                                                        move || {
+                                                            rt_topo.load_page(
+                                                                "workflow",
+                                                                json!({"id": wf_id_topo, "reveal": false}),
+                                                            );
+                                                            rt_ver.load_page(
+                                                                "workflowVersions",
+                                                                json!({"id": wf_id_ver}),
+                                                            );
+                                                        },
+                                                    )),
+                                            )
+                                            .child(if wf_nodes.is_empty() {
+                                                text("尚未加载节点拓扑或当前工作流无节点。")
+                                                    .text_xs()
+                                                    .text_color(move || theme().muted_foreground)
+                                                    .into_element()
+                                            } else {
+                                                view()
+                                                    .gap_1()
+                                                    .children(wf_nodes.into_iter().map(|node| {
+                                                        let nid = node["id"]
+                                                            .as_str()
+                                                            .unwrap_or("node")
+                                                            .to_owned();
+                                                        let kind = node["kind"]
+                                                            .as_str()
+                                                            .unwrap_or("step")
+                                                            .to_owned();
+                                                        let title = node["title"]
+                                                            .as_str()
+                                                            .unwrap_or(&nid)
+                                                            .to_owned();
+                                                        let outgoing = wf_edges
+                                                            .iter()
+                                                            .filter(|e| e["from"].as_str() == Some(nid.as_str()))
+                                                            .filter_map(|e| e["to"].as_str())
+                                                            .collect::<Vec<_>>()
+                                                            .join(" -> ");
+                                                        let line = if outgoing.is_empty() {
+                                                            format!("[{kind}] {title} ({nid})")
+                                                        } else {
+                                                            format!(
+                                                                "[{kind}] {title} ({nid})  ──▶  {outgoing}"
+                                                            )
+                                                        };
+                                                        view()
+                                                            .p_2()
+                                                            .rounded(px(8.0))
+                                                            .bg(rgb(0xf5f4f1))
+                                                            .child(text(line).text_xs())
+                                                    }))
+                                                    .into_element()
+                                            })
+                                            .child(if wf_versions.is_empty() {
+                                                view().into_element()
+                                            } else {
+                                                view()
+                                                    .pt_2()
+                                                    .gap_1()
+                                                    .child(
+                                                        text(format!(
+                                                            "版本历史（{}）",
+                                                            wf_versions.len()
+                                                        ))
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::SEMIBOLD),
+                                                    )
+                                                    .children(wf_versions.into_iter().take(8).map(
+                                                        |ver| {
+                                                            let vid = ver["id"]
+                                                                .as_str()
+                                                                .unwrap_or_default()
+                                                                .to_owned();
+                                                            let rev = ver["revision"]
+                                                                .as_i64()
+                                                                .unwrap_or(0);
+                                                            view()
+                                                                .p_2()
+                                                                .rounded(px(8.0))
+                                                                .bg(rgb(0xf5f4f1))
+                                                                .child(
+                                                                    text(format!(
+                                                                        "rev {rev} · {vid}"
+                                                                    ))
+                                                                    .text_xs(),
+                                                                )
+                                                        },
+                                                    ))
+                                                    .into_element()
+                                            }),
+                                    )
                                     .child(disabled_action_button(
                                         "打开节点画布编辑（尚未迁移）",
                                         "节点画布未迁移，暂不可编辑",
-                                        "WorkflowCanvas 图形编辑将在后续阶段接入。",
+                                        "WorkflowCanvas 图形拖拽编辑将在后续阶段接入。",
                                     )),
                             )
                             .into_element()
@@ -2545,6 +2703,7 @@ pub fn App() -> impl IntoElement {
                                                     host_online,
                                                     library_raw,
                                                     memory_raw,
+                                                    memory_file_raw,
                                                 ) = snapshot.with(|state| {
                                                     let bot = state
                                                         .selected_bot
@@ -2566,7 +2725,12 @@ pub fn App() -> impl IntoElement {
                                                         .get("memory")
                                                         .cloned()
                                                         .unwrap_or_default();
-                                                    (bot, state.online, lib, mem)
+                                                    let mem_file = state
+                                                        .page_data
+                                                        .get("memoryFile")
+                                                        .cloned()
+                                                        .unwrap_or_default();
+                                                    (bot, state.online, lib, mem, mem_file)
                                                 });
                                                 details_panel(DetailsPanelProps {
                                                     bot: selected_bot,
@@ -2574,6 +2738,7 @@ pub fn App() -> impl IntoElement {
                                                     tab: details_tab,
                                                     library_raw,
                                                     memory_raw,
+                                                    memory_file_raw,
                                                     runtime: sender.clone(),
                                                     on_close: Box::new(move || {
                                                         details_open.set(false);
@@ -2964,14 +3129,32 @@ fn render_message(message: Message, runtime: Runtime) -> impl IntoElement {
     } else if body_text.is_empty() {
         view().into_element()
     } else {
-        text_view()
-            .markdown(body_text.clone())
-            .selectable(true)
-            .links(nsh_base::text_view::TextViewLinks::Open)
-            .options(nsh_base::text_view::MarkdownOptions {
-                streaming,
-                ..Default::default()
-            })
+        let copy_text = body_text.clone();
+        let copy_done = signal(false);
+        view()
+            .gap_2()
+            .child(
+                text_view()
+                    .markdown(body_text.clone())
+                    .selectable(true)
+                    .links(nsh_base::text_view::TextViewLinks::Open)
+                    .options(nsh_base::text_view::MarkdownOptions {
+                        streaming,
+                        ..Default::default()
+                    }),
+            )
+            .child(view().flex_row().justify_end().child(action_button(
+                if copy_done.get() {
+                    "已复制"
+                } else {
+                    "复制文本"
+                },
+                "复制消息内容",
+                move || {
+                    copy_text_to_clipboard(&copy_text);
+                    copy_done.set(true);
+                },
+            )))
             .into_element()
     };
     let reactions_panel = view()
@@ -3019,6 +3202,24 @@ fn render_message(message: Message, runtime: Runtime) -> impl IntoElement {
                 .child(reactions_panel),
         )
         .into_element()
+}
+
+fn copy_text_to_clipboard(content: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        if let Ok(mut child) = Command::new("pbcopy").stdin(Stdio::piped()).spawn() {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(content.as_bytes());
+            }
+            let _ = child.wait();
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = content;
+    }
 }
 
 fn permission_option_label(option: &Value) -> String {

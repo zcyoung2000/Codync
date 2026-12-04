@@ -85,7 +85,12 @@ test("computers, network, settings, details panel and account popover render mig
   expect(texts).toContain("Personal");
   expect(texts).toContain("This Mac");
   expect(texts).toContain("General");
-  expect(app.enabled("label:通用偏好设置暂不可修改")).toBe(false);
+  expect(texts).toContain("外观与偏好（本地持久化）");
+  expect(texts).toContain("13 px");
+  await app.press("label:增大对话字号");
+  expect(app.texts()).toContain("14 px");
+  await app.press("label:切换外观主题");
+  expect(app.texts()).toContain("浅色（Light）");
 
   await app.press("label:设置:Voice chat");
   expect(app.texts()).toContain("语音引擎与密钥");
