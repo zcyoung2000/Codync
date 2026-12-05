@@ -7,6 +7,10 @@ mod pages;
 mod remote_actions;
 pub mod remote_chat;
 mod remote_chat_ui;
+pub mod remote_conversation;
+#[cfg(test)]
+mod remote_conversation_tests;
+mod remote_conversation_ui;
 #[cfg(test)]
 mod remote_feature_tests;
 #[cfg(debug_assertions)]

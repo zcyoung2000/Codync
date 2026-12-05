@@ -54,7 +54,7 @@ def agent():
         emit({'jsonrpc': '2.0', 'method': 'session/update', 'params': {'sessionId': session['id'],
               'update': {'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': text}}}})
 
-    def chat(text):
+    def chat(text, tool="send_message", arguments=None):
         server = next(s for s in session['servers'] if s['name'] == 'chat')
         env = os.environ.copy()
         values = server.get('env', [])
@@ -72,14 +72,27 @@ def agent():
                     answer = json.loads(line)
                     if answer.get('id') == ident:
                         if 'error' in answer or answer.get('result', {}).get('isError'):
+                            detail=json.dumps(answer.get('error', answer.get('result', {}))).lower()
+                            reason=next((r for r in ('no such file','not found','unknown tool','permission','timed out','not connected') if r in detail),'other')
+                            for k,v in env.items():
+                                if len(v)>=4 and any(w in k.lower() for w in ('token','secret','key','auth','grant')):
+                                    detail=detail.replace(v.lower(), '<redacted>')
+                            for arg in server.get('args', []):
+                                if len(arg)>=8:detail=detail.replace(arg.lower(), '<argument>')
+                            detail=re.sub(r'https?://[^\s"<>]+', '<url>', detail)
+                            detail=re.sub(r'[a-z0-9_+/=.-]{32,}', '<opaque>', detail)
+                            record('chat-tool-rejected', tool=tool, reason=reason, detail=detail[:400])
                             raise RuntimeError('chat MCP rejected fixture message')
                         return answer.get('result')
             request(1, 'initialize', {'protocolVersion': '2024-11-05', 'capabilities': {},
                                       'clientInfo': {'name': 'NSH controlled QA', 'version': '1'}})
             process.stdin.write(json.dumps({'jsonrpc': '2.0', 'method': 'notifications/initialized'}) + '\n')
             process.stdin.flush()
-            request(2, 'tools/call', {'name': 'send_message', 'arguments': {'text': text}})
-            record('chat-delivered', text=text)
+            if tool == 'send_file':
+                listing=request(2, 'tools/list', {})
+                record('chat-file-tools', names=[t.get('name') for t in listing.get('tools', [])], schema=[{'properties': list(t.get('inputSchema', {}).get('properties', {})), 'required': t.get('inputSchema', {}).get('required', [])} for t in listing.get('tools', []) if t.get('name') == 'send_file'])
+            request(3, 'tools/call', {'name': tool, 'arguments': arguments if arguments is not None else {'text': text}})
+            record('chat-delivered', text=text, tool=tool)
         finally:
             process.terminate()
             try:
@@ -108,6 +121,21 @@ def agent():
             markers = re.findall(r'NSH_(?:LONG|QUEUED|APPROVE|DENY|MODEL|REMOTE)[A-Z0-9_]*', text)
             marker = markers[-1] if markers else 'NSH_MODEL'
             record('prompt', marker=marker, model=session['model'], thinking=session['thinking'])
+            if marker == 'NSH_REMOTE_REPLY_QUOTED':
+                record('reply-note', verified='this replies to this part of' in text and 'feature snippet' in text)
+            if marker == 'NSH_REMOTE_SHARED_FILES':
+                for name in ('qa-image.png', 'qa-payload.bin'):
+                    source=Path(session.get('cwd', '')) / name
+                    fixture_home=Path(os.environ.get('NSH_QA_FEATURE_HOME', ''))
+                    if not fixture_home.is_absolute() or fixture_home.parent != ROOT / '.nsh/validation-native' or not source.is_absolute() or not source.resolve().is_relative_to(fixture_home):
+                        raise RuntimeError('shared-file fixture must use its own isolated ACP session cwd')
+                    # The Host chooses session cwd; stage only our generated fixture bytes there.
+                    if source != fixture_home / name:
+                        source.write_bytes((fixture_home / name).read_bytes())
+                    record('shared-fixture-input', exists=source.is_file())
+                    chat(name, tool='send_file', arguments={'path': str(source), 'name': 'agent-' + name})
+                emit({'jsonrpc': '2.0', 'id': ident, 'result': {'stopReason': 'end_turn'}})
+                return
             for index in range(24 if marker.startswith('NSH_LONG') else 2):
                 if cancel.wait(0.5):
                     record('cancelled', marker=marker)
@@ -157,6 +185,7 @@ def agent():
                       'agentInfo': {'name': 'controlled-qa-fixture', 'version': '1'}}
         elif method == 'session/new':
             session['servers'] = params.get('mcpServers', [])
+            session['cwd'] = params.get('cwd', '')
             result = {'sessionId': session['id'], 'models': {'currentModelId': session['model'],
                       'availableModels': [{'modelId': 'qa-small', 'name': 'QA Small'}, {'modelId': 'qa-large', 'name': 'QA Large'}]},
                       'configOptions': options()}

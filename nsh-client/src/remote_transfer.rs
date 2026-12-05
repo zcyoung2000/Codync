@@ -79,6 +79,7 @@ pub struct Incoming {
     pub name: String,
     pub bytes: Arc<Vec<u8>>,
     pub total: Option<usize>,
+    pub expected: Option<crate::remote_conversation::SharedFile>,
     pub complete: bool,
     pub failed: bool,
 }
@@ -88,6 +89,7 @@ impl Incoming {
             name: safe_name(name),
             bytes: Arc::new(Vec::new()),
             total: None,
+            expected: None,
             complete: false,
             failed: false,
         }
@@ -104,6 +106,7 @@ impl Incoming {
             || offset != self.bytes.len()
             || size > MAX_FILE
             || self.total.is_some_and(|n| n != size)
+            || self.expected.as_ref().is_some_and(|f| f.size != size)
             || data.len() > 4 * CHUNK / 3 + 8
         {
             self.failed = true;
@@ -118,9 +121,24 @@ impl Incoming {
             self.failed = true;
             return Err(fail());
         }
+        if self.expected.is_some() && bytes.len() != CHUNK.min(size.saturating_sub(offset)) {
+            self.failed = true;
+            return Err(fail());
+        }
         self.total = Some(size);
         Arc::make_mut(&mut self.bytes).extend(bytes);
         self.complete = self.bytes.len() == size;
+        if self.complete
+            && let Some(file) = &self.expected
+        {
+            use sha2::{Digest as _, Sha256};
+            if format!("{:x}", Sha256::digest(self.bytes.as_slice())) != file.sha256 {
+                self.failed = true;
+                self.complete = false;
+                self.bytes = Arc::new(Vec::new());
+                return Err("Agent 文件 SHA-256 不匹配");
+            }
+        }
         Ok(self.complete)
     }
     pub fn image_data_url(&self) -> Option<String> {

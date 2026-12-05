@@ -9,6 +9,7 @@ test("remote conversation is reachable and refuses disconnected sends",async()=>
   await app.press("打开远程对话");
   await app.waitUntil(()=>app.texts().includes("未连接；请先在 Cloud / Relay 选择电脑"),{timeout:5000});
   expect(app.texts()).toContain("未连接；请先在 Cloud / Relay 选择电脑");
+  expect(app.shows("label:远程引用选段")).toBe(false);
   expect(app.shows("label:远程模型 ID")).toBe(false);
   expect(app.shows("label:远程 Thinking 选项 JSON")).toBe(false);
   await app.type("label:远程消息输入","OFFLINE_MUST_NOT_SEND");

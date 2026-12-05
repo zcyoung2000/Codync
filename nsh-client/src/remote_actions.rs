@@ -15,7 +15,10 @@ impl Call {
             | Self::ReadUpload { bot, .. }
             | Self::Models { bot, .. }
             | Self::Patch { bot, .. }
-            | Self::Permission { bot, .. } => Some(bot),
+            | Self::Permission { bot, .. }
+            | Self::React { bot, .. }
+            | Self::Queue { bot, .. }
+            | Self::ReadShared { bot, .. } => Some(bot),
         }
     }
     pub fn key(&self) -> String {
@@ -30,6 +33,11 @@ impl Call {
             Self::Models { bot, .. } => format!("models:{bot}"),
             Self::Patch { bot, .. } => format!("patch:{bot}"),
             Self::Permission { entry, .. } => format!("permission:{entry}"),
+            Self::React { entry, .. } => format!("react:{entry}"),
+            Self::Queue { entry, .. } => format!("queue:{entry}"),
+            Self::ReadShared {
+                bot, entry, file, ..
+            } => format!("shared:{bot}:{entry}:{}", file.id),
         }
     }
 }
@@ -78,10 +86,13 @@ impl RemoteChat {
             return false;
         }
         match call {
-            Call::SendFiles { files, text, .. } => {
+            Call::SendFiles {
+                files, text, reply, ..
+            } => {
                 self.selected.as_deref() == Some(bot)
                     && !self.sending()
                     && (!text.trim().is_empty() || !files.is_empty())
+                    && reply.as_ref().is_none_or(|q| self.reply_valid(bot, q))
                     && files.iter().all(|id| {
                         self.transfers.outgoing.get(bot).is_some_and(|fs| {
                             fs.iter().any(|f| &f.id == id && f.complete && !f.uncertain)
@@ -137,7 +148,7 @@ impl RemoteChat {
                             .any(|a| a["id"] == *v && a["installed"] == true)
                     })
             }
-            _ => false,
+            _ => self.conversation_allowed(call),
         }
     }
     pub fn add_file(&mut self, bot: &str, file: Outgoing) -> bool {
@@ -199,7 +210,13 @@ impl RemoteChat {
         });
     }
     pub fn prepare_send(&self, bot: &str, text: String) -> Option<Call> {
-        if !self.can_send() {
+        if !self.can_send()
+            || self.selected.as_deref() != Some(bot)
+            || self
+                .replies
+                .get(bot)
+                .is_some_and(|q| !self.reply_valid(bot, q))
+        {
             return None;
         }
         let fs = self
@@ -215,7 +232,7 @@ impl RemoteChat {
             return None;
         }
         if !self.feature_contract() {
-            return if fs.is_empty() {
+            return if fs.is_empty() && !self.replies.contains_key(bot) {
                 Some(Call::Send {
                     bot: bot.into(),
                     text,
@@ -229,6 +246,7 @@ impl RemoteChat {
             text,
             files: fs.iter().map(|f| f.id.clone()).collect(),
             nonce: remote_transfer::fresh_id(),
+            reply: self.replies.get(bot).cloned(),
         })
     }
     pub fn download(&mut self, bot: &str, id: &str, name: &str) {
@@ -280,8 +298,15 @@ impl RemoteChat {
                 self.catalogs.clear();
             }
             Call::SendFiles {
-                bot, text, files, ..
+                bot,
+                text,
+                files,
+                reply,
+                ..
             } => {
+                if self.replies.get(&bot) == reply.as_ref() {
+                    self.replies.remove(&bot);
+                }
                 if let Some(fs) = self.transfers.outgoing.get_mut(&bot) {
                     fs.retain(|f| !files.contains(&f.id));
                 }
@@ -383,7 +408,7 @@ impl RemoteChat {
                 self.answered.insert(entry);
                 self.notice = "审批已提交；等待远程请求卡更新，不会重复提交。".into();
             }
-            _ => (),
+            other => self.complete_conversation(other, value),
         }
         None
     }

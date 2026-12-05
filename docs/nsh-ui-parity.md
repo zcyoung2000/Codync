@@ -1,5 +1,7 @@
 # Codync NSH UI 对照与全功能迁移工作单
 
+最新增量：[远程回复、反应、Agent 文件与队列](nsh-remote-conversation-validation.md)。原生菜单/输入/文件卡/队列已接真实隔离 Host 加密协议，保留真实状态和防重复门控；fixture 不是 Clerk/iPhone 或真实模型。截图是进程内 native render，宽留白、简化 roster/气泡与部分原生系统交互仍有缺口；不把全绿测试当完整 UI 验收，不报相似度。
+
 > 状态：持续进行中。本批最高优先级是 Bot 管理与聊天的可用闭环，UI 与功能交错推进，不以外围模块扩展代替它。按用户最新方向，参考官方结构和信息层级、多用原生组件，不要求机械复制 Web 像素。下列全量清单保留为长期跟踪；“有页面入口”不等于通过验收，当前没有可报告的逐页相似度分数。
 >
 > 官方参考只读基线：`official-electron/`，desktop 2.56.0，commit `4e24cd9faf3fdf8fffb6799e88dbc61d128b535b`。检查页面时先读该基线源码，不修改 `official-electron/`；遵守项目既有协议所有权；本批保持 `nshm/` 只读，不迁移 Host 业务逻辑。格式验证只运行 `cargo fmt --all -- --check`，不执行 workspace 写入式格式化。

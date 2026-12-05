@@ -24,6 +24,23 @@ pub enum Call {
         text: String,
         files: Vec<String>,
         nonce: String,
+        reply: Option<crate::remote_conversation::ReplyDraft>,
+    },
+    React {
+        bot: String,
+        entry: String,
+        emoji: String,
+    },
+    Queue {
+        bot: String,
+        entry: String,
+        now: bool,
+    },
+    ReadShared {
+        bot: String,
+        entry: String,
+        file: crate::remote_conversation::SharedFile,
+        offset: usize,
     },
     Upload {
         bot: String,
@@ -66,9 +83,33 @@ impl Call {
                 text,
                 files,
                 nonce,
+                reply,
+            } => {
+                let mut body =
+                    json!({"botId":bot,"text":text,"attachments":files,"clientNonce":nonce});
+                if let Some(q) = reply {
+                    body["replyTo"] = json!(q.id);
+                    if let Some(part) = &q.part {
+                        body["replyPart"] = json!(part);
+                    }
+                }
+                Some(("send", body))
+            }
+            Self::React { entry, emoji, .. } => {
+                Some(("react", json!({"entryId":entry,"emoji":emoji})))
+            }
+            Self::Queue { bot, entry, now } => Some((
+                if *now { "steer" } else { "unqueue" },
+                json!({"botId":bot,"entryId":entry}),
+            )),
+            Self::ReadShared {
+                entry,
+                file,
+                offset,
+                ..
             } => Some((
-                "send",
-                json!({"botId":bot,"text":text,"attachments":files,"clientNonce":nonce}),
+                "readFile",
+                json!({"entryId":entry,"fileId":file.id,"offset":offset}),
             )),
             Self::Upload { bot, file, offset } => {
                 let (data, done) = file.chunk(*offset)?;
@@ -115,6 +156,7 @@ pub struct RemoteChat {
     pub bots: BTreeMap<String, Value>,
     pub entries: BTreeMap<String, Value>,
     pub drafts: BTreeMap<String, String>,
+    pub replies: BTreeMap<String, crate::remote_conversation::ReplyDraft>,
     pub notice: String,
     pub host_version: String,
     pub backends: Vec<Value>,
@@ -319,7 +361,7 @@ impl RemoteChat {
         }
         None
     }
-    fn put_entry(&mut self, entry: &Value) {
+    pub(crate) fn put_entry(&mut self, entry: &Value) {
         if entry["botId"]
             .as_str()
             .is_some_and(|id| self.deleted_bots.contains(id))
@@ -391,6 +433,7 @@ impl RemoteChat {
                     self.bots.remove(id);
                     self.entries.retain(|_, entry| entry["botId"] != id);
                     self.drafts.remove(id);
+                    self.replies.remove(id);
                     self.transfers.outgoing.remove(id);
                     self.transfers.incoming.retain(|(bot, _), _| bot != id);
                     self.catalogs.remove(id);
@@ -426,6 +469,7 @@ impl RemoteChat {
             .filter(|e| {
                 e["botId"].as_str() == self.selected.as_deref()
                     && e["data"]["removed"] != true
+                    && e["data"]["status"] != "queued"
                     && (e["kind"] == "user"
                         || e["kind"] == "notice"
                         || e["kind"] == "permission"

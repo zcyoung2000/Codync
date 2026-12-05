@@ -10,18 +10,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-pub(super) fn run(
-    host: &Host,
-    channel: Channel,
-    identity: DeviceIdentity,
-    bot_id: &str,
-    out: &Path,
-) -> bool {
-    let socket = host._home.path().join("f.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let home = host._home.path().to_owned();
+pub(super) fn prepare_files(home: &Path) {
     let image=Command::new("python3").args(["-c","import struct,zlib,sys; w,h=320,180; raw=b''.join(b'\\0'+bytes(sum(([x%256,y%256,150,255] for x in range(w)),[])) for y in range(h)); chunk=lambda k,d:struct.pack('>I',len(d))+k+d+struct.pack('>I',zlib.crc32(k+d)); open(sys.argv[1],'wb').write(b'\\x89PNG\\r\\n\\x1a\\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b''))"]).arg(home.join("qa-image.png")).status().unwrap();
     assert!(image.success());
     std::fs::write(
@@ -29,6 +18,21 @@ pub(super) fn run(
         (0..900_000).map(|i| (i % 251) as u8).collect::<Vec<_>>(),
     )
     .unwrap();
+}
+pub(super) fn run(
+    host: &Host,
+    channel: Channel,
+    identity: DeviceIdentity,
+    bot_id: &str,
+    out: &Path,
+    conversation: bool,
+) -> bool {
+    let socket = host._home.path().join("f.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let home = host._home.path().to_owned();
+    prepare_files(&home);
     let api = host.api.clone();
     let base = host.base.clone();
     let computer = host.computer.clone();
@@ -39,11 +43,12 @@ pub(super) fn run(
     ));
     let stats = evidence.clone();
     let server = std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(125);
+        let deadline = Instant::now() + Duration::from_secs(210);
         let mut channel = Some(channel);
         let mut generation = 0;
         let mut revoked = false;
         let mut lose_upload_ack = false;
+        let mut lose_reaction_ack = false;
         let mut unknown_upload = String::new();
         while !end.load(Ordering::Acquire) && Instant::now() < deadline {
             let (mut stream, _) = match listener.accept() {
@@ -132,6 +137,11 @@ pub(super) fn run(
                         channel = None;
                         response["notice"] = json!("隔离 peer 已由真实 Host 撤销。");
                     }
+                    "armReactionAckLoss" => {
+                        lose_reaction_ack = true;
+                        response["notice"] =
+                            json!("隔离故障注入已准备：下一反应在 Host 写入后丢弃回执。");
+                    }
                     "armUploadAckLoss" => {
                         lose_upload_ack = true;
                         response["notice"] =
@@ -157,6 +167,10 @@ pub(super) fn run(
                                 | "agentModels"
                                 | "updateBot"
                                 | "respondPermission"
+                                | "react"
+                                | "steer"
+                                | "unqueue"
+                                | "readFile"
                         ) {
                             response["ok"] = json!(false);
                         } else {
@@ -168,6 +182,32 @@ pub(super) fn run(
                                     let mut s = stats.lock().unwrap();
                                     let n = s["calls"][method].as_u64().unwrap_or(0);
                                     s["calls"][method] = json!(n + 1);
+                                    if method == "send"
+                                        && request["body"]["text"] == "NSH_REMOTE_REPLY_QUOTED"
+                                    {
+                                        s["canonicalReply"] = json!(
+                                            value["entry"]["data"]["replyTo"]["id"]
+                                                == request["body"]["replyTo"]
+                                                && value["entry"]["data"]["replyTo"]["part"]
+                                                    == true
+                                                && value["entry"]["data"]["replyTo"]["text"]
+                                                    == "feature snippet"
+                                        );
+                                    }
+                                    if method == "react" {
+                                        let on = value["entry"]["data"]["reactions"]
+                                            .as_array()
+                                            .is_some_and(|r| r.iter().any(|v| v == "👍"));
+                                        if on {
+                                            s["reactionToggleOn"] = json!(true);
+                                        } else {
+                                            s["reactionToggleOff"] = json!(true);
+                                        }
+                                    }
+                                    if method == "readFile" {
+                                        s["sharedReads"] =
+                                            json!(s["sharedReads"].as_u64().unwrap_or(0) + 1);
+                                    }
                                     if method == "upload" {
                                         s["uploads"] = json!(s["uploads"].as_u64().unwrap() + 1);
                                     }
@@ -198,6 +238,14 @@ pub(super) fn run(
                                             "隔离故障：Host 已写入，但上传回执丢失；未自动重放。"
                                         );
                                         channel = None;
+                                    } else if method == "react" && lose_reaction_ack {
+                                        lose_reaction_ack = false;
+                                        s["reactionAckLostAfterWrite"] = json!(true);
+                                        response["ok"] = json!(false);
+                                        response["notice"] = json!(
+                                            "隔离故障：Host 已写入反应，但回执丢失；禁止自动重试。"
+                                        );
+                                        channel = None;
                                     } else {
                                         response["value"] = value;
                                     }
@@ -210,8 +258,12 @@ pub(super) fn run(
                         }
                     }
                     "clientEvidence" => {
-                        stats.lock().unwrap()["clientDownloadBytesMatch"] =
-                            request["downloadBytesMatch"].clone();
+                        if let Some(v) = request.get("downloadBytesMatch") {
+                            stats.lock().unwrap()["clientDownloadBytesMatch"] = v.clone();
+                        }
+                        if let Some(v) = request.get("sharedDownloadBytesMatch") {
+                            stats.lock().unwrap()["clientSharedBytesMatch"] = v.clone();
+                        }
                     }
                     "poll" => (),
                     _ => {
@@ -222,7 +274,17 @@ pub(super) fn run(
                 if let Some(c) = channel.as_mut() {
                     for _ in 0..12 {
                         match c.poll(Duration::from_millis(20)) {
-                            Ok(Some(e)) => events.push(e),
+                            Ok(Some(e)) => {
+                                let row = &e["ev"]["entry"];
+                                if row["data"]["text"] == "NSH_QUEUED_REMOTE_REMOVE"
+                                    && row["data"]["removed"] == true
+                                {
+                                    let mut evidence = stats.lock().unwrap();
+                                    evidence["queueRemovedByHostSse"] = json!(true);
+                                    evidence["queueRemovedStatus"] = row["data"]["status"].clone();
+                                }
+                                events.push(e);
+                            }
                             Ok(None) => break,
                             Err(_) => {
                                 channel = None;
@@ -248,7 +310,11 @@ pub(super) fn run(
     let mut native = Command::new("nsh")
         .args([
             "test",
-            "nsh-client/RemoteFeatures.test.tsx",
+            if conversation {
+                "nsh-client/RemoteConversation.test.tsx"
+            } else {
+                "nsh-client/RemoteFeatures.test.tsx"
+            },
             "--target",
             "macos",
         ])
@@ -262,7 +328,7 @@ pub(super) fn run(
         .process_group(0)
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(150);
+    let deadline = Instant::now() + Duration::from_secs(230);
     let status = loop {
         if let Some(s) = native.try_wait().unwrap() {
             break s;
@@ -302,18 +368,65 @@ pub(super) fn run(
             .iter()
             .any(|e| e["data"]["text"] == "NSH_MODEL_OK model=qa-large thinking=high")
     );
-    report["success"] = json!(
+    let legacy_success = status.success()
+        && report["clientDownloadBytesMatch"] == true
+        && report["revocationClosedChannel"] == true
+        && report["reconnectAfterRevokeRejected"] == true
+        && report["unsentDraftNotReplayed"] == true
+        && report["effectiveModelAndThinking"] == true
+        && report["allowResolved"] == true
+        && report["denyResolved"] == true
+        && report["lostUploadAckAfterHostWrite"] == true
+        && report["unknownUploadSuccessfulWrites"] == 1;
+    let wire = std::fs::read_to_string(out.join("acp-wire.jsonl")).unwrap_or_default();
+    let records = wire
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect::<Vec<_>>();
+    report["withdrawnQueueNeverPrompted"] = json!(
+        !records
+            .iter()
+            .any(|r| r["event"] == "prompt" && r["marker"] == "NSH_QUEUED_REMOTE_REMOVE")
+    );
+    // history omits removed rows; use the canonical encrypted SSE tombstone.
+    report["queueRemovedByHost"] = json!(
+        (report["queueRemovedByHostSse"] == true && report["queueRemovedStatus"] == "cancelled")
+            || entries
+                .iter()
+                .any(|e| e["data"]["text"] == "NSH_QUEUED_REMOTE_REMOVE"
+                    && e["data"]["removed"] == true
+                    && e["data"]["status"] == "cancelled")
+    );
+    report["queueNowAnswered"] = json!(
+        entries
+            .iter()
+            .any(|e| e["kind"] == "agent" && e["data"]["text"] == "NSH_QUEUED_REMOTE_NOW_DONE")
+    );
+    report["agentReceivedQuoteNote"] = json!(
+        records
+            .iter()
+            .any(|r| r["event"] == "reply-note" && r["verified"] == true)
+    );
+    report["success"] = json!(if conversation {
         status.success()
-            && report["clientDownloadBytesMatch"] == true
+            && report["canonicalReply"] == true
+            && report["agentReceivedQuoteNote"] == true
+            && report["clientSharedBytesMatch"] == true
+            && report["reactionToggleOn"] == true
+            && report["reactionToggleOff"] == true
+            && report["reactionAckLostAfterWrite"] == true
+            && report["calls"]["react"] == 3
+            && report["calls"]["steer"] == 1
+            && report["calls"]["unqueue"] == 1
+            && report["queueRemovedByHost"] == true
+            && report["queueNowAnswered"] == true
+            && report["withdrawnQueueNeverPrompted"] == true
+            && report["unsentDraftNotReplayed"] == true
             && report["revocationClosedChannel"] == true
             && report["reconnectAfterRevokeRejected"] == true
-            && report["unsentDraftNotReplayed"] == true
-            && report["effectiveModelAndThinking"] == true
-            && report["allowResolved"] == true
-            && report["denyResolved"] == true
-            && report["lostUploadAckAfterHostWrite"] == true
-            && report["unknownUploadSuccessfulWrites"] == 1
-    );
+    } else {
+        legacy_success
+    });
     host.api.call("deleteBot", json!({"botId":bot_id})).unwrap();
     report["ownBotDeleted"] = json!(true);
     std::fs::write(

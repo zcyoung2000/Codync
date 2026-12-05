@@ -1,5 +1,7 @@
 # Bot / 聊天：本地交互、群聊路由与本批验证
 
+最新远程增量见 [回复/反应/Agent 文件/队列验收](nsh-remote-conversation-validation.md)：独立 Host 2.57.2、加密 Direct、同一 native surface 与确定 ACP；另回归前批附件/审批/模型。此页早期 Pi/本地群聊证据为历史，不能重复计为本批新通过。真实账号/Keychain/iPhone、生产 Relay、系统 picker/general clipboard 仍未验收。
+
 2026-12-04，接续已推送的 `b2cbf471`。本批新增下述修改；上批的单层工具栏、紧凑侧栏、按需菜单、80px 空稿 Composer 和比例图片布局继续保留。本记录替换当前检查结论，历史限流记录仍可在该提交及 `.nsh/validation-visual/delivery-report.json` 查阅。本批未恢复旧任务、另开源码工作线程或修改全局模型/账户/代理配置，未修改 `official-electron/`、`nshm/`。
 
 ## 版本与原版依据

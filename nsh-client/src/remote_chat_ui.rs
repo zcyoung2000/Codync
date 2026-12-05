@@ -309,11 +309,22 @@ fn permission(e: Value, state: Signal<RemoteChat>, dispatch: Dispatch) -> AnyEle
     }
     card.child(buttons).into_element()
 }
-fn file_card(bot: &str, file: &Value, state: Signal<RemoteChat>) -> AnyElement {
+fn file_card(
+    bot: &str,
+    file: &Value,
+    state: Signal<RemoteChat>,
+    shared_entry: Option<&str>,
+) -> AnyElement {
     let id = file["id"].as_str().unwrap_or_default().to_owned();
     let name = file["name"].as_str().unwrap_or("附件").to_owned();
-    let key = (bot.to_owned(), id.clone());
+    let cache_id = shared_entry.map_or_else(|| id.clone(), |e| format!("shared:{e}:{id}"));
+    let key = (bot.to_owned(), cache_id);
     let s = state.get();
+    let kind = if shared_entry.is_some() {
+        "Agent 文件"
+    } else {
+        "附件"
+    };
     let incoming = s.transfers.incoming.get(&key).cloned();
     let mut card = view()
         .gap_2()
@@ -329,6 +340,13 @@ fn file_card(bot: &str, file: &Value, state: Signal<RemoteChat>) -> AnyElement {
             .text_xs(),
         );
     if let Some(data) = incoming {
+        if let Some(entry) = shared_entry
+            && data.expected.as_ref() != s.shared_file(bot, entry, &id).as_ref()
+        {
+            return card
+                .child(text("Agent 文件元数据已变化；未预览/保存，请重新连接后核对。").text_xs())
+                .into_element();
+        }
         if data.failed {
             card = card.child(text("下载未完成；重连后可重新读取，不自动重试。"));
         } else if !data.complete {
@@ -355,19 +373,22 @@ fn file_card(bot: &str, file: &Value, state: Signal<RemoteChat>) -> AnyElement {
                     image(ImageSrc::from(url))
                         .w(px(w))
                         .h(px(h))
-                        .label(format!("远程附件内联预览:{id}")),
+                        .label(format!("远程{kind}内联预览:{id}")),
                 );
             } else if let Some(text) = data.text_preview() {
                 card = card.child(plain_view(text).max_h(px(160.0)));
             } else {
                 card = card.child(text("文件已接收；此格式不做内联预览。"));
             }
+            if data.expected.is_some() {
+                card = card.child(text("Agent 文件 SHA-256 已校验").text_xs());
+            }
             let epoch = s.epoch();
             let bytes = data.bytes.clone();
             let save_name = data.name.clone();
             card = card.child(crate::action_button(
                 "另存为…",
-                format!("保存远程附件:{name}"),
+                format!("保存远程{kind}:{name}"),
                 move || {
                     let bytes = bytes.clone();
                     let name = save_name.clone();
@@ -397,13 +418,30 @@ fn file_card(bot: &str, file: &Value, state: Signal<RemoteChat>) -> AnyElement {
     } else {
         let bot = bot.to_owned();
         let download_name = name.clone();
-        let enabled = s.available() && s.feature_contract();
+        let epoch = s.epoch();
+        let shared = shared_entry.map(str::to_owned);
+        let enabled = s.available()
+            && s.feature_contract()
+            && shared
+                .as_ref()
+                .is_none_or(|e| s.shared_file(&bot, e, &id).is_some());
         card = card.child(crate::guarded_action_button(
             "预览 / 下载",
-            format!("预览远程附件:{name}"),
+            format!("预览远程{kind}:{name}"),
             enabled,
             "先完成远程连接与同步；未知版本不猜测附件协议。",
-            move || state.update(|s| s.download(&bot, &id, &download_name)),
+            move || {
+                state.update(|s| {
+                    if s.epoch() != epoch {
+                        return;
+                    }
+                    if let Some(entry) = &shared {
+                        s.download_shared(&bot, entry, &id);
+                    } else {
+                        s.download(&bot, &id, &download_name);
+                    }
+                })
+            },
         ));
     }
     card.into_element()
@@ -414,6 +452,26 @@ pub(crate) fn surface(
     dispatch: Dispatch,
 ) -> impl IntoElement {
     let editing = signal(None::<(u64, String)>);
+    let quote_part = signal(String::new());
+    let quote_key = signal(None::<(u64, String, String, String)>);
+    effect(move || {
+        let s = state.get();
+        let key = s.selected.as_ref().and_then(|b| {
+            s.replies
+                .get(b)
+                .map(|q| (s.epoch(), b.clone(), q.id.clone(), q.generation.clone()))
+        });
+        if quote_key.get_untracked() != key {
+            quote_key.set(key);
+            quote_part.set(
+                s.selected
+                    .as_ref()
+                    .and_then(|b| s.replies.get(b))
+                    .and_then(|q| q.part.clone())
+                    .unwrap_or_default(),
+            );
+        }
+    });
     let message_scroll = element_ref();
     let follow = signal(true);
     let tail = signal((None::<String>, 0_i64));
@@ -504,6 +562,7 @@ pub(crate) fn surface(
                     .p_3()
                     .rounded(px(10.0))
                     .bg(if mine { rgb(0xe1e2e2) } else { rgb(0xf0f1f1) })
+                    .child(crate::remote_conversation_ui::quote_row(&e))
                     .child(
                         text_view()
                             .markdown(e["data"]["text"].as_str().unwrap_or_default().to_owned())
@@ -514,8 +573,22 @@ pub(crate) fn surface(
                         e["botId"].as_str().unwrap_or_default(),
                         file,
                         state,
+                        None,
                     ));
                 }
+                for file in e["data"]["files"].as_array().into_iter().flatten() {
+                    bubble = bubble.child(file_card(
+                        e["botId"].as_str().unwrap_or_default(),
+                        file,
+                        state,
+                        e["id"].as_str(),
+                    ));
+                }
+                bubble = bubble.child(crate::remote_conversation_ui::actions(
+                    &e,
+                    state,
+                    dispatch.clone(),
+                ));
                 view()
                     .flex_row()
                     .style_when(move || mine, |s| s.justify_end())
@@ -526,12 +599,13 @@ pub(crate) fn surface(
     );
     let send_dispatch = dispatch.clone();
     let stop_dispatch = dispatch.clone();
-    let older_dispatch = dispatch;
+    let older_dispatch = dispatch.clone();
+    let queue_dispatch = dispatch;
     view().flex_1().min_h(px(0.0)).flex_row()
  .child(view().w(px(220.0)).p_3().gap_2().bg(rgb(0xf5f6f6))
  .child(text("远程对话").font_weight(FontWeight::SEMIBOLD))
  .child(dynamic(move||text(state.with(|s|if s.connected{format!("{} · {}",s.name,if s.ready{"已同步"}else{"正在同步"})}else{"未连接；请先在 Cloud / Relay 选择电脑".into()})).text_sm()))
- .child(dynamic(move||text(state.with(|s|format!("Host {} · {}",s.host_version,if s.feature_contract(){"已核对附件/审批协议"}else{"扩展能力未验证，已禁用"}))).text_xs()))
+ .child(dynamic(move||text(state.with(|s|format!("Host {} · {}",s.host_version,if s.feature_contract(){"已核对消息/文件/审批协议"}else{"扩展能力未验证，已禁用"}))).text_xs()))
  .child(scroll().flex_1().child(view().gap_2().child(rows))))
  .child(view().flex_1().min_w(px(0.0)).min_h(px(0.0)).p_4().gap_2()
  .child(dynamic(move||text(current_config(&state.get())["name"].as_str().unwrap_or("选择已验证电脑上的 Bot").to_owned()).font_weight(FontWeight::SEMIBOLD)))
@@ -545,13 +619,15 @@ pub(crate) fn surface(
  )
  .child(scroll().flex_1().min_h(px(0.0)).label("远程消息列表").element_ref(&message_scroll).on_scroll(move|e:&nsh_core::element::ScrollEvent|follow.set(e.content_size.height.0-e.size.height.0-e.offset.y.0<72.0)).child(view().gap_2().child(messages)))
  .child(dynamic(move||text(state.with(|s|s.notice.clone())).text_xs()))
+ .child(dynamic(move||crate::remote_conversation_ui::queue(state,queue_dispatch.clone())))
+ .child(crate::remote_conversation_ui::composer(state,quote_part,quote_key))
  .child(dynamic(move||{let s=state.get();let bot=s.selected.clone().unwrap_or_default();let mut row=view().flex_row().flex_wrap().gap_2();for f in s.transfers.outgoing.get(&bot).into_iter().flatten(){let id=f.id.clone();let b=bot.clone();let id_retry=id.clone();let retry_bot=b.clone();row=row.child(view().gap_1().p_2().border_1().rounded(px(7.0)).child(text(format!("{} · {}",f.name,if f.uncertain{"未确认，需要重新上传".into()}else if f.complete{"上传完成".into()}else{format!("{} / {} bytes",f.confirmed,f.bytes.len())})).text_xs()).child(crate::action_button("移除",format!("移除远程附件:{}",f.name),move||state.update(|s|s.remove_file(&b,&id)))).child(crate::guarded_action_button("重新上传",format!("重新上传远程附件:{}",f.name),s.available()&&s.feature_contract()&&f.uncertain,"仅对已中断文件显式重新上传。",move||state.update(|s|s.retry_file(&retry_bot,&id_retry)))));}row.into_element()}))
  .child(input().label("远程消息输入").value(draft).multiline(true).placeholder("发送到当前远程电脑…").min_h(px(44.0)).max_h(px(100.0)).border_1().rounded(px(9.0)).px_3().py_2().on_change(move|v:&str|{draft.set(v.into());state.update(|s|{if let Some(id)=s.selected.clone(){s.drafts.insert(id,v.into());}});}))
  .child(dynamic(move||{let s=state.get();let send=send_dispatch.clone();let stop=stop_dispatch.clone();let older=older_dispatch.clone();let can_send=s.selected.as_ref().and_then(|b|s.prepare_send(b,draft.get())).is_some();let files=s.available()&&s.feature_contract()&&s.selected.is_some();view().flex_row().gap_2()
  .child(crate::guarded_action_button("添加附件…","添加远程附件",files,"连接和同步完成后可选附件；每个文件上限 20 MiB。",move||{let original=state.get_untracked();let epoch=original.epoch();let bot=original.selected.clone();spawn(async move{if let Ok(Some(paths))=pick_paths(OpenDialog::files().multiple(true).button_label("添加远程附件")).await{if state.get_untracked().epoch()!=epoch{return;}
  if let Some(bot)=bot{for path in paths{match crate::remote_transfer::Outgoing::from_path(&path){Ok(f)=>state.update(|s|{s.add_file(&bot,f);}),Err(e)=>state.update(|s|s.notice=e.into())}}}}});}))
- .child(crate::guarded_action_button("发送远程消息","发送远程消息",can_send,"尚未连接、附件未确认或消息正在提交。",move||{let s=state.get_untracked();if let Some(c)=s.selected.as_ref().and_then(|b|s.prepare_send(b,draft.get_untracked())){follow.set(true);send(c);}}))
+ .child(crate::guarded_action_button("发送远程消息","发送远程消息",can_send,"草稿为空、尚未连接、附件未确认或消息正在提交。",move||{let s=state.get_untracked();if let Some(c)=s.selected.as_ref().and_then(|b|s.prepare_send(b,draft.get_untracked())){follow.set(true);send(c);}}))
  .child(crate::guarded_action_button("停止","停止远程 Bot",s.selected.as_ref().is_some_and(|bot|s.allows(&Call::Stop{bot:bot.clone()})),"先连接并选择远程 Bot。",move||{if let Some(bot)=state.get_untracked().selected{stop(Call::Stop{bot});}}))
  .child(crate::guarded_action_button("更早消息","加载远程更早历史",s.selected.as_ref().is_some_and(|bot|s.available()&&s.history_before(bot).is_some()&&!s.has_pending_key(&format!("history:{bot}"))),"历史已读完、正在加载或连接不可用。",move||{let s=state.get_untracked();if let Some(bot)=s.selected.clone(){let Some(before)=s.history_before(&bot)else{return;};older(Call::History{bot,before});}})).into_element()}))
- .child(text("断线保留只读记录；附件上传/下载和审批不会自动重试。").text_xs()))
+ .child(text("断线保留只读记录；重连需重新选择引用。文件、反应和队列操作不会自动重试。").text_xs()))
 }

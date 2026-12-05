@@ -36,7 +36,7 @@ fn until(mut f: impl FnMut() -> bool) {
     }
 }
 impl Host {
-    fn start(root: &Path) -> Self {
+    fn start(root: &Path, out: &Path) -> Self {
         let home = tempfile::Builder::new()
             .prefix("f-")
             .tempdir_in(root.join(".nsh/validation-native"))
@@ -60,10 +60,8 @@ impl Host {
             .env("CODYNC_CLOUD", "off")
             .env("CODYNC_CLOUD_URL", "http://127.0.0.1:1")
             .env("NSH_QA_CONTROLLED", "1")
-            .env(
-                "NSH_QA_WIRE",
-                root.join(".nsh/validation-remote-features/acp-wire.jsonl"),
-            )
+            .env("NSH_QA_FEATURE_HOME", home.path())
+            .env("NSH_QA_WIRE", out.join("acp-wire.jsonl"))
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -133,9 +131,19 @@ fn main() {
         .parent()
         .unwrap()
         .to_owned();
-    let out = root.join(".nsh/validation-remote-features");
+    let conversation = std::env::args().any(|a| a == "--conversation");
+    let regression = std::env::args().any(|a| a == "--regression");
+    let mut out = root.join(if conversation {
+        ".nsh/validation-remote-conversation"
+    } else {
+        ".nsh/validation-remote-features"
+    });
+    if regression {
+        out = out.join("regression");
+    }
     std::fs::create_dir_all(&out).unwrap();
-    let mut host = Host::start(&root);
+    std::fs::write(out.join("acp-wire.jsonl"), b"").unwrap();
+    let mut host = Host::start(&root, &out);
     let (mut channel, _identity) = host.pair();
     let hello = rpc(&mut channel, "hello", json!({}));
     let mut evidence = json!({"hostVersion":hello["version"],"helloFlags":{},"helloKeys":hello.as_object().unwrap().keys().cloned().collect::<Vec<_>>(),"backends":hello["backends"].as_array().unwrap().iter().map(|b|json!({"id":b["id"],"name":b["name"],"installed":b["installed"],"signedIn":b["signedIn"]})).collect::<Vec<_>>()});
@@ -150,13 +158,74 @@ fn main() {
     );
     let bot=rpc(&mut channel,"createBot",json!({"name":"Remote feature QA","backend":"custom","command":command,"cwd":host._home.path()}))["bot"].clone();
     let id = bot["id"].as_str().unwrap().to_owned();
+    if std::env::args().any(|a| a == "--shared-probe") {
+        broker::prepare_files(host._home.path());
+        rpc(
+            &mut channel,
+            "send",
+            json!({"botId":id,"text":"NSH_REMOTE_SHARED_FILES"}),
+        );
+        let mut entries = Vec::new();
+        until(|| {
+            entries = host.api.call("history", json!({"botId":id})).unwrap()["entries"]
+                .as_array()
+                .unwrap()
+                .clone();
+            entries
+                .iter()
+                .filter(|e| e["data"]["files"].as_array().is_some_and(|f| !f.is_empty()))
+                .count()
+                == 2
+                || entries.iter().any(|e| {
+                    e["kind"] == "notice"
+                        && e["data"]["text"]
+                            .as_str()
+                            .is_some_and(|t| t.contains("failed"))
+                })
+        });
+        let mut reads = 0;
+        for e in &entries {
+            for f in e["data"]["files"].as_array().into_iter().flatten() {
+                let value = rpc(
+                    &mut channel,
+                    "readFile",
+                    json!({"entryId":e["id"],"fileId":f["id"],"offset":0}),
+                );
+                assert!(value["size"].as_u64().is_some());
+                reads += 1;
+            }
+        }
+        let success = reads == 2;
+        let mut report = json!({"realHost":true,"encrypted":true,"sharedEntries":reads,"success":success,"entryKinds":entries.iter().map(|e|e["kind"].clone()).collect::<Vec<_>>()});
+        host.api.call("deleteBot", json!({"botId":id})).unwrap();
+        let _ = host.child.kill();
+        report["ownHostStopped"] = json!(host.child.wait().is_ok());
+        std::fs::write(
+            out.join("shared-probe.json"),
+            serde_json::to_vec_pretty(&report).unwrap(),
+        )
+        .unwrap();
+        println!("{report}");
+        assert!(
+            success,
+            "isolated shared probe, see redacted ACP diagnostic"
+        );
+        return;
+    }
     if std::env::args().any(|a| a == "--native") {
         std::fs::write(
             out.join("host-capabilities.json"),
             serde_json::to_vec_pretty(&evidence).unwrap(),
         )
         .unwrap();
-        let success = broker::run(&host, channel, _identity, &id, &out);
+        let success = broker::run(
+            &host,
+            channel,
+            _identity,
+            &id,
+            &out,
+            conversation && !regression,
+        );
         let _ = host.child.kill();
         let stopped = host.child.wait().is_ok();
         drop(host);

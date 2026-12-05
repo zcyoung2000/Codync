@@ -222,6 +222,8 @@ pub(crate) fn surface_if_env() -> Option<AnyElement> {
     let reconnect = bridge.clone();
     let revoke = bridge.clone();
     let fault = bridge.clone();
+    let reaction_fault = bridge.clone();
+    let shared_receipt = bridge.clone();
     let receipt = bridge;
     Some(
         view()
@@ -274,6 +276,46 @@ pub(crate) fn surface_if_env() -> Option<AnyElement> {
                         "撤销隔离 peer",
                         "撤销隔离 peer",
                         move || revoke.control(json!({"op":"revoke"})),
+                    ))
+                    .child(crate::action_button(
+                        "注入反应回执丢失",
+                        "注入反应回执丢失",
+                        move || reaction_fault.control(json!({"op":"armReactionAckLoss"})),
+                    ))
+                    .child(crate::action_button(
+                        "核对 Agent 文件",
+                        "核对 Agent 文件",
+                        move || {
+                            let s = state.get_untracked();
+                            let ok = s.selected.as_ref().is_some_and(|b| {
+                                ["qa-image.png", "qa-payload.bin"].iter().all(|name| {
+                                    s.transfers.incoming.iter().any(|((bot, key), f)| {
+                                        bot == b
+                                            && key.starts_with("shared:")
+                                            && f.complete
+                                            && !f.failed
+                                            && f.expected.is_some()
+                                            && f.name == format!("agent-{name}")
+                                            && std::fs::read(
+                                                PathBuf::from(std::env::var_os("HOME").unwrap())
+                                                    .join(name),
+                                            )
+                                            .is_ok_and(|bytes| bytes == *f.bytes)
+                                    })
+                                })
+                            });
+                            evidence.set(
+                                if ok {
+                                    "Agent 文件客户端逐字节核对通过"
+                                } else {
+                                    "Agent 文件客户端尚未核对通过"
+                                }
+                                .into(),
+                            );
+                            shared_receipt.control(
+                                json!({"op":"clientEvidence","sharedDownloadBytesMatch":ok}),
+                            );
+                        },
                     ))
                     .child(crate::action_button(
                         "注入上传回执丢失",

@@ -1,6 +1,6 @@
 # NSH 远程账号与消息链路：2f6b2a1 批次验收
 
-后续附件、审批、运行设置及 native 加密整合见 [新批次记录](nsh-remote-features-validation.md)。本页保留上一批证据范围，不作为后续批次新通过项。
+后续附件、审批、运行设置见 [ff6f480 批次](nsh-remote-features-validation.md)，最新回复/反应/Agent 共享文件/队列见 [新批次记录](nsh-remote-conversation-validation.md)。本页保留历史证据范围，不作为后续批次新通过项。
 
 基线：`4c07bba49a097991f54db0cb327a3f5a241a28ae`，原目录 `nsh-rewrite` 分支。SDK 仍为锁定的 NSH 0.8.0，没有升级 SDK、改动全局模型/账户/代理或重启用户实例。官方只读源码 2.56.0；实际隔离 Host 为已安装的 2.57.2。下列协议兼容性来自实测，不以源码版本相近代替实测。
 
