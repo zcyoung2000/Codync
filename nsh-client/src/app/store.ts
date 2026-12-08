@@ -155,7 +155,7 @@ export function createStore(native: NativeSession) {
     if (!online()) return { id: "", outcome: "notSent", message: "Host 未连接，本次未提交。" };
     const queueAction = isWorkQueueMethod(method);
     if (expected && (sessionId !== expected.sessionId || generation() !== expected.generation || !sameValue(readContext(snapshot(), true), expected.context))) return { id: "", outcome: "notSent", message: "原任务选择代次已变化；本次未提交。" };
-    if (queueAction && (!string(body.botId) || !string(body.taskId) || body.botId !== botId())) return { id: "", outcome: "notSent", message: "任务或 Bot 目标已变化；本次未提交。" };
+    if (queueAction && (!string(body.botId) || !string(body.taskId))) return { id: "", outcome: "notSent", message: "任务或 Bot 目标未明确；本次未提交。" };
     const fence: SubmissionFence | undefined = queueAction ? { sessionId, generation: generation(), context: readContext(snapshot(), true) } : undefined;
     if (pendingScopes.has(scope)) return { id: "", outcome: "notSent", message: "该目标有操作仍在等待回执，本次未提交。" };
     const retained = mutationReceipts().find(receipt => receipt.scope === scope && receipt.outcome === "unknown");

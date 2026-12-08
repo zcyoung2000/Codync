@@ -5,7 +5,7 @@ import { array, object, string, type JsonObject } from "../contracts";
 
 export type WorkQueueContext = { config: JsonObject; task: JsonObject; work: JsonObject[] };
 export type WorkQueueTicket = { botId: string; taskId: string; sessionId: string; generation: string; context: JsonObject };
-type QueueStore = Pick<AppStore, "tick" | "snapshot" | "state" | "online" | "botId" | "selectionAction" | "threadOpenState" | "mutationReceipts" | "mutateWorkQueue" | "notify">;
+type QueueStore = Pick<AppStore, "tick" | "snapshot" | "state" | "online" | "selectionAction" | "threadOpenState" | "mutationReceipts" | "mutateWorkQueue" | "notify">;
 
 const live = (task: JsonObject) => task.status === "working" || task.status === "needsYou";
 const knownStatuses = new Set(["waiting", "working", "needsYou", "done", "failed", "stopped"]);
@@ -50,7 +50,7 @@ export function createWorkQueue(store: QueueStore) {
   const pending = signal(false);
   const notice = signal("");
   let alive = true;
-  const available = (botId: string) => alive && !pending() && store.online() && store.botId() === botId
+  const available = (botId: string) => alive && !pending() && store.online()
     && !store.selectionAction() && !store.threadOpenState()?.pending
     && !store.mutationReceipts().some(receipt => receipt.scope === mutationScope("stopWork", { botId }) && receipt.outcome === "unknown");
   const context = (botId: string, taskId: string) => workQueueContext(store.snapshot(), botId, taskId);

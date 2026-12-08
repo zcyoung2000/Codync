@@ -14,7 +14,7 @@ const tasks = (): JsonObject[] => [
 
 class QueueSession implements NativeSession {
   work = tasks();
-  selected = "bot";
+  selected: string | null = "bot";
   generation = "1";
   outcome = "succeeded";
   commands: JsonObject = {};
@@ -27,7 +27,8 @@ class QueueSession implements NativeSession {
   forgeGiver = false;
   sequence = 0;
   snapshot(): JsonObject { return { online: true, selectedBot: this.selected, selectedThread: null, historyGeneration: this.generation,
-    bots: [{ id: "bot", config: { maxThreads: 1, slowNearLimit: false, work: this.work } }] }; }
+    bots: [{ id: "bot", config: { maxThreads: 1, slowNearLimit: false, work: this.work } },
+      { id: "other", config: { work: [{ id: "other-task", status: "working" }] } }] }; }
   poll(): JsonObject {
     if (++this.pollCount === this.switchOnPoll) { this.selected = "other"; this.generation = "2"; }
     return copy({ contract: 1, sessionId: "queue", generation: this.generation, selecting: false, closed: false, commands: this.commands, snapshot: this.snapshot() });
@@ -169,4 +170,63 @@ test("stopWork never admits a missing or null taskId as a bulk stop", async () =
     }
     expect(native.calls).toEqual([]);
   } finally { store.close(); }
+});
+
+test("all five row actions use their explicit owner with another or no selected chat", async () => {
+  for (const selected of ["other", null]) {
+    for (const method of workQueueMethods) {
+      const native = new QueueSession(); native.selected = selected;
+      if (method === "workStartAnyway") native.work[1].wait = { kind: "usage" };
+      const store = createStore(native); const queue = createWorkQueue(store);
+      try {
+        const taskId = method === "stopWork" ? "live" : method === "workFirst" ? "last" : method === "retryWork" ? "failed" : "first";
+        const ticket = queue.capture(method, "bot", taskId)!;
+        expect(ticket.context.selectedBot).toBe(selected);
+        await queue.run(method, ticket, "Queue action", method === "workCutIn" ? "live" : undefined);
+        expect(native.calls.length).toBe(1);
+        expect(native.calls[0].method).toBe(method);
+        expect(native.calls[0].generation).toBe("1");
+        expect(object(native.calls[0].body)).toEqual({ botId: "bot", taskId, ...(method === "workCutIn" ? { insteadOf: "live" } : {}) });
+        expect(native.selected).toBe(selected);
+        expect(store.mutationReceipts()[0].scope).toBe('["bot","bot"]');
+        expect(store.mutationReceipts()[0].outcome).toBe("succeeded");
+        expect(native.acks).toEqual(["1"]);
+      } finally { queue.close(); store.close(); }
+    }
+  }
+});
+
+test("a different selected chat changing before dispatch still fences the original row request", async () => {
+  for (const switchAt of [1, 2, 3]) {
+    const native = new QueueSession(); native.selected = "other";
+    const store = createStore(native); const queue = createWorkQueue(store);
+    try {
+      const ticket = queue.capture("stopWork", "bot", "live")!;
+      native.switchOnPoll = native.pollCount + switchAt;
+      await queue.run("stopWork", ticket, "Stop");
+      expect(native.calls.length).toBe(0);
+      expect(native.acks).toEqual([]);
+    } finally { queue.close(); store.close(); }
+  }
+});
+
+test("cross-owner Unknown locks the target Bot without locking the unrelated selected Bot", async () => {
+  const native = new QueueSession(); native.selected = "other"; native.outcome = "unknown";
+  const store = createStore(native); const queue = createWorkQueue(store);
+  try {
+    await queue.run("stopWork", queue.capture("stopWork", "bot", "live")!, "Stop");
+    expect(store.mutationReceipts()[0].scope).toBe('["bot","bot"]');
+    expect(native.acks).toEqual([]);
+    native.outcome = "succeeded";
+    const result = await store.feature.mutate("stopWork", { botId: "other", taskId: "other-task" }, "Stop other");
+    expect(result.outcome).toBe("succeeded");
+    expect(native.calls.length).toBe(2);
+    expect(native.acks).toEqual(["2"]);
+    queue.close(); const restored = createWorkQueue(store);
+    try { expect(restored.can("retryWork", "bot", "failed")).toBe(false); }
+    finally { restored.close(); }
+    const retained = await store.feature.mutate("stopWork", { botId: "bot", taskId: "live" }, "Stop original");
+    expect(retained.outcome).toBe("unknown");
+    expect(native.calls.length).toBe(2);
+  } finally { queue.close(); store.close(); }
 });

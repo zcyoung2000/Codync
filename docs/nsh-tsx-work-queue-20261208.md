@@ -1,6 +1,6 @@
 # Work queue TSX adaptation
 
-This stage adapts the owner-supplied queue contract on integration baseline `784c84604d990f57a2ebaa5f5835ef21540f95ed`. The final native increment is not integrated here. No working Host queue feature or current binary compatibility is claimed.
+This stage adapts the owner-supplied queue contract on integration baseline `784c84604d990f57a2ebaa5f5835ef21540f95ed`. The frozen native commit `366a220851f2cc6c317ef931f9226b596f569709` is now integrated as `a99c237e84b4f2deea48569d0894d77101d590a1` and pushed. No working Host queue feature or current binary compatibility is claimed.
 
 ## Source mapping
 
@@ -12,7 +12,7 @@ This stage adapts the owner-supplied queue contract on integration baseline `784
 
 `work-queue.ts` reads the latest owner work list, refuses archived-only/missing/duplicate/truncated rows, applies eligibility, captures Session/generation/selection context and rechecks after confirmation. First requires a non-first waiting task. Start anyway requires usage waiting and a boolean slowNearLimit capability. Cut in requires the first waiting task, no after/usage hold, full seats, and an eligible explicit giver. Retry requires failed/stopped and a non-request source. At the existing 200-row projection limit, order-dependent First/Cut in stay conservative until the final native completeness contract is reviewed; missing wait data does not invent an eligible Cut in.
 
-ThreadActions now provides five queue controls, Stop confirmation and a live giver chooser. Actions keep the selected-owner restriction of the existing feature seam. There is no automatic Bot selection, optimistic task-state change, retry or polling for completion. No current-chat stop substitution is used.
+ThreadActions now provides five queue controls, Stop confirmation and a live giver chooser. These five row actions use the explicit roster owner even when another Bot/thread is selected or no chat is selected. The captured selection remains a context fence, not the target. Other action/read selection rules are unchanged. There is no automatic Bot selection, optimistic task-state change, retry or polling for completion. No current-chat stop substitution is used.
 
 `protocol.ts` maps all five methods to `JSON.stringify(['bot',botId])` and retains `insteadOf` in receipt targets. Store uses `command('api',{generation,method,body,label})`, a pre-admission identity fence, and the original generation after admission even if a synchronous poll has changed selection. This capture change is limited to fenced queue submissions; existing selection-command generation behavior stays intact.
 
@@ -20,6 +20,6 @@ Terminal results must match Session/request/generation/context/method/scope/targ
 
 ## Pending dependency and verification
 
-The owner must deliver the five native methods, final-send authorization, exact terminal envelope, conservative retry HTTP classification, and projected wait/seat/origin/startedAt/source.id. The old integrated native schema does not accept these new actions; an explicit admission refusal remains notSent. No active owner implementation or native file was copied or edited.
+Independently checked the frozen patch SHA-256 `57a2c7ce44ea700311010bdd32d4e1b9ee9a620e78713f8f12d55cd69ad3791f`, manifest SHA, exact parent/tree, all 71 native/build baseline inputs and all seven output hashes; the owner tree was clean. Applied only the exact commit by cherry-pick, without merging its branch or modifying the owner tree. Native source now supplies the methods, final-send authorization and projection. Its HTTP400/409 classification is Unknown for stopWork/workCutIn/retryWork, not just retryWork. The generated binding/current binary and runtime behavior remain unverified. `workTruncated` is now supplied; the preparatory TSX 200-row cutoff remains conservative, including at exactly 200 rows.
 
-Nine structural cases are authored in `nsh-client/tests/work-queue/Queue.test.ts`: protocol identity, eligibility, giver constraints, invalid projections, confirmation/dispatch races, late acceptance, Unknown/ambiguous admission, giver mismatch and non-bulk Stop. The manifest has no native dependencies, but these cases were **not run**. All compiler/test/fmt/Host/Remote/screenshot breakers remain in force. Only source inspection and Git whitespace/diff review were performed. No visual or end-to-end acceptance is claimed; Remote remains disabled.
+Twelve structural cases are authored in `nsh-client/tests/work-queue/Queue.test.ts`: the original nine plus explicit-owner dispatch for all five actions with another/no selection, selection changes at three pre-dispatch boundaries, and cross-owner Unknown lock isolation. All twelve are **unexecuted**, as are the eleven delivered native tests. The manifest has no native dependencies, but no test command was attempted. All compiler/test/fmt/Host/Remote/screenshot breakers remain in force. Only source inspection, delivery hash checks and Git whitespace/diff review were performed. No visual or end-to-end acceptance is claimed; Remote remains disabled.
