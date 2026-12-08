@@ -11,7 +11,8 @@ export function ComputersPage(props: { store: AppStore }) {
       <Card title="This Mac">
         <Text class="text-sm text-foreground">{props.store.online() ? "已连接" : string(props.store.snapshot().hostStatus, "尚未连接本机 Host")}</Text>
         <If when={props.store.snapshot().hostVersion}><Text class="text-sm text-muted-foreground">Host {string(props.store.snapshot().hostVersion)}</Text></If>
-        <View class="flex-row gap-2"><If when={props.store.state().connected !== true} else={<Button label="刷新连接" onPress={() => void props.store.refresh()} />}><Button label="连接本机 Host" variant="primary" onPress={() => void props.store.connect()} /></If></View>
+        <If when={props.store.fault()}><Text role="alert" class="text-sm text-destructive">{props.store.fault()}</Text></If>
+        <View class="flex-row gap-2"><If when={props.store.state().connected !== true} else={<Button label={props.store.connectionAction() === "refresh" ? "正在刷新…" : "刷新连接"} busy={props.store.connectionAction() === "refresh"} disabled={!!props.store.connectionAction()} onPress={() => void props.store.refresh()} />}><Button label={props.store.connectionAction() === "connect" ? "正在连接…" : "连接本机 Host"} variant="primary" busy={props.store.connectionAction() === "connect"} disabled={!!props.store.connectionAction()} onPress={() => void props.store.connect()} /></If></View>
         <Text class="text-sm text-muted-foreground">连接使用本机已有的 Host 配置，连接状态由本机服务确认。</Text>
       </Card>
       <Card title="Over SSH"><Text class="text-sm text-muted-foreground">SSH 电脑管理尚未接入当前原生会话模块。</Text><Button label="远程连接与账户" onPress={() => props.store.page.set("remote")} /></Card>

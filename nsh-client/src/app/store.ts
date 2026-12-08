@@ -26,6 +26,7 @@ export function createStore(native: NativeSession) {
   const roster = signal<JsonObject[]>([], { equals: (left, right) => JSON.stringify(left) === JSON.stringify(right) });
   const notice = signal("");
   const fault = signal("");
+  const connectionAction = signal<"connect" | "refresh" | null>(null);
   const mutationReceipts = signal<MutationResult[]>([]);
   const page = signal<AppPage>("bots");
   const chatSession = new ChatSession();
@@ -281,12 +282,19 @@ export function createStore(native: NativeSession) {
     native.close();
   };
   start();
+  const runConnectionAction = async (action: "connect" | "refresh") => {
+    if (connectionAction() !== null) return;
+    connectionAction.set(action);
+    try { await command(action); }
+    catch (error) { notify(String(error)); }
+    finally { connectionAction.set(null); }
+  };
   return {
-    state: () => state(), snapshot, bots, bot, botId, generation, identity, online, notice: () => notice(), notify, fault: () => fault(), mutationReceipts: () => mutationReceipts(),
+    state: () => state(), snapshot, bots, bot, botId, generation, identity, online, notice: () => notice(), notify, fault: () => fault(), connectionAction: () => connectionAction(), mutationReceipts: () => mutationReceipts(),
     feature, command, submit, complete, acknowledge, wait, tick, close, page, chatSession, startThread,
     preparedChat: typeof native.uploadChunk === "function", uploadChunk,
-    connect: () => command("connect").catch(error => { notify(String(error)); }),
-    refresh: () => command("refresh").catch(error => { notify(String(error)); }),
+    connect: () => runConnectionAction("connect"),
+    refresh: () => runConnectionAction("refresh"),
     select: (selected: string) => command("select", { botId: selected }).catch(error => { notify(String(error)); }),
     bindMutations: (adapter: DomainMutation) => { domainMutation = adapter; },
   };
