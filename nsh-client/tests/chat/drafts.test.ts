@@ -5,10 +5,13 @@ import { harness, sendReceipt, targetA, targetB, threadOne } from "./harness";
 test("saved drafts retain independent main and thread lanes", () => {
   const session = new ChatSession();
   session.edit(targetA, { text: "A 草稿", reply: { id: "entry-a", author: "bot-a", text: "引用" } });
+  session.edit(targetA, { files: [{ id: "session-upload-a", name: "proposal.txt", size: 12, type: "text/plain" }] });
   session.edit(threadOne, { text: "线程草稿" });
   const restored = new ChatSession();
   restored.restoreDrafts(JSON.parse(JSON.stringify(session.savedDrafts())));
   expect(restored.draft(targetA).text).toBe("A 草稿");
+  expect(restored.draft(targetA).files).toEqual([]);
+  expect(restored.notice(targetA)).toContain("不会跨应用会话恢复");
   expect(restored.draft(threadOne).text).toBe("线程草稿");
   expect(restored.draft(targetB).text).toBe("");
   expect(restored.draft(targetA).reply?.id).toBe("entry-a");

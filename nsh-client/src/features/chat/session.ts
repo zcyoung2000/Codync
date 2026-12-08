@@ -127,11 +127,12 @@ export class ChatSession {
       const target: ChatTarget = { botId: identity[0], epoch: 0, ...(identity[1] === null ? {} : { taskId: identity[1], threadId: identity[2] }) };
       const existing = this.lanes.get(laneKey(target));
       if (existing && existing.draft.version !== 0) continue;
-      const files = row.files.map(object).filter(file => typeof file.id === "string" && file.id.length <= 512 && typeof file.name === "string" && file.name.length <= 512 && typeof file.size === "number" && Number.isSafeInteger(file.size) && file.size >= 0 && file.size <= MAX_FILE_BYTES && typeof file.type === "string").map(file => ({ id: string(file.id), name: string(file.name), size: file.size as number, type: string(file.type) }));
+      const abandonedUploads = row.files.length;
       const quote = object(row.reply);
       const reply: ReplyQuote | null = typeof quote.id === "string" && typeof quote.author === "string" && typeof quote.text === "string" && quote.id.length <= 512 && quote.author.length <= 512 && quote.text.length <= 500 ? { id: quote.id, author: quote.author, text: quote.text, ...(typeof quote.artifact === "string" ? { artifact: quote.artifact } : {}), ...(quote.part === true ? { part: true } : {}) } : null;
       const lane = this.lane(target);
-      lane.draft = { version: ++this.generation, text: row.text, files, reply };
+      lane.draft = { version: ++this.generation, text: row.text, files: [], reply };
+      if (abandonedUploads) lane.notice = `${abandonedUploads} 个附件暂存不会跨应用会话恢复；文字草稿和引用已恢复，请重新添加附件。`;
     }
     this.changed();
   }
