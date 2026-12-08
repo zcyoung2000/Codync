@@ -11,6 +11,7 @@ import { Switch } from "../../ui/Switch";
 import { Checkbox } from "../../ui/Checkbox";
 import { RoutineWebhookPanel } from "./RoutineWebhookPanel";
 import { followUpLine } from "./follow-up";
+import { routineSummary } from "./summary";
 
 function initialSchedule(): JsonObject {
   return { kind: "cron", amount: "1", unit: 3600, calendarStyle: "daily", weekday: 1, selectedDays: [], monthDay: 1, minuteStep: 15, hour: 9, minute: 0, at: 0, expression: "", zone: localeSettings().timeZone || "UTC", original: [] };
@@ -56,7 +57,7 @@ export function RoutinesPage(props: { client: FeatureClient; language?: "zh" | "
       <List each={array(object(listing.value()).routines)} keyExtractor={item => string(object(item).id)} estimatedItemSize={112} class="flex-1" contentClass="p-5 gap-3"
         empty={<Empty title={listing.loading() ? "正在读取 Routine…" : props.client.online() ? "还没有 Routine" : "Host 未连接"} description="新建排程，或在聊天中让 Bot 设定任务。" />}>
         {item => <Card title={string(object(item()).name)}>
-          <Text class="text-sm text-muted-foreground">{array(object(item()).triggerDescriptions).map(value => string(value)).join(" · ")}</Text>
+          <Text class="text-sm text-muted-foreground">{routineSummary(object(item()), array(object(listing.value()).runs))}</Text>
           <Text class="text-sm text-foreground line-clamp-2">{string(object(item()).instruction)}</Text>
           <If when={object(item()).lastError}><Text class="text-xs text-destructive">{string(object(item()).lastError)}</Text></If>
           <View class="flex-row flex-wrap items-center gap-2">
