@@ -118,3 +118,47 @@ test("a missing key permits the first save and legacy partial preferences still 
     } finally { preferences.close(); }
   }
 });
+
+test("thread sorting keeps legacy choices and activity is an independent preference", async () => {
+  for (const threadOrder of ["status", "created"] as const) {
+    const writes: string[] = [];
+    const foldedThreadSections = [`folder:/${"segment/".repeat(80)}`];
+    const preferences = createPreferences({ async getItem() { return JSON.stringify({ threadOrder, threadGrouping: "none", foldedThreadSections }); }, async setItem(_key, value) { writes.push(value); } }, () => {});
+    try {
+      await flush();
+      expect(preferences.value().threadOrder).toBe(threadOrder);
+      expect(preferences.value().threadActive).toBe(false);
+      expect(preferences.value().foldedThreadSections).toEqual(foldedThreadSections);
+      expect(writes).toEqual([]);
+      preferences.update({ threadActive: true, threadGrouping: "folder" });
+      await flush();
+      expect(JSON.parse(writes[0]).threadOrder).toBe(threadOrder);
+      expect(JSON.parse(writes[0]).threadActive).toBe(true);
+      expect(JSON.parse(writes[0]).threadGrouping).toBe("folder");
+    } finally { preferences.close(); }
+  }
+});
+
+test("early activity edits preserve restored grouping and status; invalid activity blocks saving", async () => {
+  for (const threadActive of [true, "invalid"] as const) {
+    let resolve!: (value: string | null) => void;
+    const reading = new Promise<string | null>(done => { resolve = done; });
+    const writes: string[] = [];
+    const preferences = createPreferences({ getItem: () => reading, async setItem(_key, value) { writes.push(value); } }, () => {});
+    try {
+      preferences.update({ threadActive: false });
+      expect(writes).toEqual([]);
+      resolve(JSON.stringify({ threadActive, threadGrouping: "computer", threadOrder: "created" }));
+      await flush();
+      if (threadActive === true) {
+        expect(preferences.value().threadActive).toBe(false);
+        expect(preferences.value().threadGrouping).toBe("computer");
+        expect(preferences.value().threadOrder).toBe("created");
+        expect(writes.length).toBe(1);
+      } else {
+        expect(writes).toEqual([]);
+        expect(preferences.error()).toContain("暂停保存");
+      }
+    } finally { preferences.close(); }
+  }
+});

@@ -25,6 +25,8 @@ import { CreateThread, ThreadActions } from "../features/chat/ThreadTools";
 import { createArchive } from "./archive";
 import { ThreadList } from "../features/chat/ThreadList";
 import { createBotVisibility, rosterIncomplete, visibilityEligible } from "./bot-visibility";
+import { createRead } from "../features/requests";
+import { threadsPartial } from "../features/chat/thread-list";
 
 const navigation: { id: AppPage; label: string; icon: IconName }[] = [
   { id: "bots", label: "Bots", icon: "chat" }, { id: "threads", label: "Threads", icon: "threads" },
@@ -44,6 +46,13 @@ export function MainWindow(props: { store: AppStore; preferences: AppPreferences
   const editorSequence = signal(0);
   const newThread = signal<{ key: number; botId: string } | null>(null);
   const archive = createArchive(props.store, () => page() === "threads");
+  const threadComputerContext = computed(() => JSON.stringify([props.store.state().sessionId, props.store.generation(), page() === "threads"]));
+  const threadComputer = createRead(props.store.feature, "hello", () => {
+    threadComputerContext();
+    return page() === "threads" ? {} : null;
+  });
+  const computerName = () => threadComputer.loading() || threadComputer.error() ? null : string(object(threadComputer.value()).name) || null;
+  const partialThreads = () => rosterIncomplete(props.store.snapshot()) || threadsPartial(props.store.bots(), archive.rows(), props.store.snapshot().truncated);
   const visibility = createBotVisibility(props.store);
   cleanup(visibility.close);
   const hideBot = (id: string) => visibility.change(id, true, async name => {
@@ -108,10 +117,18 @@ export function MainWindow(props: { store: AppStore; preferences: AppPreferences
           </List>
         </If>
         <If when={page() === "threads"}><ThreadList bots={props.store.bots()} older={archive.rows()} query={search()} preferences={props.preferences} opening={props.store.threadOpenState()?.pending === true}
+          partial={partialThreads()} computerName={computerName()}
           selected={{ botId: string(object(props.store.snapshot().selectedThread).botId), taskId: string(object(props.store.snapshot().selectedThread).taskId) }}
           onOpen={row => { void props.store.openThread({ botId: string(row.owner.id), taskId: string(row.task.id), threadId: string(row.task.thread) }); }}
           actions={row => <ThreadActions store={props.store} botId={string(row.owner.id)} task={row.task} />} /></If>
-        <If when={page() === "threads"}><View class="gap-1 border-t border-border px-3 py-2"><If when={archive.error()}><Text role="alert" class="text-xs text-destructive">{archive.error()}</Text></If><Button label={archive.loading() ? "正在读取历史线程…" : archive.error() ? "刷新历史线程" : archive.more() ? "更早的线程" : "已显示全部历史线程"} disabled={!props.store.online() || archive.loading() || !archive.more() && !archive.error()} onPress={() => { if (archive.error()) archive.refresh(); else void archive.load(); }} /></View></If>
+        <If when={page() === "threads"}><View class="gap-1 border-t border-border px-3 py-2">
+          <If when={props.preferences.value().threadGrouping === "computer" || !!threadComputer.error()}>
+            <Text class="text-xs text-muted-foreground">电脑名称来自最近读取；更名后可刷新名称。</Text>
+            <If when={threadComputer.error()}><Text role="alert" class="text-xs text-destructive">{threadComputer.error()}</Text></If>
+            <Button label={threadComputer.loading() ? "正在读取电脑名称…" : "刷新电脑名称"} disabled={!props.store.online() || threadComputer.loading()} onPress={() => { void threadComputer.refresh(); }} />
+          </If>
+          <If when={archive.error()}><Text role="alert" class="text-xs text-destructive">{archive.error()}</Text></If><Button label={archive.loading() ? "正在读取历史线程…" : archive.error() ? "刷新历史线程" : archive.more() ? "更早的线程" : partialThreads() ? "历史页已读完；列表仍不完整" : "已显示全部历史线程"} disabled={!props.store.online() || archive.loading() || !archive.more() && !archive.error()} onPress={() => { if (archive.error()) archive.refresh(); else void archive.load(); }} />
+        </View></If>
         <View class="gap-1 border-t border-border p-3"><Text class="line-clamp-2 text-xs text-muted-foreground">{props.store.online() ? "Host 已连接" : string(props.store.snapshot().hostStatus, "Host 未连接")}</Text>
           <If when={props.store.fault()}><Text role="alert" class="text-xs text-destructive">{props.store.fault()}</Text></If>
           <Button label={props.store.connectionAction() ? props.store.connectionAction() === "connect" ? "正在连接…" : "正在刷新…" : props.store.state().connected === true ? "刷新" : "连接本机 Host"} variant="ghost" busy={!!props.store.connectionAction()} disabled={!!props.store.connectionAction()} onPress={() => { if (props.store.state().connected === true) void props.store.refresh(); else void props.store.connect(); }} /></View>

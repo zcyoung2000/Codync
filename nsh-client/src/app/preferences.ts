@@ -1,7 +1,7 @@
 import { setColorScheme, signal, Storage } from "nsh";
 
-type Preferences = { appearance: "system" | "light" | "dark"; language: "zh" | "en"; textSize: "standard" | "large"; groupBots: boolean; notifyReplies: boolean; activityWindow: boolean; foldedThreadSections: string[]; threadFilter: "all" | "active" | "needsYou" | "ended"; threadGrouping: "bot" | "none"; threadOrder: "status" | "created" };
-const defaults: Preferences = { appearance: "system", language: "zh", textSize: "standard", groupBots: true, notifyReplies: false, activityWindow: false, foldedThreadSections: [], threadFilter: "all", threadGrouping: "bot", threadOrder: "status" };
+type Preferences = { appearance: "system" | "light" | "dark"; language: "zh" | "en"; textSize: "standard" | "large"; groupBots: boolean; notifyReplies: boolean; activityWindow: boolean; foldedThreadSections: string[]; threadFilter: "all" | "active" | "needsYou" | "ended"; threadGrouping: "folder" | "bot" | "computer" | "none"; threadOrder: "status" | "created"; threadActive: boolean };
+const defaults: Preferences = { appearance: "system", language: "zh", textSize: "standard", groupBots: true, notifyReplies: false, activityWindow: false, foldedThreadSections: [], threadFilter: "all", threadGrouping: "bot", threadOrder: "status", threadActive: false };
 
 export type PreferencesStorage = Pick<typeof Storage, "getItem" | "setItem">;
 
@@ -14,13 +14,13 @@ function restorePreferences(saved: string | null): Preferences {
     appearance: ["system", "light", "dark"], language: ["zh", "en"], textSize: ["standard", "large"],
     groupBots: [true, false], notifyReplies: [true, false], activityWindow: [true, false],
     foldedThreadSections: [],
-    threadFilter: ["all", "active", "needsYou", "ended"], threadGrouping: ["bot", "none"], threadOrder: ["status", "created"],
+    threadFilter: ["all", "active", "needsYou", "ended"], threadGrouping: ["folder", "bot", "computer", "none"], threadOrder: ["status", "created"], threadActive: [true, false],
   };
   const restored: Record<string, unknown> = {};
   for (const key of Object.keys(defaults) as (keyof Preferences)[]) {
     if (row[key] === undefined) continue;
     const valid = key === "foldedThreadSections"
-      ? Array.isArray(row[key]) && row[key].length <= 500 && row[key].every(section => typeof section === "string" && section.length <= 512)
+      ? Array.isArray(row[key]) && row[key].length <= 500 && row[key].every(section => typeof section === "string" && section.length <= 16 * 1024)
       : allowed[key].includes(row[key]);
     if (!valid) throw new Error("已保存偏好的字段无效。");
     restored[key] = row[key];

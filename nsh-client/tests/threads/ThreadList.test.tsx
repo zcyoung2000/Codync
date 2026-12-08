@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
-import { collectThreads, threadSections, threadStatus, type ThreadFilter, type ThreadGrouping, type ThreadOrder } from "../../src/features/chat/thread-list";
-import type { JsonObject } from "../../src/features/contracts";
+import { collectThreads, threadMetadata, threadSections, threadStatus, threadsPartial, type ThreadFilter, type ThreadGrouping, type ThreadOrder } from "../../src/features/chat/thread-list";
+import { object, type JsonObject } from "../../src/features/contracts";
 
 const bots: JsonObject[] = [
   { id: "a", name: "Research", config: { work: [
@@ -54,6 +54,81 @@ test("equal status and creation times preserve roster and Host work order", () =
     .toEqual(["z-task", "a-task", "first-owner-task"]);
 });
 
+test("folder grouping follows routine then own folder and excludes Bot cwd and live worktrees", () => {
+  const rows = collectThreads([{ id: "owner", name: "Owner", config: { cwd: "/bot", work: [
+    { id: "routine", title: "Daily", status: "done", createdAt: 8, source: { kind: "routine", id: "daily" }, ownFolder: true, folder: "/outside" },
+    { id: "own", title: "Own", status: "done", createdAt: 7, ownFolder: true, folder: "/own" },
+    { id: "outside", title: "Outside", status: "done", createdAt: 6, folder: "/outside" },
+    { id: "bot", title: "Bot folder", status: "done", createdAt: 5, folder: "/bot" },
+    { id: "tree", title: "Worktree", status: "done", createdAt: 4, folder: "/checkout/sub", worktree: { branch: "topic", path: "/checkout" } },
+    { id: "request", title: "Request", status: "done", createdAt: 3, source: { kind: "request", id: "request" }, folder: "/outside" },
+    { id: "fallback", title: "Nightly", status: "done", createdAt: 2, source: { kind: "routine" } },
+  ] } }], []);
+  const sections = threadSections(rows, options("all", "folder", "created"));
+  expect(sections.map(section => section.key)).toEqual(["routine:owner:daily", "folder:own", "folder:/outside", "routine:owner:Nightly", "recent"]);
+  expect(sections.find(section => section.key === "folder:/outside")?.rows.map(row => row.task.id)).toEqual(["outside", "request"]);
+  expect(sections.find(section => section.key === "recent")?.rows.map(row => row.task.id)).toEqual(["bot", "tree"]);
+});
+
+test("metadata keeps public pairs and defaults without reconstructing missing paths", () => {
+  const owner: JsonObject = { id: "owner", config: { cwd: "/managed", managedWorkspace: true } };
+  const metadata = threadMetadata({ key: "task", owner, task: { folder: "", worktree: { path: "/partial" }, source: { kind: "request", id: "request" }, startedAt: null, endedAt: 0 } });
+  expect(metadata.folder).toBe(null);
+  expect(metadata.ownFolder).toBe(false);
+  expect(metadata.cwd).toBe(null);
+  expect(metadata.worktree).toBe(null);
+  expect(metadata.startedAt).toBe(null);
+  expect(metadata.endedAt).toBe(0);
+  expect(metadata.source).toEqual({ kind: "request", id: "request" });
+  expect(threadMetadata({ key: "pair", owner, task: { worktree: { branch: "topic", path: "/tree", cwd: "/private" } } }).worktree).toEqual({ branch: "topic", path: "/tree" });
+  const rows = collectThreads([{ ...owner, config: { ...object(owner.config), work: [{ id: "managed", status: "done", folder: "/managed" }] } }], []);
+  expect(threadSections(rows, options("all", "folder")).map(section => section.key)).toEqual(["folder:/managed"]);
+});
+
+test("status and activity combine and activity never uses updatedAt", () => {
+  const rows = collectThreads([{ id: "owner", config: { work: [
+    { id: "needs", status: "needsYou", createdAt: 1 },
+    { id: "old-working", status: "working", createdAt: 1, startedAt: 90 },
+    { id: "new-working", status: "working", createdAt: 10, startedAt: null, updatedAt: 1000 },
+    { id: "ended", status: "done", createdAt: 2, endedAt: 100 },
+    { id: "zero", status: "done", createdAt: 20, startedAt: 200, endedAt: 0 },
+  ] } }], []);
+  const ids = (order: ThreadOrder, active: boolean) => threadSections(rows, { ...options("all", "none", order), active }).flatMap(section => section.rows.map(row => row.task.id));
+  expect(ids("status", true)).toEqual(["needs", "old-working", "new-working", "ended", "zero"]);
+  expect(ids("created", true)).toEqual(["needs", "ended", "old-working", "new-working", "zero"]);
+  expect(ids("status", false)).toEqual(["needs", "new-working", "old-working", "zero", "ended"]);
+  expect(ids("created", false)).toEqual(["needs", "zero", "new-working", "ended", "old-working"]);
+});
+
+test("Bot and computer groups keep roster order even when the first owner has only archived work", () => {
+  const owners: JsonObject[] = [
+    { id: "first", name: "First", config: { work: [] } },
+    { id: "second", name: "Second", config: { work: [{ id: "new", status: "done", createdAt: 100 }] } },
+    { id: "plain-one", config: { plain: true, work: [{ id: "plain", status: "done", createdAt: 1 }] } },
+    { id: "plain-two", config: { plain: true, work: [{ id: "plain", status: "done", createdAt: 2 }] } },
+  ];
+  const rows = collectThreads(owners, [{ botId: "first", id: "old", status: "done", createdAt: 1 }]);
+  expect(threadSections(rows, options()).map(section => section.key)).toEqual(["bot:first", "bot:second", "bot:plain"]);
+  const grouped = threadSections(rows, { ...options("all", "computer"), computerOf: owner => owner.id === "second" ? "Alpha" : "Zeta" });
+  expect(grouped.map(section => section.key)).toEqual(["computer:Zeta", "computer:Alpha"]);
+  expect(threadSections(rows, options("all", "computer")).map(section => section.key)).toEqual(["recent"]);
+});
+
+test("truncated metadata never becomes an exact folder group and partial lists stay marked", () => {
+  const owners: JsonObject[] = [{ id: "owner", config: { workTruncated: true, work: [
+    { id: "complete", status: "done", folder: "/complete" },
+    { id: "partial", status: "done", folder: "/prefix", ownFolder: true, truncated: true },
+  ] } }];
+  const rows = collectThreads(owners, []);
+  expect(threadSections(rows, options("all", "folder")).map(section => section.key)).toEqual(["folder:/complete", "recent"]);
+  expect(threadsPartial(owners, [], null)).toBe(true);
+  expect(threadsPartial([], [], { bots: true })).toBe(true);
+  expect(threadsPartial([], [], { budget: true })).toBe(true);
+  expect(threadsPartial([{ id: "partial", truncated: true }], [], null)).toBe(true);
+  expect(threadsPartial([], [{ truncated: true }], null)).toBe(true);
+  expect(threadsPartial([], [], null)).toBe(false);
+});
+
 test("thread filters, grouping and folds change the real Shell list", async () => {
   const app = await open("./ThreadListFixture.tsx", { width: 1200, height: 900, colorScheme: "light" });
   await app.waitFor("text:7 项工作", { timeout: 30_000 });
@@ -67,7 +142,7 @@ test("thread filters, grouping and folds change the real Shell list", async () =
   await app.press("id:thread-section-bot:fixture-bot-a");
   await app.press("label:按 Bot"); await app.press("text:不分组");
   expect(app.count("id:thread-section-recent")).toBe(1);
-  await app.press("label:状态优先"); await app.press("text:按创建时间");
+  await app.press("label:状态优先"); await app.press("text:取消状态优先");
   expect(app.texts()).toContain("新近创建");
 }, 60_000);
 
