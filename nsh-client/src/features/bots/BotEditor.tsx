@@ -45,6 +45,11 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     const current = props.client.botConfig();
     return capturedId && current.id === capturedId && typeof current.slowNearLimit === "boolean" ? current.slowNearLimit : null;
   };
+  const supportsMaxThreads = () => {
+    const current = props.client.botConfig();
+    return !!capturedId && current.id === capturedId && Object.prototype.hasOwnProperty.call(current, "maxThreads")
+      && (current.maxThreads === null || typeof current.maxThreads === "number");
+  };
   const listOptions = (items: Json[], current: string | null) => {
     const options = items.map(item => ({ value: string(object(item).id), title: string(object(item).name ?? object(item).label ?? object(item).id) }));
     if (current && !options.some(item => item.value === current)) options.unshift({ value: current, title: `${current}（保留当前值）` });
@@ -88,7 +93,9 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
         <Field label="Agent 模式" value={string(draft().mode)} onChange={value => change("mode", value || null)} description="保留 Agent 的模式 ID，留空使用默认模式" />
         <Switch label="Fast mode" checked={draft().fastMode === true} onChange={value => change("fastMode", value)} />
         <If when={draft().fastModeIssue}><Text class="text-xs text-muted-foreground">{string(draft().fastModeIssue)}</Text></If>
-        <Select label="并行线程" value={draft().maxThreads === null ? "unlimited" : String(draft().maxThreads ?? 1)} items={[1, 2, 3, 4, 5, 6].map(value => ({ value: String(value), title: String(value) })).concat([{ value: "unlimited", title: "不限制" }])} onChange={value => change("maxThreads", value === "unlimited" ? null : Number(value))} />
+        <If when={supportsMaxThreads()}>
+          <Select label="并行线程" value={draft().maxThreads === null ? "unlimited" : String(draft().maxThreads ?? 1)} items={[1, 2, 3, 4, 5, 6].map(value => ({ value: String(value), title: String(value) })).concat([{ value: "unlimited", title: "不限制" }])} onChange={value => change("maxThreads", value === "unlimited" ? null : Number(value))} />
+        </If>
         <If when={savedSlowNearLimit() !== null}>
           <Switch label="接近用量上限时放慢" checked={(draft().slowNearLimit ?? savedSlowNearLimit()) === true} onChange={value => change("slowNearLimit", value)} />
           <Text class="text-xs text-muted-foreground">Agent 用量超过 75% 时一次只运行一个 thread；关闭后按并行线程设置运行。</Text>
