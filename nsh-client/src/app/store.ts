@@ -56,6 +56,7 @@ export function createStore(native: NativeSession) {
       if (sessionId && next.sessionId !== sessionId) throw new Error("原生会话身份已变化，未接收新投影。");
       sessionId = string(next.sessionId);
       if (next.error) throw new Error(string(object(next.error).message, "原生会话投影不可用。"));
+      if (object(object(next.snapshot).truncated).budget === true) throw new Error("原生会话投影超过传输预算；该次投影未接收，已保留上次视图，投影恢复前暂停操作。");
       fault.set("");
       state.set(next);
       roster.set(array(object(next.snapshot).bots).map(object));
