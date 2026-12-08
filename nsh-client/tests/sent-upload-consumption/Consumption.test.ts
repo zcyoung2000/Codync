@@ -1,0 +1,64 @@
+import { expect, test } from "nsh/test";
+import type { SendReceipt, Upload } from "../../src/features/chat/contracts";
+import { deferred, harness, sendReceipt, targetA } from "../chat/harness";
+
+test("after a confirmed attachment send, editing the next text cannot reuse the consumed upload ids", async () => {
+  const { port, session } = harness();
+  const terminal = deferred<SendReceipt>();
+  const consumed = new Set<string>();
+  const requests: { text: string; files: readonly Upload[] }[] = [];
+  const dropped: string[] = [];
+  port.discardUpload = async (_target, file) => { dropped.push(file.id); };
+  port.send = (target, text, files) => {
+    requests.push({ text, files: [...files] });
+    if (files.some(file => consumed.has(file.id))) return Promise.resolve(sendReceipt(target, "notSent", "reused-stage"));
+    files.forEach(file => consumed.add(file.id));
+    return requests.length === 1 ? terminal.promise : Promise.resolve(sendReceipt(target, "sent", "second-send"));
+  };
+  await session.attach(port, targetA, [new File(["original"], "original.txt")]);
+  session.editCurrent(port, targetA, { text: "First message" });
+  const submitted = session.draft(targetA).files;
+  const sending = session.send(port, targetA, true);
+  session.editCurrent(port, targetA, { text: "Next text" });
+  const editedVersion = session.draft(targetA).version;
+  expect(session.draft(targetA).files).toEqual(submitted);
+  terminal.resolve(sendReceipt(targetA, "sent", "first-send"));
+  await sending;
+  expect(session.draft(targetA).text).toBe("Next text");
+  expect(session.draft(targetA).files).toEqual([]);
+  expect(session.draft(targetA).version > editedVersion).toBe(true);
+  expect(session.canSend(port, targetA, true)).toBe(true);
+  expect(requests.length).toBe(1);
+  expect(await session.send(port, targetA, true)).toBe(true);
+  expect(requests).toEqual([{ text: "First message", files: submitted }, { text: "Next text", files: [] }]);
+  expect(session.sendState(targetA).failed).toBe(false);
+  expect(dropped).toEqual([]);
+});
+
+test("confirmed send removes only its own stage ids while keeping the next message's new attachment and quote", async () => {
+  const { port, session, state } = harness();
+  const terminal = deferred<SendReceipt>();
+  const requests: { text: string; files: readonly Upload[] }[] = [];
+  const dropped: string[] = [];
+  port.discardUpload = async (_target, file) => { dropped.push(file.id); };
+  port.send = (_target, text, files) => { requests.push({ text, files: [...files] }); return terminal.promise; };
+  await session.attach(port, targetA, [new File(["old"], "old.txt")]);
+  session.editCurrent(port, targetA, { text: "Submitted" });
+  const original = session.draft(targetA).files[0];
+  const sending = session.send(port, targetA, true);
+  session.editCurrent(port, targetA, { text: "Next with a new file" });
+  expect(await session.attach(port, targetA, [new File(["new"], "new.txt")])).toBe(true);
+  const fresh = session.draft(targetA).files.find(file => file.id !== original.id)!;
+  expect(session.quote(port, targetA, state.messages[0])).toBe(true);
+  const next = session.draft(targetA);
+  terminal.resolve(sendReceipt(targetA, "sent", "confirmed-first-send"));
+  await sending;
+  const retained = session.draft(targetA);
+  expect(retained.text).toBe(next.text);
+  expect(retained.reply).toEqual(next.reply);
+  expect(retained.files).toEqual([fresh]);
+  expect(retained.version > next.version).toBe(true);
+  expect(session.canSend(port, targetA, true)).toBe(true);
+  expect(requests).toEqual([{ text: "Submitted", files: [original] }]);
+  expect(dropped).toEqual([]);
+});

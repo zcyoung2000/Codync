@@ -308,6 +308,11 @@ export class ChatSession {
         if (this.answers.get(key)?.version === pending.draft.version) this.answers.delete(key);
         this.actions.set(key, { generation: pending.generation, pending: false, unknown: false, accepted: true, notice: "回答已送达；等待 Host 更新该卡片。" });
       } else if (!pending.restored && lane.draft.version === pending.draft.version) lane.draft = { ...emptyDraft(), version: ++this.generation };
+      else if (!pending.restored && pending.draft.files.length) {
+        const consumed = new Set(pending.draft.files.map(file => file.id));
+        const files = lane.draft.files.filter(file => !consumed.has(file.id));
+        if (files.length !== lane.draft.files.length) lane.draft = { ...lane.draft, files, version: ++this.generation };
+      }
       lane.send = undefined;
       lane.notice = receipt.disposition === "queued" ? "Host 已确认消息进入队列；尚未执行。" : "Host 已确认消息送达；不代表 Bot 已执行完成。";
     } else if (receipt.outcome === "unknown") {
