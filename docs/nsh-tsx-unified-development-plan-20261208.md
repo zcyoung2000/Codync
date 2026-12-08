@@ -169,17 +169,17 @@
 | --- | --- | --- |
 | 计划追踪基线 | 已提交并推送 `aa07388`；仅计划文件 | 基于 `95b99b7`，未带入 Remote 审计目录 |
 | U0a 当前集成摘要 | 静态修订完成；原失败日志和历史验收保留 | `nsh-tsx-status.md` 当前表；核 `reads.rs` main/thread 分派、Store scope、Conversation page 消费、lead 投影和 queue action 分派；不产生运行通过结论 |
-| U0b 全文件/路由映射 | 进行中，未宣称 inventory 已验收 | 按后续节点关联原文件核对；尚未完成项保留 checkbox |
+| U0b 全文件/路由映射 | 进行中，未宣称 inventory 已验收 | 增量映射已纳入 U4a.1：official `ThreadsPage.tsx`/`shared/work.ts` 对照 TSX `ThreadList.tsx`/`thread-list.ts`/`preferences.ts`；全量 renderer 文件和路由交叉核验仍未完成，保留原 inventory checkbox |
 | U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
 | U4a 分组投影候选 | 依赖阻断，未实施 | 等 native owner 对当前基线交冻结契约/manifest；不使用 `bbac8b4` 候选父基线强套补丁 |
 | U2a Bot 用量保护设置 | 已接线待验收；入口提交 `ecd5c96` 已推送 | `BotEditor.tsx` 对已保存且当前投影 `slowNearLimit` 为 boolean 的 Bot 显示原版开关与说明；静态续审将能力门控绑定 `client.botConfig()` 的当前相同 ID，不使用打开编辑器时的旧快照。复用 draft 与既有 `updateBot` 提交，未新增 native 协议。类型/构建/Host/UI/截图和既有测试均未运行；真实保存行为待合法验收 |
 | U4a.1 官方语义/TSX 兼容矩阵 | 静态审查完成；仅计划更新 | 基于当前 HEAD `e16314296b0963203a33c55162493a4f0cae0a82`、official `shared/work.ts` 与 `ThreadsPage.tsx`、owner `CONTRACT-REVIEW` 输入；见 U4a 字段矩阵。未改 TSX/native 实现，未运行验证 |
-| U4a.2 native 分组/排序投影 | 依赖阻断，未批准、未开工 | `bbac8b4af3fcf81ca12f6964cef4184640d8b4e2` 仅候选 parent；需主线程先批准准确基线及 owner 干净隔离分支。`codync/nsh` 18 个既存未提交路径保持不动 |
+| U4a.2 native 分组/排序投影 | 等待 owner 只读核对答复；依赖阻断、未批准、未开工 | 已请求 e5 提供最新 native HEAD、精确 parent、隔离 worktree/branch、clean 状态及 ancestry/路径清单方案；答复尚未到。`bbac8b4af3fcf81ca12f6964cef4184640d8b4e2` 仍仅候选 parent；需主线程批准准确基线。`codync/nsh` 18 个既存未提交路径保持不动 |
 
 ## 当前下一步顺序
 
-1. U0a 已收束当前状态冲突；U0b 随节点继续核全量官方文件，未审项目不宣称完成。U2a 源码入口已接线，需在合法验证条件改变后验收。
-2. U4a.2 暂停于 native 投影节点：先由主线程批准准确 parent 和隔离 owner 计划，不用 `bbac8b4…`；在此之前只允许更新计划/只读核对，不实现 native projection。契约交付后按 U4a.3、U4a.4 顺序审入与适配；当前保留 `bot/none` + status/created 与已有 filter，不声称 folder/computer/active parity。
+1. U0a 已收束当前状态冲突；U0b 仍按官方 renderer 文件与现有路由逐步交叉核验，已完成的 U4a.1 映射不得重复；全量 inventory 未审部分保留原状态。U2a 源码入口已接线，需在合法验证条件改变后验收。
+2. U4a.2 等待 e5 对最新 HEAD/parent/隔离树/ancestry 的只读答复；收到后只整理方案并交主线程批准，不据其答复自行开工。未批准前不改 native projection；获批并冻结交付后按 U4a.3、U4a.4 顺序审入与适配。当前保留 `bot/none` + status/created 与已有 filter，不声称 folder/computer/active parity。
 3. 在不触发熔断目标且不依赖未冻结契约的前提下，从 U2/U3/U6 选择一个有官方行为证据的独立基础 gap；如果均被 native/验收门槛阻断，推进 U0/U10 可支持的静态和矩阵修正，不制造功能。
 4. 仅在协调者提供新且非等价的验收条件后，逐阶段重评 U1…U11 的运行验证；不是本计划的默认立即动作。
 
