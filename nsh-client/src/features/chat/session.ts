@@ -82,6 +82,7 @@ interface Action {
   accepted: boolean;
   notice: string;
   observed?: boolean;
+  receipt?: ActionReceipt;
 }
 
 function cloneDraft(draft: ChatDraft): ChatDraft {
@@ -539,6 +540,40 @@ export class ChatSession {
       receipt => sameTarget(receipt.target, target), false);
   }
 
+  canReviewStop(port: Conversation, target: ChatTarget, online: boolean): boolean {
+    const state = this.stopState(target);
+    return online && available(port, target) && !!port.reviewStop && state?.unknown === true && !state.pending && !!state.receipt?.id;
+  }
+
+  async reviewStop(port: Conversation, target: ChatTarget, online: boolean): Promise<boolean> {
+    if (!this.canReviewStop(port, target, online)) return false;
+    const key = `stop:${laneKey(target)}`;
+    const state = this.actions.get(key)!;
+    const original = state.receipt!;
+    state.pending = true;
+    state.notice = "正在核对原停止请求；没有重新提交…";
+    this.changed();
+    try {
+      const receipt = await port.reviewStop!({ ...original.target }, original.id);
+      if (this.actions.get(key) !== state) return true;
+      if (receipt.id !== original.id || !sameTarget(receipt.target, original.target)
+        || !["succeeded", "failed", "notSent", "unknown"].includes(receipt.outcome)) {
+        state.notice = "停止回执身份不匹配；原请求仍未确认，没有重新提交。";
+      } else {
+        state.receipt = receipt;
+        state.unknown = receipt.outcome === "unknown";
+        state.notice = state.unknown ? `原停止请求仍未确认；没有重新提交。${receipt.message}`
+          : receipt.outcome === "succeeded" ? "Host 已受理原停止请求；实际停止状态以 Host 后续状态为准。" : `原停止请求未成功；可按当前状态重新操作。${receipt.message}`;
+      }
+    } catch (error) {
+      state.notice = `原停止请求仍未确认，没有重新提交。${String(error)}`;
+    } finally {
+      state.pending = false;
+      this.changed();
+    }
+    return true;
+  }
+
   async saveFile(port: Conversation, target: ChatTarget, entry: EntryTarget, file: Attachment, validate: () => boolean): Promise<boolean> {
     const save = port.saveAttachment;
     if (!save) return false;
@@ -561,6 +596,7 @@ export class ChatSession {
       const receipt = await dispatch();
       if (this.actions.get(key) !== state) return true;
       state.unknown = !["succeeded", "failed", "notSent"].includes(receipt.outcome) || !receipt.id || !matches(receipt);
+      if (receipt.id && matches(receipt)) state.receipt = { ...receipt, target: { ...receipt.target } };
       state.accepted = !state.unknown && accept && receipt.outcome === "succeeded";
       state.notice = state.unknown ? "请求结果未确认；不会自动重发。" : receipt.outcome === "succeeded" ? "请求已受理，以 Host 当前状态为准。" : `未提交成功：${receipt.message}`;
     } catch (error) {

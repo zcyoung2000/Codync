@@ -154,6 +154,7 @@ export interface Conversation {
   send(target: ChatTarget, text: string, files: readonly Upload[], reply: ReplyQuote | null): Promise<SendReceipt>;
   reviewSend(target: ChatTarget, requestId: string): Promise<SendReceipt>;
   stop(target: ChatTarget): Promise<ActionReceipt>;
+  reviewStop?: (target: ChatTarget, requestId: string) => Promise<ActionReceipt>;
   loadOlder(target: ChatTarget): Promise<void>;
   refresh(target: ChatTarget): Promise<void>;
   selectThread(target: ChatTarget, thread: ChatThread | null): Promise<void>;

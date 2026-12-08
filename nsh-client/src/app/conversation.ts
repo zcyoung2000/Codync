@@ -14,6 +14,7 @@ import { ThreadHistoryPages } from "./thread-history";
 
 type SubmittedSend = { target: ChatTarget; sessionId: string; runtimeId: string; commandId?: string; nonce?: string; source: "chat" | "library"; captured: boolean };
 type PendingSendCommand = { target: ChatTarget; ticket: CommandTicket; source: "chat" | "library" };
+type SubmittedStop = { target: ChatTarget; sessionId: string; runtimeId: string };
 const CHUNK = 384 * 1024;
 const actionOutcomes: Record<string, MutationResult["outcome"]> = { Succeeded: "succeeded", Rejected: "failed", NotSent: "notSent", Unknown: "unknown" };
 const sendOutcomes: Record<string, SendReceipt["outcome"]> = { Sent: "sent", NotSent: "notSent", Rejected: "rejected", Unknown: "unknown" };
@@ -26,6 +27,7 @@ export function createConversation(store: AppStore): Conversation {
   const sends = new Map<string, SubmittedSend>();
   const sendCommandAliases = new Map<string, string>();
   const pendingSendCommands = new Map<string, PendingSendCommand>();
+  const stops = new Map<string, SubmittedStop>();
   const threadHistoryRevision = signal(0);
   const threadHistory = new ThreadHistoryPages(() => threadHistoryRevision.update(value => value + 1));
   const acknowledged = new Set<string>();
@@ -36,6 +38,7 @@ export function createConversation(store: AppStore): Conversation {
       if (receipt.source !== source || !receipt.recorded()) continue;
       acknowledgements.delete(key);
       void store.command(receipt.command, { id: receipt.id }).then(() => {
+        if (receipt.command === "ackApi") stops.delete(receipt.id);
         if (receipt.command !== "ackSend") return;
         const submission = sends.get(receipt.id);
         sends.delete(receipt.id);
@@ -111,6 +114,19 @@ export function createConversation(store: AppStore): Conversation {
     } catch (error) { return { id: submission.runtimeId, ...(submission.commandId ? { commandId: submission.commandId } : {}), target: { ...submission.target }, outcome: "unknown", message: String(error), ...(submission.nonce ? { nonce: submission.nonce } : {}) }; }
   };
   const notSent = (wanted: ChatTarget, message: string): SendReceipt => ({ id: localId(), target: { ...wanted }, outcome: "notSent", message });
+  const waitStop = async (submission: SubmittedStop): Promise<ActionReceipt> => {
+    try {
+      const receipt = await store.wait(state => state.sessionId === submission.sessionId
+        ? array(object(state.snapshot).apiReceipts).map(object).find(row => row.id === submission.runtimeId) ?? null : null);
+      if (receipt.botId !== (submission.target.threadId ?? submission.target.botId) || receipt.label !== "stop") throw new Error("停止回执目标或命令不匹配。");
+      const classified = outcome(receipt.outcome);
+      if (classified !== "unknown") acknowledgements.set(`stop:${submission.runtimeId}`, { command: "ackApi", id: submission.runtimeId, recorded: () => {
+        const state = store.chatSession.stopState(submission.target);
+        return !!state && !state.pending && !state.unknown && state.receipt?.id === submission.runtimeId && sameTarget(state.receipt.target, submission.target);
+      } });
+      return { id: submission.runtimeId, target: { ...submission.target }, outcome: classified, message: string(receipt.message) };
+    } catch (error) { return { id: submission.runtimeId, target: { ...submission.target }, outcome: "unknown", message: String(error) }; }
+  };
   const reaction = async (wanted: ChatTarget, entry: EntryTarget, emoji?: string): Promise<ReactionResult> => {
     try { check(wanted); } catch (error) { return { id: localId(), target: entry, outcome: "notSent", message: String(error) }; }
     if (!currentEntry(port, wanted, entry)) return { id: localId(), target: entry, outcome: "notSent", message: "消息已变化，本次未提交。" };
@@ -271,18 +287,23 @@ export function createConversation(store: AppStore): Conversation {
     },
     async stop(wanted): Promise<ActionReceipt> {
       try { check(wanted); } catch (error) { return { id: localId(), target: wanted, outcome: "notSent", message: String(error) }; }
+      if (stops.size >= 64) return { id: localId(), target: { ...wanted }, outcome: "notSent", message: "保留的停止请求已达上限；本次未提交。" };
       let ticket: CommandTicket;
       try { ticket = store.submit("stop", scoped(wanted)); } catch (error) { return { id: localId(), target: wanted, outcome: "notSent", message: String(error) }; }
-      let runtimeId = ticket.id;
       try {
-        const acceptance = await admitted(ticket); runtimeId = string(acceptance.runtimeId);
+        const acceptance = await admitted(ticket, true);
+        const runtimeId = string(acceptance.runtimeId);
         if (!runtimeId) throw new Error("未收到停止请求编号。");
-        const receipt = await store.wait(state => state.sessionId === ticket.sessionId ? array(object(state.snapshot).apiReceipts).map(object).find(row => row.id === runtimeId) ?? null : null);
-        if (receipt.botId !== (wanted.threadId ?? wanted.botId)) throw new Error("停止回执目标不匹配。");
-        const classified = outcome(receipt.outcome);
-        if (classified !== "unknown") acknowledgements.set(`stop:${runtimeId}`, { command: "ackApi", id: runtimeId, recorded: () => !store.chatSession.stopState(wanted)?.pending });
-        return { id: runtimeId, target: { ...wanted }, outcome: classified, message: string(receipt.message) };
-      } catch (error) { return { id: runtimeId, target: wanted, outcome: error instanceof NativeRefusal ? "notSent" : "unknown", message: String(error) }; }
+        const submission: SubmittedStop = { target: { ...wanted }, sessionId: ticket.sessionId, runtimeId };
+        stops.set(runtimeId, submission);
+        return waitStop(submission);
+      } catch (error) { return { id: `command:${ticket.id}`, target: { ...wanted }, outcome: error instanceof NativeRefusal ? "notSent" : "unknown", message: String(error) }; }
+    },
+    async reviewStop(wanted, id) {
+      const submission = stops.get(id);
+      if (!submission || !sameTarget(submission.target, wanted)) return { id, target: { ...wanted }, outcome: "unknown", message: "无法确定原停止请求身份；未发起新的停止操作。" };
+      store.tick();
+      return waitStop(submission);
     },
     async loadOlder(wanted) {
       check(wanted);

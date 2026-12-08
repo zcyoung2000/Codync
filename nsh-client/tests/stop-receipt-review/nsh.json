@@ -1,0 +1,9 @@
+{
+  "name": "Codync Original Stop Receipt Fixture",
+  "id": "dev.codync.nsh.stop-receipt-fixture",
+  "version": "0.1.0",
+  "nsh": "=0.8.0",
+  "entry": "App.tsx",
+  "theme": "../../theme.json",
+  "dependencies": {}
+}

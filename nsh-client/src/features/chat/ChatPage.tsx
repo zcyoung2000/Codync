@@ -309,6 +309,8 @@ function Composer(props: PaneProps) {
             disabled={!props.client.online() || session().actionBlocked(`stop:${laneKey(target)}`)}
             onPress={stop} testID="chat-stop"><Icon name="stop" /></Button>
         </If>
+        <If when={session().stopState(target)?.unknown}><Button label="核对原停止请求" busy={session().stopState(target)?.pending}
+          disabled={!session().canReviewStop(port, target, props.client.online())} onPress={() => { void session().reviewStop(port, target, props.client.online()); }} testID="chat-review-stop" /></If>
         <Button label={state().pending ? "正在发送…" : "发送"} variant="primary" busy={state().pending}
           disabled={readingFiles() || picking() || !session().canSend(port, target, props.client.online())} onPress={send} testID="chat-send"><Icon name="send" /></Button>
       </View>
