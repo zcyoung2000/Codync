@@ -8,7 +8,7 @@ export function ComputersPage(props: { store: AppStore }) {
   return <View class="flex-1 min-w-0">
     <View desktop={{ windowDrag: true }} class="h-14 flex-row items-center border-b border-border px-5"><Text role="header" class="text-base font-semibold text-foreground">Computers</Text></View>
     <Scroll class="flex-1" contentClass="gap-5 p-7">
-      <Card title="This Mac">
+      <Card title={process.platform === "macos" ? "This Mac" : "This computer"}>
         <Text class="text-sm text-foreground">{props.store.online() ? "已连接" : string(props.store.snapshot().hostStatus, "尚未连接本机 Host")}</Text>
         <If when={props.store.snapshot().hostVersion}><Text class="text-sm text-muted-foreground">Host {string(props.store.snapshot().hostVersion)}</Text></If>
         <If when={props.store.fault()}><Text role="alert" class="text-sm text-destructive">{props.store.fault()}</Text></If>

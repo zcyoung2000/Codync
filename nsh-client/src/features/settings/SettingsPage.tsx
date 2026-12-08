@@ -78,7 +78,7 @@ export function SettingsPage(props: { store: AppStore; preferences: AppPreferenc
       <Text class="px-3 text-xs text-muted-foreground">Personal</Text>
       <Button label="通用" selected={section() === "general"} variant="ghost" onPress={() => section.set("general")} />
       <Button label="语音聊天" selected={section() === "voice"} variant="ghost" onPress={() => section.set("voice")} />
-      <Text class="px-3 pt-5 text-xs text-muted-foreground">This Mac</Text>
+      <Text class="px-3 pt-5 text-xs text-muted-foreground">{process.platform === "macos" ? "This Mac" : "This computer"}</Text>
       <Button label="电脑操作" selected={section() === "access"} variant="ghost" onPress={() => section.set("access")} />
       <Button label="更新" selected={section() === "updates"} variant="ghost" onPress={() => section.set("updates")} />
     </View>

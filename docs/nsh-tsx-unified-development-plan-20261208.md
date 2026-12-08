@@ -216,6 +216,38 @@
 
 **节点判断：**U0b Computers 路由源码映射已完成；除本机 Host connect/refresh 外，官方核心扩展能力都落在当前明确禁用的 Remote session 边界，缺少可安全独立实现的活跃契约/能力。本轮无代码改动、无测试/build/check/fmt/Host/Remote/UI 验收；Remote 继续禁用。该映射不等于 Computers 产品验收完成。
 
+### U0b 增量源码映射：Settings 主路由
+
+本轮只读对照官方 `renderer/views/settings/SettingsView.tsx` 的页面定义/`GeneralSettings`，TSX `features/settings/SettingsPage.tsx`、`app/preferences.ts` 与 NSH 0.8 生成声明。发现两处可直接依据平台能力修复的标签：官方以 `window.codync.platform === 'darwin'` 区分本机名称；TSX 生成声明 `nsh-client/.nsh/types/process.d.ts:67` 明确 `process.platform` 返回 Rust OS 名（`macos/windows/linux`），因此按 `process.platform === 'macos'` 将 Computers 卡片标题与 Settings 本机分组统一为 macOS “This Mac”、其它平台 “This computer”。未新增平台接口。
+
+| 官方 Settings 页面/行为 | TSX 入口/状态 | 对照结果与依赖 |
+| --- | --- | --- |
+| General：Account、Appearance、Language、Chat、System、Privacy、Hidden Bots、Support | `SettingsPage` 的 `general` section | Appearance、Bot 分组偏好、回复通知/活动浮窗、登录启动与 Hidden Bots 已有接线；Account/sign-in 依赖禁用的 Remote；Language 只有 `zh/en` 本地偏好且当前仅传给 Routines，不足以承诺全 App 切换；文本大小字段仅存在于偏好类型、无应用消费；usage icons/agent logos/thinking details 未在本客户端形成完整偏好+消费路径；System/Privacy 中的 Dock、analytics、语音快捷键等依赖尚无当前 TSX 调用能力。Support 链接未接。以上均留后续节点，避免露出只保存却不生效的设置 |
+| Computer access、Voice chat、Updates 子页 | Settings 左侧 `access`/`voice`/`updates` | Access/Voice 当前为明确缺失说明；Updates 接 `UpdatesPanel`。尚未逐项对照官方授权规则、语音引擎和更新生命周期，不能把这些子页计入本次完整审查 |
+| Computers & devices、Network、Usage 原为独立 rail entry | `ComputersPage`、`NetworkPage`、`UsagePage`，不在 Settings 子侧栏 | 本计划已有各自 Computers、Network/Usage crosswalk；不重复审查 |
+
+**节点判断：**Settings General 与侧栏入口的静态映射完成；本轮仅修复已确认平台来源的两个本机标签。偏好缺失项没有完整效果消费链或需要 Remote/native 能力，不伪造控件。未运行测试、构建、check、Host、Remote 或 UI；UI 及真实平台标签仍未验收。
+
+### U0b 路由覆盖清单（当前源码映射范围）
+
+该表追踪路由/入口级源码对照，不代表对应产品功能已验收；“已审”只覆盖备注中列出的行为范围。官方入口以 `official-electron/apps/desktop/src/renderer/` 为准，TSX 以 `nsh-client/src/app/MainWindow.tsx` 与页面实现为准。
+
+| 官方原版入口 | 当前 TSX 映射 | U0b 状态 / 边界 |
+| --- | --- | --- |
+| `ChatWindow` / `BotRoster` | `MainWindow` 的 Bots/聊天入口与 `props.chat` | 路由 crosswalk 未完成；Bot 创建/编辑、主聊天发送与历史已有专项实现审查，但不等于完整入口映射 |
+| `ThreadsPage` | `MainWindow` + `ThreadList`/`ThreadTools` | 已审列表分组/排序、工作线程与队列动作的相关源码范围；运行和视觉未验收 |
+| `WorkflowsView` | `WorkflowsPage` | 未审 U0b 路由映射；复杂画布验证受既有熔断限制 |
+| `settings/ComputersView` | `ComputersPage`；账户/SSH/Cloud 的禁用 placeholder 在 `RemotePage` | Computers crosswalk 已审；本机标签已按平台声明修正。Remote 能力仍禁用、依赖缺口不算实现 |
+| `settings/NetworkView` | `NetworkPage` | 已审基础列表/创建/加入/邀请/离开与原生阻断；不含全视觉和真实服务验收 |
+| `settings/UsageLimits` / `UsageChooser` | `UsagePage` | 已审 read/order/shown 与 label/旧读数；拖动交互未审/未接 |
+| `settings/SettingsView` | `SettingsPage` | General/侧栏路由映射本轮完成；Account、Language、text size、System/Privacy 与 Support 的缺项及条件见上表；Access/Voice/Updates 子页行为仍未审 |
+| `bots/MemoryView` / `MemoryFiles` / `MemoryInfoSheet` | `MemoryPage`/model/controller | 已审只读职责与入口映射；运行/视觉未验收 |
+| `routines/RoutinesView` | `RoutinesPage` | 只审 Follow-up 文案/时间映射；完整列表、编辑、日程、Webhook 等路由行为未审 |
+| `marketplace/MarketplaceView` 及子页 | `ExtensionsPage` | 未审 U0b 路由映射；Connector/Webhook 有独立阶段记录和验证熔断 |
+| `library/LibraryView` | `MainWindow` 的可选 `props.library` | 未审完整路由映射；Library 页面由外部 adapter 注入，不能仅按占位或组件存在推导完整 |
+
+**未覆盖的非页面入口：**`ChatWindow` 的顶栏/菜单、搜索、独立窗口、Sheets/Dialogs、权限/更新/账户提示和全局快捷键仍未形成完整入口清单；后续按原版 source entry 逐项映射，不重复已标记的局部对照，也不以页面列表代替文件级 inventory。
+
 ### U8a — Usage 窗口名称与旧读数状态
 
 - **状态**：静态接线待验收；由本轮 U0b 源码对照确认的独立 TSX 字段遗漏已修正，无新增原生依赖。
@@ -242,6 +274,7 @@
 | U0b Memory 源码职责映射 | 本轮窄范围静态映射完成，全量节点仍进行中 | 见本节五项原文件对应关系；确认官方文件内容为只读，设置写入不等于笔记编辑；无代码扩展、测试或视觉结论 |
 | U0b Network/Usage 源码映射 | 本轮静态对照完成，全量节点仍进行中 | Network 高级管理依赖原生精确动作和多 Session roster；Usage 读写接线与原版交互差异见执行记录；无实现/测试 |
 | U0b Computers 路由源码映射 | 本轮静态对照完成，全量节点仍进行中 | 本机 Host 状态与 connect/refresh 已接线；SSH/账户/Cloud/配对/其他账户电脑依赖未启用的 Remote session 和可信 native 投影/回执；无安全独立差异，本轮无代码实现或运行验收 |
+| U0b Settings 主路由映射 | 静态对照完成；两处平台标签已修复，待验收 | 官方 `window.codync.platform === 'darwin'` 与生成声明 `process.platform === 'macos'` 已按各自平台枚举映射；本轮改 Computers 标题和 Settings 分组文案。其余 General 缺项按消费链/Remote/native 依赖记录，未造空控件；测试/build/UI 未运行 |
 | U8a Usage label/旧读数状态 | 已静态接线待验收 | 按官方 windowTitle/isOutOfDate 消费 label/failedAt，缺 label 兼容旧别名；新增2项模型用例及既有 UI fixture 修订执行0；无原生修改或真实服务请求 |
 | U6a Routine Follow-up 时间 | 已静态接线待验收 | 对照官方 `followUpLine` 实现到期/同日/跨日显示，使用所选语言和系统时区；新增 formatter 回归源码及隔离 Routine fixture/UI 断言，执行0；无原生改动 |
 | U2b 并行线程能力门控 | 本轮实现完成，静态审查后提交 | 官方 BotEditor 仅在 saved.maxThreads 可用时显示；TSX 使用同 ID 的当前 `botConfig()` 字段存在性区分缺省（不支持）与 null（Unlimited），新 Bot/不支持 Host 不显示控件。沿现有 draft/updateBot，无 native 扩展；熔断测试/build/UI 未运行 |
@@ -255,7 +288,7 @@
 
 1. U0a 已收束当前状态冲突；U0b 仍按官方 renderer 文件与现有路由逐步交叉核验，已完成的 Threads/Memory/Network/Usage/Routine Follow-up/Computers 映射不得重复；全量 inventory 未审部分保留原状态。U2a 源码入口已接线，需在合法验证条件改变后验收。
 2. U4a.3 审入已推送，U4a.4 静态接线交付；U4a.5 等精确 Session 元数据契约，当前不扩 native；不声称 name-event、真实分组/排序或完整 parity 已验收。
-3. U8a Usage 显示差异与 U6a Routine Follow-up 时间文案已静态接线。继续在 U0b 选择未审过的 renderer 路由，不重查 U4a.1/Memory/Network/Usage/Routine follow-up。Network 高级管理/U4a.5 缺精确原生接口，不提前实现；Usage 拖动等候选另设窄节点后推进，运行验收仍需合法解除门禁。
+3. U8a Usage 显示差异与 U6a Routine Follow-up 时间文案已静态接线。继续在 U0b 选择未审过的 renderer 路由，不重查 U4a.1/Memory/Network/Usage/Routine follow-up/Computers/Settings。Network 高级管理/U4a.5 缺精确原生接口，不提前实现；Usage 拖动等候选另设窄节点后推进，运行验收仍需合法解除门禁。
 4. 仅在协调者提供新且非等价的验收条件后，逐阶段重评 U1…U11 的运行验证；不是本计划的默认立即动作。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。
