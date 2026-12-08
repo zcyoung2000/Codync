@@ -3476,6 +3476,7 @@ fn apply_event_with_store(
                 }
             }
         }
+        "entry" if main_history::stale_main_entry(&current, &event["entry"]) => {}
         "entry" => {
             if let Some(entry) = event.get("entry") {
                 current.main_history_updates.observe_entry(entry);

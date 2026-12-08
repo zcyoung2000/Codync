@@ -343,6 +343,7 @@ fn main_history_page(
     answer: &Value,
 ) -> Result<Value, String> {
     let bot_id = string(body, "botId")?;
+    let window_id = snapshot.main_history.window_id.ok_or("main history window is not loaded")?;
     let entries = answer["entries"]
         .as_array()
         .ok_or("Host main history response has no entries page")?;
@@ -396,8 +397,8 @@ fn main_history_page(
         }
     }).collect();
     let result = json!({
-        "target":{"botId":bot_id,"historyGeneration":body["cursor"]["historyGeneration"],
-            "windowId":snapshot.main_history.window_id.expect("validated loaded window").to_string()},
+        "target":{"botId":bot_id,"historyGeneration":body["cursor"]["historyGeneration"]},
+        "windowId":window_id.to_string(),
         "entries":super::projection::messages(&messages),
         "removedIds":removed_ids,
         "nextCursor":next_cursor,

@@ -4,23 +4,12 @@ use std::collections::VecDeque;
 const UPDATE_JOURNAL_CAPACITY: usize = 32;
 const UPDATE_ENTRY_LIMIT: usize = 16 * 1024;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct UpdateJournal {
     through: u64,
     dropped_through: u64,
     records: VecDeque<Value>,
     overflowed: bool,
-}
-
-impl Default for UpdateJournal {
-    fn default() -> Self {
-        Self {
-            through: 0,
-            dropped_through: 0,
-            records: VecDeque::new(),
-            overflowed: false,
-        }
-    }
 }
 
 impl UpdateJournal {
@@ -55,9 +44,6 @@ impl UpdateJournal {
             } else {
                 Some(json!({"botId":bot_id,"kind":"invalidate"}))
             }
-        } else if matches!(entry["kind"].as_str(), Some("user" | "agent" | "permission" | "notice")) {
-            Some(json!({"botId":bot_id,"kind":"remove","id":id,"seq":seq,
-                "rev":entry["rev"].as_i64().filter(|rev| *rev >= 0)}))
         } else {
             None
         };
@@ -82,6 +68,10 @@ impl UpdateJournal {
         };
         self.through = sequence;
         record["sequence"] = sequence.to_string().into();
+        if !serde_json::to_vec(&record).is_ok_and(|bytes| bytes.len() <= UPDATE_ENTRY_LIMIT) {
+            let bot_id = record["botId"].as_str().filter(|id| !id.is_empty() && id.len() <= 200);
+            record = json!({"sequence":sequence.to_string(),"botId":bot_id,"kind":"invalidate"});
+        }
         if self.records.len() == UPDATE_JOURNAL_CAPACITY
             && let Some(dropped) = self.records.pop_front()
         {
@@ -92,6 +82,20 @@ impl UpdateJournal {
         }
         self.records.push_back(record);
     }
+}
+
+pub(super) fn stale_main_entry(snapshot: &Snapshot, entry: &Value) -> bool {
+    snapshot.selected_bot.as_deref() == entry["botId"].as_str()
+        && entry["rev"].as_i64().is_some_and(|incoming| {
+            let removed_revision = entry["id"].as_str()
+                .and_then(|id| snapshot.main_history.removed_revisions.get(id));
+            removed_revision.is_some_and(|revision| *revision > incoming)
+                || snapshot.messages.iter().chain(&snapshot.trace_messages).any(|held| {
+                Some(held.id.as_str()) == entry["id"].as_str()
+                    && Some(held.bot_id.as_str()) == entry["botId"].as_str()
+                    && held.rev.is_some_and(|revision| revision > incoming)
+            })
+        })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +110,7 @@ pub struct MainHistory {
     generation: u64,
     serial: u64,
     removed: BTreeSet<String>,
+    removed_revisions: BTreeMap<String, i64>,
     observed: BTreeSet<String>,
 }
 
@@ -122,6 +127,7 @@ impl Default for MainHistory {
             generation: 0,
             serial: 0,
             removed: BTreeSet::new(),
+            removed_revisions: BTreeMap::new(),
             observed: BTreeSet::new(),
         }
     }
@@ -180,6 +186,8 @@ impl MainHistory {
         if same_chat {
             self.removed.retain(|id| !live.observed.contains(id));
             self.removed.extend(live.removed.iter().cloned());
+            self.removed_revisions.retain(|id, _| !live.observed.contains(id));
+            self.removed_revisions.extend(live.removed_revisions.iter().map(|(id, revision)| (id.clone(), *revision)));
         }
     }
 }
@@ -356,8 +364,12 @@ pub(super) fn observe_entry(current: &mut Snapshot, entry: &Value) {
         current.main_history.observed.insert(id.into());
         if entry["data"]["removed"] == true {
             current.main_history.removed.insert(id.into());
+            if let Some(revision) = entry["rev"].as_i64().filter(|revision| *revision >= 0) {
+                current.main_history.removed_revisions.insert(id.into(), revision);
+            }
         } else {
             current.main_history.removed.remove(id);
+            current.main_history.removed_revisions.remove(id);
         }
     }
 }

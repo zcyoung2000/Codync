@@ -32,14 +32,13 @@ fn main_history_window(snapshot: &Snapshot, messages: &Value) -> Value {
     };
     let mut first_delivered = None;
     let mut first_hidden = None;
-    let mut has_persisted = false;
     let mut unlocated_row = false;
+    let raw_floor = if history.before_seq == i64::MAX { 0 } else { history.before_seq };
     for row in rows {
         let id = row["id"].as_str();
         if id.is_some_and(|id| id.starts_with("local-")) {
             continue;
         }
-        has_persisted = true;
         if row["botId"].as_str() != Some(bot_id) || id.is_none_or(str::is_empty) {
             unlocated_row = true;
             continue;
@@ -48,6 +47,9 @@ fn main_history_window(snapshot: &Snapshot, messages: &Value) -> Value {
             unlocated_row = true;
             continue;
         };
+        if seq < raw_floor {
+            continue;
+        }
         if row["truncated"] == true {
             first_hidden = Some(first_hidden.map_or(seq, |hidden: i64| hidden.min(seq)));
         } else {
@@ -58,7 +60,7 @@ fn main_history_window(snapshot: &Snapshot, messages: &Value) -> Value {
         None
     } else if let Some(first) = first_delivered {
         (first_hidden.is_none_or(|hidden| hidden >= first)).then(|| first.to_string())
-    } else if !has_persisted {
+    } else if first_hidden.is_none() {
         Some(i64::MAX.to_string())
     } else {
         None
@@ -183,7 +185,7 @@ pub(super) fn project(shared: &Shared, snapshot: Option<&Snapshot>) -> Value {
                 value["snapshot"][key] = Value::Null;
             }
             value["snapshot"]["truncated"]["budget"] = true.into();
-            value["snapshot"]["history"]["window"]["beforeSeq"] = Value::Null;
+            value["snapshot"]["history"]["window"] = Value::Null;
         }
     }
     if serde_json::to_vec(&value).is_ok_and(|bytes| bytes.len() > POLL_LIMIT) {

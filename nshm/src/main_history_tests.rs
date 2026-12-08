@@ -104,6 +104,9 @@ fn main_history_update_journal_sends_removals_and_invalidation_instead_of_stale_
     updates.observe_entry(&json!({"id":"oversized","botId":"a","seq":4,"kind":"user",
         "data":{"text":"x".repeat(17 * 1024)}}));
     updates.observe_entry(&json!({"type":"malformed"}));
+    updates.observe_entry(&json!({"id":"x".repeat(17 * 1024),"botId":"a","seq":5,
+        "kind":"user","data":{"removed":true}}));
+    updates.observe_entry(&json!({"botId":"x".repeat(17 * 1024)}));
     let projected = updates.project();
     assert_eq!(projected["records"][0]["kind"], "remove");
     assert_eq!(projected["records"][0]["rev"], 2);
@@ -111,6 +114,11 @@ fn main_history_update_journal_sends_removals_and_invalidation_instead_of_stale_
     assert_eq!(projected["records"][1]["botId"], "a");
     assert_eq!(projected["records"][2]["kind"], "invalidate");
     assert_eq!(projected["records"][2]["botId"], Value::Null);
+    assert_eq!(projected["records"][3]["kind"], "invalidate");
+    assert_eq!(projected["records"][4]["botId"], Value::Null);
+    for record in projected["records"].as_array().unwrap() {
+        assert!(serde_json::to_vec(record).unwrap().len() <= 16 * 1024);
+    }
 }
 
 #[test]
