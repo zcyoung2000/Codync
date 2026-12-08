@@ -8,6 +8,7 @@ import { Select } from "../../ui/Select";
 import { Switch } from "../../ui/Switch";
 import { string } from "../contracts";
 import { UpdatesPanel } from "./UpdatesPanel";
+import { HiddenBotsSection } from "./HiddenBotsSection";
 
 export interface LoginItemSettings {
   read(): Promise<boolean>;
@@ -89,6 +90,7 @@ export function SettingsPage(props: { store: AppStore; preferences: AppPreferenc
           <Text class="text-sm text-muted-foreground">菜单、窗口和控件跟随所选主题。</Text>
         </Card>
         <Card title="聊天列表"><Switch label="按分组展示 Bot" checked={props.preferences.value().groupBots} onChange={groupBots => props.preferences.update({ groupBots })} /></Card>
+        <HiddenBotsSection store={props.store} />
         <Card title="通知与活动"><Switch label="回复通知" checked={props.preferences.value().notifyReplies} onChange={enabled => void notifications(enabled)} /><If when={permission()}><Text role="summary" class="text-sm text-muted-foreground">{permission()}</Text></If><Switch label="显示活动浮窗" checked={props.preferences.value().activityWindow} onChange={activityWindow => props.preferences.update({ activityWindow })} /></Card>
         <Card title="系统">
           <Switch label="登录时打开" checked={launchAtLogin()} disabled={changingLogin() || loginItemState() !== "ready"} onChange={enabled => { void setLoginItem(enabled); }} />

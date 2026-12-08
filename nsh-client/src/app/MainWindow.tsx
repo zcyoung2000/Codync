@@ -1,5 +1,5 @@
 import type { JSX } from "nsh";
-import { computed, List, signal, Text, View } from "nsh";
+import { cleanup, computed, List, signal, Text, View } from "nsh";
 import { AlertDialog } from "nsh/base";
 import type { AppPreferences } from "./preferences";
 import type { AppPage, AppStore } from "./store";
@@ -24,6 +24,7 @@ import { unavailableRemote } from "./remote";
 import { CreateThread, ThreadActions } from "../features/chat/ThreadTools";
 import { createArchive } from "./archive";
 import { ThreadList } from "../features/chat/ThreadList";
+import { createBotVisibility, rosterIncomplete, visibilityEligible } from "./bot-visibility";
 
 const navigation: { id: AppPage; label: string; icon: IconName }[] = [
   { id: "bots", label: "Bots", icon: "chat" }, { id: "threads", label: "Threads", icon: "threads" },
@@ -43,6 +44,12 @@ export function MainWindow(props: { store: AppStore; preferences: AppPreferences
   const editorSequence = signal(0);
   const newThread = signal<{ key: number; botId: string } | null>(null);
   const archive = createArchive(props.store, () => page() === "threads");
+  const visibility = createBotVisibility(props.store);
+  cleanup(visibility.close);
+  const hideBot = (id: string) => visibility.change(id, true, async name => {
+    const answer = await AlertDialog.show({ title: `从侧栏隐藏“${name}”？`, description: "操作前会选中对应 Bot。不会删除 Bot 或聊天记录，可在 Settings 的已隐藏 Bot 区域恢复。", actions: [{ id: "cancel", label: "取消", role: "cancel" }, { id: "hide", label: "隐藏", role: "default" }] });
+    return answer.action === "hide";
+  });
   const fullBot = (row: JsonObject) => ({ ...object(row.config), id: row.id ?? null, name: row.name ?? null, backend: row.backend ?? null });
   const choose = (id: string) => { if (props.store.selectionAction()) return; page.set("bots"); void props.store.select(id); };
   const openEditor = (bot: JsonObject | null, group = false) => { editorSequence.update(value => value + 1); edit.set({ key: editorSequence(), bot, group }); };
@@ -50,7 +57,7 @@ export function MainWindow(props: { store: AppStore; preferences: AppPreferences
     const query = search().trim().toLowerCase();
     const bots = props.store.bots().filter(bot => {
       const config = object(bot.config);
-      return config.deleted !== true && (filter() === "archived" ? config.archived === true : config.archived !== true)
+      return config.deleted !== true && config.hidden !== true && (filter() === "archived" ? config.archived === true : config.archived !== true)
         && (filter() !== "pinned" || config.pinned === true) && (filter() !== "unread" || Number(bot.unread) > 0)
         && `${string(bot.name)} ${string(bot.backend)}`.toLowerCase().includes(query);
     });
@@ -94,7 +101,9 @@ export function MainWindow(props: { store: AppStore; preferences: AppPreferences
           <WorkflowPins client={props.store.feature} onOpen={id => { workflowFocus.set(id); page.set("workflows"); }} />
           <List each={rows()} keyExtractor={row => row.key} class="flex-1 min-h-0" estimatedItemSize={64} empty={<Empty title={props.store.online() ? "没有匹配的 Bot" : "尚未连接"} description={props.store.online() ? "从右上角新建 Bot。" : "前往 Computers 连接本机 Host。"} />}>
             {row => <If when={row().bot} else={<Button label={row().section} variant="ghost" selected={!folded().includes(row().section)} onPress={() => folded.update(current => current.includes(row().section) ? current.filter(section => section !== row().section) : [...current, row().section])}><Icon name={folded().includes(row().section) ? "folder" : "down"} /></Button>}>
-              <View class="px-2 py-0.5"><Button label={props.store.selectionAction() === row().bot?.id ? "正在切换…" : string(row().bot?.name)} variant="ghost" busy={props.store.selectionAction() === row().bot?.id} disabled={!!props.store.selectionAction() || props.store.threadOpenState()?.pending === true} selected={props.store.botId() === row().bot?.id} onPress={() => choose(string(row().bot?.id))} testID={`bot-${string(row().bot?.id)}`} /><View class="flex-row gap-2 px-3 pb-2"><Text class="flex-1 truncate text-xs text-muted-foreground">{string(row().bot?.activity) || string(row().bot?.status)}</Text><If when={Number(row().bot?.unread) > 0}><Text class="text-xs text-primary">{String(row().bot?.unread)}</Text></If></View></View>
+              <View class="px-2 py-0.5"><View class="flex-row items-center"><View class="min-w-0 flex-1"><Button label={props.store.selectionAction() === row().bot?.id ? "正在切换…" : string(row().bot?.name)} variant="ghost" busy={props.store.selectionAction() === row().bot?.id} disabled={!!props.store.selectionAction() || props.store.threadOpenState()?.pending === true || visibility.pending() !== null} selected={props.store.botId() === row().bot?.id} onPress={() => choose(string(row().bot?.id))} testID={`bot-${string(row().bot?.id)}`} /></View>
+                <If when={!rosterIncomplete(props.store.snapshot()) && visibilityEligible(row().bot ?? undefined, true)}><Menu label={`Bot 显示操作 ${string(row().bot?.name)}`} icon="more" items={[{ label: "从侧栏隐藏…", disabled: !visibility.canChange(string(row().bot?.id), true), onSelect: () => { void hideBot(string(row().bot?.id)); } }]} /></If>
+              </View><View class="flex-row gap-2 px-3 pb-2"><Text class="flex-1 truncate text-xs text-muted-foreground">{string(row().bot?.activity) || string(row().bot?.status)}</Text><If when={Number(row().bot?.unread) > 0}><Text class="text-xs text-primary">{String(row().bot?.unread)}</Text></If></View></View>
             </If>}
           </List>
         </If>
