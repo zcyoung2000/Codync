@@ -217,6 +217,23 @@ fn execute(shared: &Shared, job: &Job) -> Result<Value, String> {
             limit,
             &answer,
         )?
+    } else if job.method == "mainHistory" {
+        main_history_context(&before, &job.body)?;
+        let bot_id = string(&job.body, "botId")?;
+        let cursor = &job.body["cursor"];
+        let before_seq = string(cursor, "beforeSeq")?
+            .parse::<i64>()
+            .map_err(|_| "invalid main history cursor")?;
+        let limit = job.body["limit"].as_u64().expect("validated limit");
+        let answer = bounded_call(
+            &config,
+            "history",
+            json!({"botId":bot_id,"beforeSeq":before_seq,"limit":limit}),
+            job.deadline,
+        )?;
+        let current = checked_snapshot(shared, job, &runtime)?;
+        main_history_context(&current, &job.body)?;
+        main_history_page(&current, &job.body, before_seq, limit, &answer)?
     } else if matches!(job.method.as_str(), "readArtifact" | "readUpload") {
         super::library::read(&config, &job.method, &job.body, job.deadline, || {
             let current = checked_snapshot(shared, job, &runtime)?;
@@ -270,6 +287,9 @@ fn execute(shared: &Shared, job: &Job) -> Result<Value, String> {
             return Err("thread history task association changed; page discarded".into());
         }
     }
+    if job.method == "mainHistory" {
+        main_history_context(&after, &job.body)?;
+    }
     if job.method == "readFile" {
         let data = value["data"].as_str().ok_or("invalid file data")?;
         let bytes = base64::engine::general_purpose::STANDARD
@@ -301,6 +321,98 @@ fn execute(shared: &Shared, job: &Job) -> Result<Value, String> {
     }
     Ok(value)
 }
+
+fn main_history_context(snapshot: &Snapshot, body: &Value) -> Result<(), String> {
+    if snapshot.selected_thread.is_some()
+        || snapshot.main_history.initial_loading
+        || !snapshot.main_history.belongs_to_main_chat(snapshot)
+        || snapshot.selected_bot.as_deref() != body["botId"].as_str()
+        || numeric(&body["cursor"], "historyGeneration")? != snapshot.history_request_generation
+    {
+        return Err("main history target or cursor is stale; no page returned".into());
+    }
+    Ok(())
+}
+
+fn main_history_page(
+    snapshot: &Snapshot,
+    body: &Value,
+    before_seq: i64,
+    limit: u64,
+    answer: &Value,
+) -> Result<Value, String> {
+    let bot_id = string(body, "botId")?;
+    let entries = answer["entries"]
+        .as_array()
+        .ok_or("Host main history response has no entries page")?;
+    if entries.len() > limit as usize {
+        return Err("Host main history exceeded the requested page limit".into());
+    }
+    let mut previous_seq = 0;
+    let mut ids = std::collections::BTreeSet::new();
+    for entry in entries {
+        let seq = entry["seq"]
+            .as_i64()
+            .filter(|seq| *seq > previous_seq && *seq < before_seq)
+            .ok_or("Host main history sequence is invalid or unordered")?;
+        let id = entry["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or("Host main history entry has no identity")?;
+        if entry["botId"].as_str() != Some(bot_id.as_str()) || !ids.insert(id) {
+            return Err("Host main history entry belongs to a different or duplicate identity".into());
+        }
+        previous_seq = seq;
+    }
+    let next_cursor = if entries.len() == limit as usize {
+        let first = entries.first().ok_or("Host returned an empty full main-history page")?;
+        Some(json!({
+            "botId":bot_id,
+            "historyGeneration":body["cursor"]["historyGeneration"],
+            "beforeSeq":first["seq"].as_i64().expect("validated sequence").to_string()
+        }))
+    } else {
+        None
+    };
+    let mut removed_ids = Vec::new();
+    let messages: Vec<_> = entries.iter().filter_map(|entry| {
+        let id = entry["id"].as_str().expect("validated entry identity");
+        if entry["data"]["removed"] == true
+            || snapshot.main_history.removed(id)
+            || snapshot.trace_messages.iter().any(|row| row.id == id && row.data["removed"] == true)
+        {
+            removed_ids.push(id);
+            None
+        } else if let Some(live) = snapshot.messages.iter().find(|row| {
+            row.id == id
+                && row.bot_id == bot_id
+                && row.seq == entry["seq"].as_i64().expect("validated sequence")
+                && row.rev.zip(entry["rev"].as_i64()).is_none_or(|(live, page)| live >= page)
+        }) {
+            Some(live.clone())
+        } else {
+            crate::message_from_entry(entry)
+        }
+    }).collect();
+    let result = json!({
+        "target":{"botId":bot_id,"historyGeneration":body["cursor"]["historyGeneration"]},
+        "entries":super::projection::messages(&messages),
+        "removedIds":removed_ids,
+        "nextCursor":next_cursor,
+        "exhausted":entries.len() < limit as usize
+    });
+    if serde_json::to_vec(&result)
+        .map_err(|_| "invalid main history page JSON")?
+        .len()
+        > 4 * 1024 * 1024
+    {
+        return Err("main history page exceeds the public result budget".into());
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod main_history_tests;
 
 fn thread_history_page(
     target: &crate::ThreadSelection,
