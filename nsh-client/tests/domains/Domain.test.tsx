@@ -56,6 +56,18 @@ test("Routine listing refreshes background changes without a manual refresh or m
   expect(app.texts()).toContain("request:{}");
 }, 30_000);
 
+test("Routine editor keeps Bot-defined interval triggers instead of offering unsupported schedule kinds", async () => {
+  const app = await open("./DomainFixture.tsx", { width: 1200, height: 800, platform: "macos" });
+  await app.press("label:模拟已有 interval Routine");
+  await app.press("label:刷新");
+  await app.waitFor("text:Existing interval");
+  await app.press("label:编辑…");
+  await app.waitFor("text:保留 Bot 的每 30 分钟排程");
+  expect(app.texts()).toContain("由 Bot 设置");
+  expect(app.texts()).not.toContain("固定间隔");
+  expect(app.texts()).not.toContain("一次性");
+}, 30_000);
+
 test("Routine initial-load retry recovers the Host schedule and retains entered text", async () => {
   const app = await open("./DomainFixture.tsx", { width: 1200, height: 800, platform: "macos" });
   await app.press("label:模拟下次排程加载失败");

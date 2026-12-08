@@ -17,6 +17,11 @@ function initialSchedule(): JsonObject {
   return { kind: "cron", amount: "1", unit: 3600, calendarStyle: "daily", weekday: 1, selectedDays: [], monthDay: 1, minuteStep: 15, hour: 9, minute: 0, at: 0, expression: "", zone: localeSettings().timeZone || "UTC", original: [] };
 }
 
+function keepsOriginalSchedule(routine: JsonObject): boolean {
+  const triggers = array(routine.triggers).map(object);
+  return !!routine.id && (triggers.length > 1 || triggers.length === 1 && !["cron", "webhook"].includes(string(triggers[0].type)));
+}
+
 export function RoutinesPage(props: { client: FeatureClient; language?: "zh" | "en" }) {
   const formatFollowUp = (at: number) => {
     const language = props.language ?? "zh";
@@ -120,7 +125,8 @@ function RoutineEditor(props: { client: FeatureClient; routine: JsonObject; onCl
     try {
       const result = object(await props.client.read("routineSchedule", { triggers: props.routine.triggers ?? [], timeZone: string(schedule().zone) }));
       if (disposed || ticket !== generation || botId !== props.client.botId()) return;
-      schedule.set({ ...initialSchedule(), ...object(result.draft) }); loaded.set(true);
+      const draft = object(result.draft);
+      schedule.set({ ...initialSchedule(), ...draft, kind: ["cron", "webhook"].includes(string(draft.kind)) ? draft.kind : "keep" }); loaded.set(true);
     } catch (failure) { if (!disposed && ticket === generation && botId === props.client.botId()) scheduleError.set(String(failure)); }
     finally { if (!disposed && ticket === generation) loading.set(false); }
   };
@@ -154,9 +160,7 @@ function RoutineEditor(props: { client: FeatureClient; routine: JsonObject; onCl
       <Field label="任务指令" value={instruction()} onChange={instruction.set} multiline />
       <If when={loaded()} else={<Text role="summary" class="text-sm text-muted-foreground">{loading() ? "正在加载原排程…" : "排程尚未加载，请重试读取。"}</Text>}>
       <Select label="触发方式" value={string(schedule().kind)} onChange={kind => update({ kind: kind ?? "cron" })}
-        items={[{ value: "cron", title: "时间排程" }, { value: "interval", title: "固定间隔" }, { value: "once", title: "一次性" }, { value: "webhook", title: "Webhook" }, ...(array(props.routine.triggers).length ? [{ value: "keep", title: "保留 Bot 原排程" }] : [])]} />
-      <If when={schedule().kind === "interval"}><View class="flex-row gap-3"><Field label="每隔" value={string(schedule().amount)} onChange={amount => update({ amount })} /><Select label="间隔单位" value={String(number(schedule().unit))} onChange={unit => update({ unit: Number(unit) })} items={[{ value: "1", title: "秒" }, { value: "60", title: "分钟" }, { value: "3600", title: "小时" }, { value: "86400", title: "天" }]} /></View></If>
-      <If when={schedule().kind === "once"}><Field label="执行时间（Unix 毫秒）" value={String(number(schedule().at))} onChange={at => update({ at: Number(at) })} description={new Date(number(schedule().at)).toLocaleString()} /></If>
+        items={[...(keepsOriginalSchedule(props.routine) ? [{ value: "keep", title: "由 Bot 设置" }] : []), { value: "cron", title: "时间排程" }, { value: "webhook", title: "Webhook" }]} />
       <If when={schedule().kind === "cron"}>
         <Select label="重复" value={string(schedule().calendarStyle)} onChange={calendarStyle => update({ calendarStyle: calendarStyle ?? "daily" })}
           items={[{ value: "minutes", title: "每隔几分钟" }, { value: "hourly", title: "每小时" }, { value: "daily", title: "每天" }, { value: "weekdays", title: "工作日" }, { value: "weekly", title: "每周" }, { value: "days", title: "指定星期" }, { value: "monthly", title: "每月" }, { value: "custom", title: "自定义 Cron" }]} />

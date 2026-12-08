@@ -330,10 +330,17 @@
 
 ### U6e — Routine 列表持续更新
 
-- **状态/范围**：静态接线待验收；基于 `d160da7f602b153c8f924fe682d3e5e6775de019`，补 Routine runs/排程/跟进列表只能手动刷新的实际差异，不扩编辑器或认证能力。
+- **状态/范围**：实现与既有接口静态对齐；运行验收仍待门禁解除。基于 `d160da7f602b153c8f924fe682d3e5e6775de019`，补 Routine runs/排程/跟进列表只能手动刷新的实际差异，不扩编辑器或认证能力。
 - **原版依据**：`official-electron/apps/desktop/src/renderer/views/routines/RoutinesView.tsx:61` 的 tick 在 `await load()` 后以 `setTimeout(tick, 3000)` 再读，切 Bot/卸载取消。读取失败保留已有列表并显示错误，下一个 tick 继续读取。
 - **既有接口/实现**：沿用 `createRead(client, 'routines', {botId})` 与已冻结 `routines` read；NSH 0.8 `effect`/`cleanup` 根据 Bot、online、loading 安排一次性 timer。读取进行中不发轮询；读取结束后等待3秒，手动或 mutation 后 refresh 会重新开始等待；离线/切 Bot/卸载清理 timer，回调再核原 Bot。原 createRead generation/disposed fence 与失败保留逻辑不改。仅读列表，不重发 mutation、不清除 Unknown、不将列表变化当动作回执。
 - **owner/验证**：仅 TSX 页面、原有 Domain fixture/test 与本计划；没有原生协议变化。新增1项回归源码覆盖后台 follow-up 内容变化无需手动刷新即被下一次读取显示，并确认未发 mutation，执行0。只做源码静态审查及 `git diff --check`；不运行测试/build/check/fmt/Host/Remote/UI。计时、切目标/卸载和真实 Host 行为仍待合法运行验收，不能称实时同步已通过。
+
+### U6f — Routine 编辑器原排程保留语义
+
+- **状态/范围**：静态接线待验收；源码基线 `f7f6f7264a06f1a8a731f08c5a6e7dc23fb90371`。修复表单暴露官方不支持的 interval/once 编辑模式，并保留 Bot 已设置的非 cron/Webhook 与多触发器排程。
+- **官方依据**：`official-electron/apps/desktop/src/renderer/views/routines/RoutineEditorView.tsx` 的 `keepsOriginal/options/loadSchedule/triggerFields`：只提供 Schedule、Webhook、符合条件的 Set by bot；任何不是 cron/webhook 的已载入 schedule kind 归到 keep，默认详情使用当前 Routine 排程描述，不把原始触发器编辑成新字段。
+- **实现映射**：TSX 在 hydrate 时将非 cron/webhook kind 归一为 `keep`，只有已有 Routine 且触发器为多个，或单个非 cron/webhook 类型时才展示“由 Bot 设置”；选项限 cron/webhook/keep，删除无官方入口的 interval/once 表单。仍经 `routineSchedule({draft})` Host 校验并将返回的原 triggers 用现有 `saveRoutine` 送回，不猜测或转换 interval/once 字段。
+- **owner/验证**：仅 TSX Routine 页面、Domain fixture/test 与计划文件；新增1项回归源码表示 interval 类型以原排程保留且不显示 unsupported editor kind，执行0。仅静态审查与 `git diff --check`；测试/build/check/fmt/Host/Remote/UI仍不运行，真实保留/保存及视觉未验收。
 
 ### 节点状态
 
@@ -352,7 +359,8 @@
 | U0b Workflows / ChatWindow / Settings / Routine editor parity | **接线待验收 + 子能力依赖阻断** | Workflows 已有的 graph/run 接线不覆盖 side chat/持续状态；ChatWindow desktop commands、Settings access/voice/自动更新、Routine OS FolderPicker 缺精确 NSH capability/接入。逐项见本轮矩阵 |
 | U6c Routine 保存快捷键 | **静态接线待验收** | `mod+s` 调用现有 guarded save；官方与 NSH keymap 声明对照完成；测试/UI/跨平台焦点未运行 |
 | U6d Routine 初载恢复 | **静态接线待验收** | 初载重读与草稿校验分离；按钮/快捷键同一保存门控；新增1项回归源码执行0，无 native 修改 |
-| U6e Routine 列表持续更新 | **静态接线待验收** | 按原版读取完成后间隔3秒刷新，页面/目标/在线生命周期清理；新增1项回归源码执行0，无 native 修改 |
+| U6e Routine 列表持续更新 | **实现与接口静态对齐；运行待验收** | 按原版读取完成后间隔3秒刷新，页面/目标/在线生命周期清理；新增1项回归源码执行0，无 native 修改 |
+| U6f Routine 原排程保留 | **静态接线待验收** | 官方只允许 keep/cron/webhook；interval/once 保持 Bot 原触发器，不展示伪编辑项；新增1项回归源码执行0，无 native 修改 |
 | U0b Routines 列表状态摘要 | 静态对照完成；U6b 已静态接线 | 已集成 schema 保留 runs，官方摘要优先级/字段已核；纠正此前仅根据文档表格判定 native 缺口。编辑器其余行为待审；未运行验证 |
 | U6b Routine 运行摘要 | 已静态接线待验收 | 卡片消费当前 runs；active → 排程错误 → 最近失败/中断 → 排程描述，保留 Host 顺序。没有轮询频率变更、协议扩展或测试/Host/UI 运行 |
 | U0b Library 路由映射 | 静态对照完成；系统保存/导出未接入 | 官方 DetailsPanel pane 对应正式注入的 TSX `LibraryPage` 主路由/产物卡入口；读取和 rename 已接线，系统保存/浏览器导出未接入。仅静态映射；真实 Host/UI 未验收 |
@@ -373,5 +381,6 @@
 4. 仅在协调者提供新且非等价的验收条件后，逐阶段重评 U1…U11 的运行验证；不是本计划的默认立即动作。
 5. U6d 已修复有源码证据的初载失败恢复阻断，U6c 保存门控同时收敛；不重复该节点或扩写路由映射。U6 文件夹选择、U4a.5 实时电脑名、Extensions curated-only 以及 Remote 仍各守现有依赖边界；下一独立产品阶段须有现成契约和实际差异依据。
 6. U6e 补入既有契约可支持的 Routine 列表持续读取；静态接线与真实计时/Host 验收分开。上述已明确的系统/native 依赖不因本次刷新实现解除，不重启已停止的 Picker/Remote 搜索或重复检查 curated 白名单。
+7. U6f 收敛 Routine editor 到原版支持的 Schedule/Webhook/Set by bot；Bot 创建的 interval/once/multi-trigger 仅按 Host 原触发器保留，列表轮询实现已按源码和现有 `routines` read 接口闭合。新增测试仍是未执行源码，后续优先只推进与这些节点无关且现成接口可支持的产品差异。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。
