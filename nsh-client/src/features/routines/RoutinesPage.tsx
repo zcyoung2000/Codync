@@ -10,12 +10,19 @@ import { Select } from "../../ui/Select";
 import { Switch } from "../../ui/Switch";
 import { Checkbox } from "../../ui/Checkbox";
 import { RoutineWebhookPanel } from "./RoutineWebhookPanel";
+import { followUpLine } from "./follow-up";
 
 function initialSchedule(): JsonObject {
   return { kind: "cron", amount: "1", unit: 3600, calendarStyle: "daily", weekday: 1, selectedDays: [], monthDay: 1, minuteStep: 15, hour: 9, minute: 0, at: 0, expression: "", zone: localeSettings().timeZone || "UTC", original: [] };
 }
 
-export function RoutinesPage(props: { client: FeatureClient }) {
+export function RoutinesPage(props: { client: FeatureClient; language?: "zh" | "en" }) {
+  const formatFollowUp = (at: number) => {
+    const language = props.language ?? "zh";
+    const settings = localeSettings();
+    const locale = settings.languages.find(value => value.toLowerCase().startsWith(language)) ?? (language === "zh" ? "zh-CN" : "en-US");
+    return followUpLine(at, locale, settings.timeZone, Date.now(), language);
+  };
   const listing = createRead(props.client, "routines", () => props.client.botId() ? { botId: props.client.botId() } : null);
   const mutation = createMutation(props.client, listing.refresh);
   const editor = signal<JsonObject | null>(null);
@@ -42,7 +49,7 @@ export function RoutinesPage(props: { client: FeatureClient }) {
       <If when={listing.error() || mutation.error()}><Text role="alert" class="px-5 py-3 text-sm text-destructive">{listing.error() || mutation.error()}</Text></If>
       <List each={array(object(listing.value()).followUps)} keyExtractor={item => string(object(item).id)} estimatedItemSize={72} class="max-h-40" empty={<View />}>
         {item => <View class="flex-row items-center gap-3 border-b border-border px-5 py-3">
-          <View class="flex-1 gap-1"><Text class="text-sm text-foreground">{string(object(item()).note)}</Text><Text class="text-xs text-muted-foreground">{new Date(number(object(item()).at)).toLocaleString()}</Text></View>
+          <View class="flex-1 gap-1"><Text class="text-sm text-foreground">{string(object(item()).note)}</Text><Text class="text-xs text-muted-foreground">{formatFollowUp(number(object(item()).at))}</Text></View>
           <Button label="取消后续任务" variant="ghost" disabled={mutation.blocked()} onPress={() => void act("cancelFollowUp", object(item()))} />
         </View>}
       </List>

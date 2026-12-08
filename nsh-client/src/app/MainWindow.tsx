@@ -152,7 +152,7 @@ export function MainWindow(props: { store: AppStore; preferences: AppPreferences
       <If when={page() === "settings"}><SettingsPage store={props.store} preferences={props.preferences} /></If>
       <If when={page() === "memory" || page() === "library" || page() === "routines"}><View class="flex-row items-center gap-3 border-b border-border px-4 py-2"><Button label="返回聊天" variant="ghost" onPress={() => page.set("bots")} /><Text class="text-sm text-muted-foreground">{string(props.store.bot().name)}</Text></View></If>
       <If when={page() === "memory"}><MemoryPage client={props.store.feature} /></If>
-      <If when={page() === "routines"}><RoutinesPage client={props.store.feature} /></If>
+      <If when={page() === "routines"}><RoutinesPage client={props.store.feature} language={props.preferences.value().language} /></If>
       <If when={page() === "library"}>{props.library ? props.library() : <Empty title="Library 尚未接入" />}</If>
       <If when={props.store.notice()}><View class="border-t border-border bg-card px-4 py-2"><Text role="summary" class="line-clamp-3 text-sm text-muted-foreground">{props.store.notice()}</Text></View></If>
       <Each of={props.store.mutationReceipts().filter(receipt => receipt.outcome === "unknown")}>{receipt => <View class="border-t border-border px-4 py-2"><Text role="alert" class="text-xs text-destructive">{`${receipt().method ?? "操作"} · 原请求 ${receipt().id} 结果未确认；该目标继续锁定，没有自动重发。`}</Text></View>}</Each>

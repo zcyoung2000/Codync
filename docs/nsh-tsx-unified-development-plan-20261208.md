@@ -210,16 +210,25 @@
 - **完成定义**：默认/命名 login 均显示官方窗口名称，旧读数提示不误报“没有读数”的情况；原始结果与 percent/text 保持；新增回归源码准确覆盖此差异。实现使用 `settings/usage-model.ts` 与现有 `UsageWindows`，不改 FeatureClient 或原生协议；Session 在当前中文界面显示“会话”，缺 label 的旧 fixture name/title/id 兼容保留。
 - **验证/风险**：仅静态审查和 diff check；全部 test/build/check/fmt/Host/UI/截图禁令继续有效。新增2项回归源码写入原有 `tests/domains/Domain.test.tsx`，修订已有 Usage UI 用例与 fixture 使用真实 label，全部执行 0，不换入口；真实 UI 待授权验收。拖动、实时 usage event、resetText/时区格式、provider 图标不在本窄阶段内。
 
+### U6a — Routine Follow-up 时间文案
+
+- **状态**：静态接线待验收；U0b 对照确认为独立 TSX 原版语义差异，无原生依赖。
+- **范围**：翻译官方 `routine.ts::followUpLine`：到期/正在等候写“即将跟进”，同一当地日期只写时间，不同日期写区域日期+时间；使用应用选择语言与系统语言地区/时区格式。
+- **前置**：Follow-up 已由 `routines` read 合同投影；遵循 NSH 0.8 `localeSettings()` 的响应式地区/时区规则及其官方 `device-and-environment.md`。
+- **完成定义**：页面有源跟进事项时按当前时间/系统区域显示；纯 formatter 用例覆盖到期、同日、跨日；既有隔离 Routine 页面用例带真实 followUps projection。
+- **验证/风险**：新增1个 formatter 回归与既有 Routine 页面用例/fixture 修订源码，未运行任何 test/build/check/fmt/UI/Host；对跨午夜/系统区域仍待合法运行验收。没有增加翻译服务或 API。
+
 ### 节点状态
 
 | 子节点 | 状态与实际产出 | 证据 / 下一动作 |
 | --- | --- | --- |
 | 计划追踪基线 | 已提交并推送 `aa07388`；仅计划文件 | 基于 `95b99b7`，未带入 Remote 审计目录 |
 | U0a 当前集成摘要 | 静态修订完成；原失败日志和历史验收保留 | `nsh-tsx-status.md` 当前表；核 `reads.rs` main/thread 分派、Store scope、Conversation page 消费、lead 投影和 queue action 分派；不产生运行通过结论 |
-| U0b 全文件/路由映射 | 进行中，未宣称 inventory 已验收 | 增量映射已纳入 U4a.1：official `ThreadsPage.tsx`/`shared/work.ts` 对照 TSX `ThreadList.tsx`/`thread-list.ts`/`preferences.ts`；全量 renderer 文件和路由交叉核验仍未完成，保留原 inventory checkbox |
+| U0b 全文件/路由映射 | 进行中，未宣称 inventory 已验收 | 已完成 Threads、Memory、Network/Usage、Routine Follow-up 的增量 crosswalk；全量 renderer 文件和路由交叉核验仍未完成，保留原 inventory checkbox |
 | U0b Memory 源码职责映射 | 本轮窄范围静态映射完成，全量节点仍进行中 | 见本节五项原文件对应关系；确认官方文件内容为只读，设置写入不等于笔记编辑；无代码扩展、测试或视觉结论 |
 | U0b Network/Usage 源码映射 | 本轮静态对照完成，全量节点仍进行中 | Network 高级管理依赖原生精确动作和多 Session roster；Usage 读写接线与原版交互差异见执行记录；无实现/测试 |
 | U8a Usage label/旧读数状态 | 已静态接线待验收 | 按官方 windowTitle/isOutOfDate 消费 label/failedAt，缺 label 兼容旧别名；新增2项模型用例及既有 UI fixture 修订执行0；无原生修改或真实服务请求 |
+| U6a Routine Follow-up 时间 | 已静态接线待验收 | 对照官方 `followUpLine` 实现到期/同日/跨日显示，使用所选语言和系统时区；新增 formatter 回归源码及隔离 Routine fixture/UI 断言，执行0；无原生改动 |
 | U2b 并行线程能力门控 | 本轮实现完成，静态审查后提交 | 官方 BotEditor 仅在 saved.maxThreads 可用时显示；TSX 使用同 ID 的当前 `botConfig()` 字段存在性区分缺省（不支持）与 null（Unlimited），新 Bot/不支持 Host 不显示控件。沿现有 draft/updateBot，无 native 扩展；熔断测试/build/UI 未运行 |
 | U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
 | U4a 分组投影与 TSX 接线 | U4a.3/4 已推送；静态接线待验收 | native `f488f167a5bdacbba05df39e2b8409e8385907cc`；TSX `8ac4ab4ad7d0adbd9ac25f6f285f42fdce24a114`。新增7项 TSX、3项 native 用例源码未运行；U4a.5 name-event/computer.name fallback 仍阻断 |
@@ -229,9 +238,9 @@
 
 ## 当前下一步顺序
 
-1. U0a 已收束当前状态冲突；U0b 仍按官方 renderer 文件与现有路由逐步交叉核验，已完成的 U4a.1/Memory/Network/Usage 映射不得重复；全量 inventory 未审部分保留原状态。U2a 源码入口已接线，需在合法验证条件改变后验收。
+1. U0a 已收束当前状态冲突；U0b 仍按官方 renderer 文件与现有路由逐步交叉核验，已完成的 Threads/Memory/Network/Usage/Routine Follow-up 映射不得重复；全量 inventory 未审部分保留原状态。U2a 源码入口已接线，需在合法验证条件改变后验收。
 2. U4a.3 审入已推送，U4a.4 静态接线交付；U4a.5 等精确 Session 元数据契约，当前不扩 native；不声称 name-event、真实分组/排序或完整 parity 已验收。
-3. U8a 的 Usage label/旧读数状态已静态接线；后续在 U0b 选择未审过的源文件继续静态映射，不重查 U4a.1/Memory/Network/Usage。Network 高级管理/U4a.5 缺精确原生接口，不提前实现；Usage 拖动等候选另设窄节点后推进，运行验收仍需合法解除门禁。
+3. U8a Usage 显示差异与 U6a Routine Follow-up 时间文案已静态接线。继续在 U0b 选择未审过的 renderer 路由，不重查 U4a.1/Memory/Network/Usage/Routine follow-up。Network 高级管理/U4a.5 缺精确原生接口，不提前实现；Usage 拖动等候选另设窄节点后推进，运行验收仍需合法解除门禁。
 4. 仅在协调者提供新且非等价的验收条件后，逐阶段重评 U1…U11 的运行验证；不是本计划的默认立即动作。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。

@@ -22,7 +22,7 @@ function DomainFixture() {
         const draft = body.draft ? object(body.draft) : { kind: "cron", calendarStyle: "daily", hour: 9, minute: 0, zone: "UTC", original: [] };
         return { draft, triggers: [{ type: "cron", expression: `${Number(draft.minute)} ${Number(draft.hour)} * * *`, timeZone: string(draft.zone) }], summary: "隔离 fixture 排程预览" };
       }
-      if (method === "routines") return { routines: [], runs: [], followUps: [] };
+      if (method === "routines") return { routines: [], runs: [], followUps: [{ id: "follow-up", botId: "fixture-bot", at: Date.now() - 1, note: "检查构建" }] };
       if (method === "workflows") return { workflows: [workflow()] };
       if (method === "workflow") return { workflow: workflow() };
       if (method === "workflowVersions") return { versions: [] };

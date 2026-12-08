@@ -1,5 +1,15 @@
 import { expect, open, test } from "nsh/test";
 import { usageOutOfDate, usageWindowTitle } from "../../src/features/settings/usage-model";
+import { followUpLine } from "../../src/features/routines/follow-up";
+
+test("Routine follow-ups distinguish due, same-day, and another-day times", () => {
+  const now = Date.UTC(2026, 10, 14, 15, 0);
+  expect(followUpLine(now - 1, "en-GB", "UTC", now, "en")).toBe("Follow-up due now");
+  expect(followUpLine(now + 20 * 60_000, "en-GB", "UTC", now, "en")).toBe("Follow-up at 15:20");
+  const tomorrow = now + 24 * 3_600_000;
+  expect(followUpLine(tomorrow, "zh-Hant", "UTC", now, "zh")).toBe(`${new Date(tomorrow).toLocaleString("zh-Hant", { timeZone: "UTC", dateStyle: "medium", timeStyle: "short" })} 跟进`);
+  expect(followUpLine(now, "zh-CN", "UTC", now, "zh")).toBe("即将跟进");
+});
 
 test("Usage uses official window labels instead of wire IDs", () => {
   expect(usageWindowTitle({ id: "session-limit", label: "5-hour", name: "old alias" })).toBe("会话");
@@ -21,6 +31,8 @@ test("Usage marks failed checks only when a login has retained readings", () => 
 
 test("Routine editor submits previewed triggers and a numeric bounded timeout", async () => {
   const app = await open("./DomainFixture.tsx", { width: 1200, height: 800, platform: "macos" });
+  await app.waitFor("text:检查构建");
+  await app.waitFor("text:即将跟进");
   await app.press("label:新建 Routine…");
   await app.waitFor("text:隔离 fixture 排程预览");
   await app.type("label:名称", "Morning review");
