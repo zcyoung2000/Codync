@@ -100,6 +100,31 @@ fn public_config(config: &Value) -> Value {
                             row.insert(key.into(), value.clone());
                         }
                     }
+                    if let Some(value) = task.get("ownFolder").filter(|value| value.is_boolean()) {
+                        row.insert("ownFolder".into(), value.clone());
+                    }
+                    if let Some(value) = task
+                        .get("folder")
+                        .filter(|value| value.is_string() || value.is_null())
+                    {
+                        row.insert("folder".into(), value.clone());
+                    }
+                    if let Some(value) = task.get("worktree") {
+                        if value.is_null() {
+                            row.insert("worktree".into(), Value::Null);
+                        } else if let (Some(branch), Some(path)) = (
+                            value.get("branch").and_then(Value::as_str),
+                            value.get("path").and_then(Value::as_str),
+                        ) {
+                            row.insert("worktree".into(), json!({"branch":branch,"path":path}));
+                        }
+                    }
+                    if let Some(value) = task
+                        .get("endedAt")
+                        .filter(|value| value.is_null() || value.as_i64().is_some())
+                    {
+                        row.insert("endedAt".into(), value.clone());
+                    }
                     if let Some(model) = task
                         .get("model")
                         .filter(|model| super::thread_model::validate_model(model).is_ok())
@@ -227,4 +252,75 @@ pub(super) fn project(shared: &Shared, snapshot: Option<&Snapshot>) -> Value {
             "generation":shared.generation.load(Ordering::Acquire).to_string(),"error":{"code":"projection_budget","message":"receipts retained in Runtime; no acknowledgement or eviction performed"}});
     }
     value
+}
+
+#[cfg(test)]
+mod work_projection_tests {
+    use super::*;
+
+    #[test]
+    fn work_projection_preserves_official_location_and_activity_fields() {
+        let config = public_config(&json!({
+            "work": [{
+                "id": "task-1",
+                "status": "working",
+                "folder": "/checkout/.codync/worktrees/task-1/project",
+                "ownFolder": true,
+                "worktree": {
+                    "branch": "codync/task-1",
+                    "path": "/checkout/.codync/worktrees/task-1",
+                    "cwd": "/private/thread-cwd",
+                    "left": "present"
+                },
+                "endedAt": 1234,
+                "cwd": "/private/task-cwd",
+                "computerOf": "not-a-task-field"
+            }]
+        }));
+        let task = &config["work"][0];
+
+        assert_eq!(task["folder"], "/checkout/.codync/worktrees/task-1/project");
+        assert_eq!(task["ownFolder"], true);
+        assert_eq!(task["worktree"], json!({
+            "branch": "codync/task-1",
+            "path": "/checkout/.codync/worktrees/task-1"
+        }));
+        assert_eq!(task["endedAt"], 1234);
+        assert!(task.get("cwd").is_none());
+        assert!(task.get("computerOf").is_none());
+    }
+
+    #[test]
+    fn work_projection_preserves_official_nulls_and_omits_malformed_metadata() {
+        let config = public_config(&json!({
+            "work": [
+                {"id":"task-null","folder":null,"ownFolder":false,"worktree":null,"endedAt":null},
+                {"id":"task-partial","folder":42,"ownFolder":"true","worktree":{"branch":"codync/partial"},"endedAt":"later"}
+            ]
+        }));
+        let rows = config["work"].as_array().expect("projected work rows");
+
+        assert_eq!(rows[0]["folder"], Value::Null);
+        assert_eq!(rows[0]["ownFolder"], false);
+        assert_eq!(rows[0]["worktree"], Value::Null);
+        assert_eq!(rows[0]["endedAt"], Value::Null);
+        assert!(rows[1].get("folder").is_none());
+        assert!(rows[1].get("ownFolder").is_none());
+        assert!(rows[1].get("worktree").is_none());
+        assert!(rows[1].get("endedAt").is_none());
+    }
+
+    #[test]
+    fn work_projection_keeps_host_order_and_existing_row_limit() {
+        let work: Vec<_> = (0..201)
+            .map(|index| json!({"id":format!("task-{index}"),"endedAt":index}))
+            .collect();
+        let config = public_config(&json!({"work":work}));
+        let rows = config["work"].as_array().expect("projected work rows");
+
+        assert_eq!(rows.len(), 200);
+        assert_eq!(config["workTruncated"], true);
+        assert_eq!(rows[0]["id"], "task-0");
+        assert_eq!(rows[199]["id"], "task-199");
+    }
 }
