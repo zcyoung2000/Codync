@@ -38,12 +38,30 @@ export function createStore(native: NativeSession) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let domainMutation: DomainMutation | undefined;
   let sessionId = "";
+  const threadNavigation = createThreadNavigation(async target => {
+    tick();
+    if (closed || !sessionId || fault() || snapshot().online !== true) throw new Error("Host 未就绪，本次未打开线程。");
+    const capturedSession = sessionId;
+    const activate = async (name: "select" | "loadThread", payload: JsonObject) => {
+      const receipt = await command(name, payload);
+      const ready = await wait(current => current.sessionId !== capturedSession || current.generation !== receipt.generation
+        || current.closed === true || object(current.snapshot).online !== true || current.selecting === false ? current : null);
+      const selected = object(ready.snapshot);
+      if (closed || fault() || ready.closed === true || ready.sessionId !== capturedSession || ready.generation !== receipt.generation
+        || ready.selecting !== false || selected.online !== true || selected.selectedBot !== target.botId
+        || (name === "select" ? selected.selectedThread != null : !sameValue(selected.selectedThread, target))) {
+        throw new Error("未确认原目标已载入；本次停止打开线程，没有自动重试。");
+      }
+    };
+    if (botId() !== target.botId || state().selecting === true) await activate("select", { botId: target.botId });
+    await activate("loadThread", { ...target });
+  });
   const snapshot = () => object(state().snapshot);
   const generation = () => string(state().generation);
   const bots = () => roster();
   const botId = computed(() => typeof snapshot().selectedBot === "string" ? string(snapshot().selectedBot) : null);
   const bot = computed(() => bots().find(row => row.id === botId()) ?? {});
-  const online = computed(() => !fault() && state().closed !== true && state().selecting !== true && snapshot().online === true);
+  const online = computed(() => !fault() && state().closed !== true && state().selecting !== true && !threadNavigation.state()?.pending && snapshot().online === true);
   const identity = () => JSON.stringify([state().sessionId, generation(), botId(), snapshot().selectedThread, snapshot().historyGeneration]);
   const context = (): FeatureIdentity | null => !closed && online() && sessionId ? { sessionId, generation: generation(), botId: botId(), mainChat: snapshot().selectedThread == null, selectionGeneration: string(snapshot().historyGeneration) } : null;
   const notify = (message: string) => notice.set(message);
@@ -119,7 +137,6 @@ export function createStore(native: NativeSession) {
     if (result.ok !== true) throw new Error(string(object(result.error).message, "请求未提交。"));
     return { ...result, requestId: ticket.id };
   };
-  const threadNavigation = createThreadNavigation(command);
   const mutate = async (method: string, body: JsonObject, label: string): Promise<MutationResult> => {
     tick();
     const scope = mutationScope(method, body);

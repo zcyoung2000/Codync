@@ -1,5 +1,4 @@
 import { signal } from "nsh";
-import type { JsonObject } from "../features/contracts";
 
 export interface ThreadOpenTarget {
   botId: string;
@@ -13,7 +12,7 @@ interface ThreadOpenState {
   error: string;
 }
 
-export function createThreadNavigation(command: (name: string, payload: JsonObject) => Promise<unknown>) {
+export function createThreadNavigation(activate: (target: ThreadOpenTarget) => Promise<void>) {
   const state = signal<ThreadOpenState | null>(null);
   let revision = 0;
   const open = async (target: ThreadOpenTarget): Promise<boolean> => {
@@ -22,7 +21,7 @@ export function createThreadNavigation(command: (name: string, payload: JsonObje
     const captured = { ...target };
     state.set({ target: captured, pending: true, error: "" });
     try {
-      await command("loadThread", { ...captured });
+      await activate(captured);
       if (request === revision) state.set(null);
       return true;
     } catch (error) {

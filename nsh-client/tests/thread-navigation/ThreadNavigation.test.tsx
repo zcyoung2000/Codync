@@ -11,15 +11,17 @@ test("Store retains a failed thread target and retry dispatches that exact targe
     results: JsonObject = {};
     sequence = 0;
     failFirst = true;
+    selectedThread: typeof target | null = null;
     poll(): JsonObject {
       return { contract: 1, sessionId: "thread-recovery-fixture", generation: "1", selecting: false, closed: false, commands: this.results,
-        snapshot: { online: true, selectedBot: target.botId, selectedThread: null, historyGeneration: "1", bots: [] } };
+        snapshot: { online: true, selectedBot: target.botId, selectedThread: this.selectedThread, historyGeneration: "1", bots: [] } };
     }
     command(name: string, payload: JsonObject): JsonObject {
       this.calls.push({ name, payload: { ...payload } });
       if (name === "ackCommand") { delete this.results[string(payload.id)]; return { ok: true }; }
       if (name === "loadThread" && this.failFirst) { this.failFirst = false; return { ok: false, error: { message: "fixture selection timeout" } }; }
       const id = String(++this.sequence);
+      this.selectedThread = target;
       this.results[id] = { pending: false, ok: true, command: name, generation: "1", context: null };
       return { ok: true, requestId: id };
     }
