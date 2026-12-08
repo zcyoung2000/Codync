@@ -9,6 +9,7 @@ import { Field } from "../../ui/Field";
 import { Menu } from "../../ui/Menu";
 import { ThreadModelEditor } from "./ThreadModelEditor";
 import { selectedThreadModel } from "./thread-model";
+import { droppableWork } from "./work-actions";
 
 export function CreateThread(props: { store: AppStore; botId: string; onClose: () => void }) {
   const instruction = signal("");
@@ -37,6 +38,8 @@ export function ThreadActions(props: { store: AppStore; botId: string; task: Jso
   const title = signal("");
   const mutation = createMutation(props.store.feature);
   const current = () => props.store.botId() === props.botId;
+  const canDrop = () => current() && props.store.online() && !mutation.blocked()
+    && droppableWork(props.store.snapshot(), props.botId, string(props.task.id)) !== null;
   const openChat = () => {
     props.store.page.set("bots");
     void props.store.select(props.botId);
@@ -52,8 +55,16 @@ export function ThreadActions(props: { store: AppStore; botId: string; task: Jso
   const remove = async () => {
     const id = string(props.task.id);
     const owner = props.botId;
+    props.store.tick();
+    if (!canDrop()) return;
     const answer = await AlertDialog.show({ title: `删除工作“${string(props.task.title)}”？`, description: "删除工作及其线程记录。", actions: [{ id: "cancel", label: "取消", role: "cancel" }, { id: "delete", label: "删除工作", role: "destructive" }] });
-    if (answer.action === "delete" && current() && string(props.task.id) === id) await mutation.run("dropWork", { botId: owner, taskId: id }, "删除工作");
+    if (answer.action === "delete") {
+      props.store.tick();
+      if (current() && props.store.online() && string(props.task.id) === id
+        && droppableWork(props.store.snapshot(), owner, id) !== null) {
+        await mutation.run("dropWork", { botId: owner, taskId: id }, "删除工作");
+      }
+    }
   };
   return <>
     <Menu label={`工作操作 ${string(props.task.title)}`} icon="more" items={[
@@ -64,7 +75,7 @@ export function ThreadActions(props: { store: AppStore; botId: string; task: Jso
       { label: "打开 Bot 聊天", disabled: !!props.store.selectionAction() || !!props.store.threadOpenState()?.pending, onSelect: openChat },
       { label: "线程模型与选项…", disabled: !selectedThreadModel(props.store, props.botId, string(props.task.id)), onSelect: () => modelEditing.set(true) },
       { label: "复制标题", disabled: typeof props.task.title !== "string", onSelect: () => { void copyTitle(); } },
-      { label: "删除工作…", disabled: !current() || mutation.blocked(), onSelect: () => void remove() },
+      { label: "删除工作…", disabled: !canDrop(), onSelect: () => void remove() },
     ]} />
     <Dialog title="重命名工作" open={editing()} onOpenChange={editing.set} footer={<><Button label="取消" onPress={() => editing.set(false)} /><Button label="保存名称" disabled={!current() || mutation.blocked() || !title().trim()} onPress={() => {
       void mutation.run("renameWork", { botId: props.botId, taskId: props.task.id ?? null, title: title().trim() }, "重命名工作").then(result => { if (result?.outcome === "succeeded") editing.set(false); });
