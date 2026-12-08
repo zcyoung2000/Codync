@@ -19,11 +19,17 @@ export function ThreadList(props: {
   onOpen: (row: ThreadRow) => void;
   actions?: (row: ThreadRow) => JSX.Element;
 }) {
-  const filter = signal<ThreadFilter>("all");
-  const grouping = signal<ThreadGrouping>("bot");
-  const order = signal<ThreadOrder>("status");
+  const filter = signal<ThreadFilter>(props.preferences.value().threadFilter);
+  const grouping = signal<ThreadGrouping>(props.preferences.value().threadGrouping);
+  const order = signal<ThreadOrder>(props.preferences.value().threadOrder);
   const folded = signal<string[]>(props.preferences.value().foldedThreadSections);
-  effect(() => folded.set(props.preferences.value().foldedThreadSections));
+  effect(() => {
+    const preferences = props.preferences.value();
+    filter.set(preferences.threadFilter);
+    grouping.set(preferences.threadGrouping);
+    order.set(preferences.threadOrder);
+    folded.set(preferences.foldedThreadSections);
+  });
   const rows = computed(() => collectThreads(props.bots, props.older));
   const sections = computed(() => threadSections(rows(), { query: props.query, filter: filter(), grouping: grouping(), order: order() }));
   const items = computed<ListItem[]>(() => sections().flatMap(section => [
@@ -36,17 +42,20 @@ export function ThreadList(props: {
     folded.set(next);
     props.preferences.update({ foldedThreadSections: next });
   };
+  const updateFilter = (next: ThreadFilter) => { filter.set(next); props.preferences.update({ threadFilter: next }); };
+  const updateGrouping = (next: ThreadGrouping) => { grouping.set(next); props.preferences.update({ threadGrouping: next }); };
+  const updateOrder = (next: ThreadOrder) => { order.set(next); props.preferences.update({ threadOrder: next }); };
   return <View class="flex-1 min-h-0" testID="thread-list">
     <View class="flex-row items-center justify-between border-b border-border px-2 pb-2">
       <Menu label={`状态：${labels[filter()]}`} items={[
-        { label: "所有工作", onSelect: () => filter.set("all") }, { label: "进行中的工作", onSelect: () => filter.set("active") },
-        { label: "需要我处理的工作", onSelect: () => filter.set("needsYou") }, { label: "已结束的工作", onSelect: () => filter.set("ended") },
+        { label: "所有工作", onSelect: () => updateFilter("all") }, { label: "进行中的工作", onSelect: () => updateFilter("active") },
+        { label: "需要我处理的工作", onSelect: () => updateFilter("needsYou") }, { label: "已结束的工作", onSelect: () => updateFilter("ended") },
       ]} />
       <Menu label={grouping() === "bot" ? "按 Bot" : "不分组"} items={[
-        { label: "按 Bot 分组", onSelect: () => grouping.set("bot") }, { label: "不分组", onSelect: () => grouping.set("none") },
+        { label: "按 Bot 分组", onSelect: () => updateGrouping("bot") }, { label: "不分组", onSelect: () => updateGrouping("none") },
       ]} />
       <Menu label={order() === "status" ? "状态优先" : "新近创建"} items={[
-        { label: "状态优先", onSelect: () => order.set("status") }, { label: "按创建时间", onSelect: () => order.set("created") },
+        { label: "状态优先", onSelect: () => updateOrder("status") }, { label: "按创建时间", onSelect: () => updateOrder("created") },
       ]} />
     </View>
     <Text role="summary" testID="thread-count" class="px-3 py-2 text-xs text-muted-foreground">{`${sections().reduce((count, section) => count + section.rows.length, 0)} 项工作`}</Text>

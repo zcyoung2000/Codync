@@ -1,7 +1,7 @@
 import { setColorScheme, signal, Storage } from "nsh";
 
-type Preferences = { appearance: "system" | "light" | "dark"; language: "zh" | "en"; textSize: "standard" | "large"; groupBots: boolean; notifyReplies: boolean; activityWindow: boolean; foldedThreadSections: string[] };
-const defaults: Preferences = { appearance: "system", language: "zh", textSize: "standard", groupBots: true, notifyReplies: false, activityWindow: false, foldedThreadSections: [] };
+type Preferences = { appearance: "system" | "light" | "dark"; language: "zh" | "en"; textSize: "standard" | "large"; groupBots: boolean; notifyReplies: boolean; activityWindow: boolean; foldedThreadSections: string[]; threadFilter: "all" | "active" | "needsYou" | "ended"; threadGrouping: "bot" | "none"; threadOrder: "status" | "created" };
+const defaults: Preferences = { appearance: "system", language: "zh", textSize: "standard", groupBots: true, notifyReplies: false, activityWindow: false, foldedThreadSections: [], threadFilter: "all", threadGrouping: "bot", threadOrder: "status" };
 
 export type PreferencesStorage = Pick<typeof Storage, "getItem" | "setItem">;
 
@@ -14,6 +14,7 @@ function restorePreferences(saved: string | null): Preferences {
     appearance: ["system", "light", "dark"], language: ["zh", "en"], textSize: ["standard", "large"],
     groupBots: [true, false], notifyReplies: [true, false], activityWindow: [true, false],
     foldedThreadSections: [],
+    threadFilter: ["all", "active", "needsYou", "ended"], threadGrouping: ["bot", "none"], threadOrder: ["status", "created"],
   };
   const restored: Record<string, unknown> = {};
   for (const key of Object.keys(defaults) as (keyof Preferences)[]) {
