@@ -202,6 +202,20 @@
 
 **节点判断：**Network 高级管理受原生动作/多 Session 阻断；Usage 拖动交互是后续可单独评估的纯 TSX 差异。U0b 全 renderer→route crosswalk 继续进行；此源码映射不等于产品验收。
 
+### U0b 增量源码映射：Computers 路由（只读对照）
+
+本轮只读核对官方 `renderer/views/settings/ComputersView.tsx`、`parts.tsx` 与 TSX `features/settings/ComputersPage.tsx`、`app/MainWindow.tsx`、`app/remote.ts` 及 Remote contract。没有改产品代码、运行验证或访问 Host/账户。
+
+| 官方职责 | 当前 TSX/合同对应 | 结果与依赖 |
+| --- | --- | --- |
+| 显示本机 Host 状态/版本并提供连接或刷新 | `ComputersPage` 展示 `online/hostStatus`、`hostVersion`、`fault`，分别调用既有 `store.connect()/refresh()` | 本机基础路径已有明确接线；源码对照未发现本轮可安全修正的行为差异。此结论不代表连接或恢复经过运行验收 |
+| 管理 Over SSH：SSH config 发现、profile 增删改、状态/host-key/安装流程、连接的远程电脑 | TSX 只显示未接入说明并导航到 Remote；`MainWindow` 注入 `unavailableRemote`，其读操作报未接通、写操作返回 `notSent`。Remote contract 虽描述 SSH action/type，但当前页面没有活跃 session adapter | SSH 管理依赖真实 Remote session 初始化与冻结 native bridge；不能把类型声明视为可调用能力，也不能从 TSX 伪造 SSH 结果。Remote 保持禁用，本轮不扩接线 |
+| 管理本机/SSH 电脑的 Codync Cloud、账户成员、授权设备、配对、访问请求与语音等 | 当前 Remote 页面明确尚未接通账户、SSH、Cloud、手机配对；Computers 页面将这些能力标为未接入 | 依赖可用 Remote lifecycle、可信 managed/computer 投影及各 mutation terminal receipt；部分类型存在不代表底层支持或已授权启用。等待精确 native 接口和 Remote 解禁授权 |
+| 显示账户中的其他电脑并刷新/移除旧或非托管电脑 | TSX 无活动账户电脑读取；Remote overview 类型含 `computers`，但没有活动读取 | 依赖账户身份、可信账户电脑投影和安全移除预览/回执；不从 Network 列表或其它 Bot/Host 状态推导 |
+| 本机标题名称随平台显示 “This Mac” 或 “This computer” | TSX 标题固定为 “This Mac”；官方用 `parts.tsx` 的 `window.codync.platform === 'darwin'` 判断 | 存在条件性文案差异；当前 Computers TSX/AppStore 没有使用平台字段，尚未核实公开 NSH 声明能否直接提供该值。将其列为低风险路由差异待核现有生成声明，不在本轮造平台接口或改标签 |
+
+**节点判断：**U0b Computers 路由源码映射已完成；除本机 Host connect/refresh 外，官方核心扩展能力都落在当前明确禁用的 Remote session 边界，缺少可安全独立实现的活跃契约/能力。本轮无代码改动、无测试/build/check/fmt/Host/Remote/UI 验收；Remote 继续禁用。该映射不等于 Computers 产品验收完成。
+
 ### U8a — Usage 窗口名称与旧读数状态
 
 - **状态**：静态接线待验收；由本轮 U0b 源码对照确认的独立 TSX 字段遗漏已修正，无新增原生依赖。
@@ -224,9 +238,10 @@
 | --- | --- | --- |
 | 计划追踪基线 | 已提交并推送 `aa07388`；仅计划文件 | 基于 `95b99b7`，未带入 Remote 审计目录 |
 | U0a 当前集成摘要 | 静态修订完成；原失败日志和历史验收保留 | `nsh-tsx-status.md` 当前表；核 `reads.rs` main/thread 分派、Store scope、Conversation page 消费、lead 投影和 queue action 分派；不产生运行通过结论 |
-| U0b 全文件/路由映射 | 进行中，未宣称 inventory 已验收 | 已完成 Threads、Memory、Network/Usage、Routine Follow-up 的增量 crosswalk；全量 renderer 文件和路由交叉核验仍未完成，保留原 inventory checkbox |
+| U0b 全文件/路由映射 | 进行中，未宣称 inventory 已验收 | 已完成 Threads、Memory、Network/Usage、Routine Follow-up、Computers 的增量 crosswalk；全量 renderer 文件和路由交叉核验仍未完成，保留原 inventory checkbox |
 | U0b Memory 源码职责映射 | 本轮窄范围静态映射完成，全量节点仍进行中 | 见本节五项原文件对应关系；确认官方文件内容为只读，设置写入不等于笔记编辑；无代码扩展、测试或视觉结论 |
 | U0b Network/Usage 源码映射 | 本轮静态对照完成，全量节点仍进行中 | Network 高级管理依赖原生精确动作和多 Session roster；Usage 读写接线与原版交互差异见执行记录；无实现/测试 |
+| U0b Computers 路由源码映射 | 本轮静态对照完成，全量节点仍进行中 | 本机 Host 状态与 connect/refresh 已接线；SSH/账户/Cloud/配对/其他账户电脑依赖未启用的 Remote session 和可信 native 投影/回执；无安全独立差异，本轮无代码实现或运行验收 |
 | U8a Usage label/旧读数状态 | 已静态接线待验收 | 按官方 windowTitle/isOutOfDate 消费 label/failedAt，缺 label 兼容旧别名；新增2项模型用例及既有 UI fixture 修订执行0；无原生修改或真实服务请求 |
 | U6a Routine Follow-up 时间 | 已静态接线待验收 | 对照官方 `followUpLine` 实现到期/同日/跨日显示，使用所选语言和系统时区；新增 formatter 回归源码及隔离 Routine fixture/UI 断言，执行0；无原生改动 |
 | U2b 并行线程能力门控 | 本轮实现完成，静态审查后提交 | 官方 BotEditor 仅在 saved.maxThreads 可用时显示；TSX 使用同 ID 的当前 `botConfig()` 字段存在性区分缺省（不支持）与 null（Unlimited），新 Bot/不支持 Host 不显示控件。沿现有 draft/updateBot，无 native 扩展；熔断测试/build/UI 未运行 |
@@ -238,7 +253,7 @@
 
 ## 当前下一步顺序
 
-1. U0a 已收束当前状态冲突；U0b 仍按官方 renderer 文件与现有路由逐步交叉核验，已完成的 Threads/Memory/Network/Usage/Routine Follow-up 映射不得重复；全量 inventory 未审部分保留原状态。U2a 源码入口已接线，需在合法验证条件改变后验收。
+1. U0a 已收束当前状态冲突；U0b 仍按官方 renderer 文件与现有路由逐步交叉核验，已完成的 Threads/Memory/Network/Usage/Routine Follow-up/Computers 映射不得重复；全量 inventory 未审部分保留原状态。U2a 源码入口已接线，需在合法验证条件改变后验收。
 2. U4a.3 审入已推送，U4a.4 静态接线交付；U4a.5 等精确 Session 元数据契约，当前不扩 native；不声称 name-event、真实分组/排序或完整 parity 已验收。
 3. U8a Usage 显示差异与 U6a Routine Follow-up 时间文案已静态接线。继续在 U0b 选择未审过的 renderer 路由，不重查 U4a.1/Memory/Network/Usage/Routine follow-up。Network 高级管理/U4a.5 缺精确原生接口，不提前实现；Usage 拖动等候选另设窄节点后推进，运行验收仍需合法解除门禁。
 4. 仅在协调者提供新且非等价的验收条件后，逐阶段重评 U1…U11 的运行验证；不是本计划的默认立即动作。
