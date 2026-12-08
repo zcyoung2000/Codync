@@ -1,4 +1,4 @@
-import { signal, Text } from "nsh";
+import { Clipboard, signal, Text } from "nsh";
 import { AlertDialog } from "nsh/base";
 import type { AppStore } from "../../app/store";
 import { string, type JsonObject } from "../contracts";
@@ -41,6 +41,14 @@ export function ThreadActions(props: { store: AppStore; botId: string; task: Jso
     props.store.page.set("bots");
     void props.store.select(props.botId);
   };
+  const copyTitle = async () => {
+    const text = props.task.title;
+    if (typeof text !== "string") return;
+    try {
+      const result = await Clipboard.writeText(text);
+      props.store.notify(result === "written" ? "已复制线程标题。" : result === "requested" ? "已请求复制线程标题；系统尚未确认写入。" : "系统未写入剪贴板。");
+    } catch (reason) { props.store.notify(`复制线程标题未完成：${String(reason)}`); }
+  };
   const remove = async () => {
     const id = string(props.task.id);
     const owner = props.botId;
@@ -55,6 +63,7 @@ export function ThreadActions(props: { store: AppStore; botId: string; task: Jso
       } },
       { label: "打开 Bot 聊天", disabled: !!props.store.selectionAction() || !!props.store.threadOpenState()?.pending, onSelect: openChat },
       { label: "线程模型与选项…", disabled: !selectedThreadModel(props.store, props.botId, string(props.task.id)), onSelect: () => modelEditing.set(true) },
+      { label: "复制标题", disabled: typeof props.task.title !== "string", onSelect: () => { void copyTitle(); } },
       { label: "删除工作…", disabled: !current() || mutation.blocked(), onSelect: () => void remove() },
     ]} />
     <Dialog title="重命名工作" open={editing()} onOpenChange={editing.set} footer={<><Button label="取消" onPress={() => editing.set(false)} /><Button label="保存名称" disabled={!current() || mutation.blocked() || !title().trim()} onPress={() => {
