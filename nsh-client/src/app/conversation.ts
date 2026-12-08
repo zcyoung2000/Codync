@@ -157,7 +157,15 @@ export function createConversation(store: AppStore): Conversation {
     bots: () => store.bots().map(bot => ({ id: string(bot.id), name: string(bot.name), online: store.online() && object(bot.config).offline !== true && object(bot.config).deleted !== true })),
     bot: () => port.bots().find(bot => bot.id === target()?.botId) ?? null,
     threads: () => store.bots().flatMap(bot => array(object(bot.config).work).map(object).filter(task => string(task.id) && string(task.thread)).map(task => ({ botId: string(bot.id), taskId: string(task.id), threadId: string(task.thread), title: string(task.title), status: string(task.status) }))),
-    history: () => { const history = object(store.snapshot().history); const thread = !!target()?.threadId; return { loading: store.state().selecting === true || history.initialLoading === true, loadingOlder: !thread && history.loading === true && history.initialLoading !== true, hasOlder: !thread && history.exhausted === false, error: string(history.error) || store.fault() }; },
+    history: () => {
+      const history = object(store.snapshot().history);
+      const thread = !!target()?.threadId;
+      return { loading: store.state().selecting === true || !thread && history.initialLoading === true,
+        loadingOlder: !thread && history.loading === true && history.initialLoading !== true,
+        hasOlder: !thread && history.exhausted === false, error: (!thread ? string(history.error) : "") || store.fault(),
+        ...(thread ? { olderUnavailableReason: "工作线程的更早历史分页尚未接入；此处仅显示 Host 当前提供的已载入记录。",
+          refreshUnavailableReason: "当前线程不能直接重新读取；可切回主聊天后重新打开此线程。" } : {}) };
+    },
     activity: () => {
       const selected = target();
       const task = selected?.taskId ? array(object(store.bot().config).work).map(object).find(row => row.id === selected.taskId && row.thread === selected.threadId) : null;
@@ -217,7 +225,11 @@ export function createConversation(store: AppStore): Conversation {
       } catch (error) { return { id: runtimeId, target: wanted, outcome: error instanceof NativeRefusal ? "notSent" : "unknown", message: String(error) }; }
     },
     async loadOlder(wanted) { check(wanted); if (wanted.threadId) throw new Error("当前桥尚未提供线程历史分页。"); await store.command("loadOlder", scoped(wanted)); },
-    async refresh(wanted) { check(wanted); await store.command("refresh"); },
+    async refresh(wanted) {
+      check(wanted);
+      if (wanted.threadId) throw new Error("当前线程不能直接重新读取；可切回主聊天后重新打开此线程。");
+      await store.command("select", { botId: wanted.botId });
+    },
     async selectThread(wanted, thread) { check(wanted); if (thread) { if (thread.botId !== wanted.botId) throw new Error("线程所属 Bot 不匹配。"); await store.command("loadThread", { botId: thread.botId, taskId: thread.taskId, threadId: thread.threadId }); } else await store.command("select", { botId: wanted.botId }); },
     async createThreadFromEntry(wanted, entry, expectedQuote, expectedRev, instruction) {
       try { check(wanted); } catch (error) { return { id: "", outcome: "notSent", message: String(error) }; }

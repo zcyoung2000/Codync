@@ -45,7 +45,9 @@ function Fixture() {
     bot: () => ({ id: target().botId, name: target().botId === "bot-a" ? "中文聊天 Bot" : "另一 Bot", online: online() }),
     messages: () => messages(),
     threads: () => [threadOne, threadTwo].map(row => ({ botId: row.botId, taskId: row.taskId!, threadId: row.threadId!, title: row.taskId === "task-1" ? "可回复任务" : "只读任务", status: "working" })),
-    history: () => ({ loading: false, loadingOlder: false, hasOlder: hasOlder(), error: "" }),
+    history: () => ({ loading: false, loadingOlder: false, hasOlder: !target().threadId && hasOlder(), error: "",
+      ...(target().threadId ? { olderUnavailableReason: "工作线程的更早历史分页尚未接入；此处仅显示 Host 当前提供的已载入记录。",
+        refreshUnavailableReason: "当前线程不能直接重新读取；可切回主聊天后重新打开此线程。" } : {}) }),
     activity: () => ({ working: working(), canStop: working(), talk: target().taskId !== "task-2", talkFiles: target().taskId !== "task-2" && filesAllowed(), canQueueActions: true }),
     send: async (owner, text, files, reply) => {
       dispatch.set(JSON.stringify({ operation: "send", owner, text, files, reply }));

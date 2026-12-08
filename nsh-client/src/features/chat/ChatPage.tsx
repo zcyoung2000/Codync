@@ -92,7 +92,7 @@ function ConversationPane(props: PaneProps) {
     finally { if (alive) paging.set(false); }
   };
   const refresh = async () => {
-    if (!sameTarget(port.target(), target) || !props.client.online() || refreshing() || port.history().loading) return;
+    if (!sameTarget(port.target(), target) || !props.client.online() || refreshing() || port.history().loading || port.history().refreshUnavailableReason) return;
     refreshing.set(true);
     error.set("");
     try { await port.refresh(target); } catch (reason) { report(reason); }
@@ -145,9 +145,13 @@ function ConversationPane(props: PaneProps) {
       <Badge text={props.client.online() && port.bot()?.online ? "在线" : "离线 · 草稿保留"} />
       <Button label="查找会话" iconOnly variant="ghost" onPress={openFind} testID="chat-find-open"><Icon name="search" /></Button>
       <Button label="共享文件" variant="ghost" onPress={() => sharedOpen.set(true)} testID="chat-shared-files"><Icon name="folder" /></Button>
-      <Button label="刷新消息" variant="ghost" busy={refreshing()} disabled={!props.client.online() || refreshing() || port.history().loading}
+      <Button label="刷新消息" variant="ghost" busy={refreshing()} disabled={!props.client.online() || refreshing() || port.history().loading || !!port.history().refreshUnavailableReason}
         onPress={() => { void refresh(); }} testID="chat-refresh"><Icon name="refresh" /></Button>
     </View>
+    <If when={port.history().olderUnavailableReason || port.history().refreshUnavailableReason}><View class="gap-1 border-b border-border px-4 py-2">
+      <If when={port.history().olderUnavailableReason}><Text testID="chat-thread-history-limit" role="summary" class="text-xs text-muted-foreground">{port.history().olderUnavailableReason}</Text></If>
+      <If when={port.history().refreshUnavailableReason}><Text role="summary" class="text-xs text-muted-foreground">{port.history().refreshUnavailableReason}</Text></If>
+    </View></If>
     <If when={findOpen()}><FindBar entries={() => rows().messages} focusKey={findFocus()} onClose={() => { findOpen.set(false); findEntry.set(null); }} onMatch={(match, scroll) => {
       findEntry.set(match?.entry ?? null);
       if (scroll && match) {
@@ -158,7 +162,7 @@ function ConversationPane(props: PaneProps) {
     <If when={!!error() || !!port.history().error}>
       <View role="alert" class="flex-row flex-wrap items-center gap-2 border-b border-border px-4 py-2">
         <Text class="min-w-0 flex-1 text-sm text-destructive">{error() || port.history().error}</Text>
-        <Button label="重试读取" disabled={!props.client.online() || refreshing()} onPress={() => { void refresh(); }} />
+        <Button label="重试读取" disabled={!props.client.online() || refreshing() || !!port.history().refreshUnavailableReason} onPress={() => { void refresh(); }} />
       </View>
     </If>
     <If when={port.history().loading}><Text testID="chat-history-loading" class="px-4 py-2 text-sm text-muted-foreground">正在加载聊天记录…</Text></If>
