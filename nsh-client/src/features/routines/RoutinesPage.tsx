@@ -1,4 +1,4 @@
-import { cleanup, effect, List, localeSettings, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, keymap, List, localeSettings, Scroll, signal, Text, View } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { array, number, object, string, type FeatureClient, type Json, type JsonObject } from "../contracts";
 import { createMutation, createRead } from "../requests";
@@ -123,6 +123,7 @@ function RoutineEditor(props: { client: FeatureClient; routine: JsonObject; onCl
     const result = await mutation.run("saveRoutine", { botId, ...(props.routine.id ? { id: props.routine.id } : {}), name: name().trim(), instruction: instruction(), triggers: array(preview().triggers), timeoutSeconds: Number(timeout()), folder: folder() || null }, "保存 Routine");
     if (result?.outcome === "succeeded" && botId === props.client.botId()) props.onSaved();
   };
+  keymap.bind("mod+s", () => { void save(); });
   return <Dialog title={props.routine.id ? "编辑 Routine" : "新建 Routine"} open onOpenChange={open => { if (!open) props.onClose(); }} footer={<>
     <Button label="取消" onPress={props.onClose} /><Button label={mutation.pending() ? "正在保存…" : "保存"} variant="primary"
       disabled={mutation.blocked() || !loaded() || checked() !== JSON.stringify(schedule()) || !validTimeout() || !name().trim() || !instruction().trim() || botId !== props.client.botId()} onPress={() => void save()} />

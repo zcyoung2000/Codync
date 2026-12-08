@@ -311,6 +311,13 @@
 - **完成边界**：本次只处理当前成功读取的列表数据；官方每3秒载入与 TSX 显式刷新之间的差异仍待独立审查，不宣称运行状态实时同步。完整编辑器/运行记录详情不在此窄阶段范围。
 - **验证**：仅源码对照与 `git diff --check`，没有测试、build、check、fmt、Host、Remote 或 UI 运行；产品行为与视觉未验收，既有熔断不变。
 
+### U6c — Routine 编辑器保存快捷键
+
+- **状态**：已接线待验收；独立 TSX 修改，未新增 Host/native 接口。
+- **官方行为/实现**：官方 `routines/RoutineEditorView.tsx` 在编辑器开启期间支持 ⌘S/Ctrl+S 并调用同一 `save`；NSH 0.8 `nsh/index.d.ts` 的 `keymap.bind` 支持 `mod+s`（Apple 平台 Command、其他平台 Control），且在组件生命周期内自动清理。
+- **TSX 处理**：`RoutinesPage.tsx::RoutineEditor` 将 `mod+s` 绑定到现有 `save()`；复用已存在的 Bot 身份、排程校验、timeout/name/instruction 校验、mutation/receipt 与 saved callback，不绕过禁用条件或新增副作用。快捷键只在 editor component 存活时有效。
+- **验证/风险**：仅核对官方源码、NSH 0.8 生成声明和既有 save guard；没有运行键盘/UI/测试/build/check/fmt/Host。binding 冲突及实际跨平台焦点行为待合法 UI 验收，不能称快捷键已运行验证。
+
 ### 节点状态
 
 | 子节点 | 状态与实际产出 | 证据 / 下一动作 |
@@ -325,6 +332,7 @@
 | U0b 五组路由源码 crosswalk | **完成（仅映射节点）** | 官方/TSX/桥三方静态映射已形成；未把映射本身计作产品功能验收。保留下列实现与依赖状态 |
 | U0b Extensions Agent filtering | **部分接线待验收；curated-only 依赖阻断** | TSX 使用 sanitizer 可提供的 `available/installed`；official `curated` 没有投影，不可支持该分支。过滤条件静态对照充分，不需要运行测试确认来源；运行验收仍未做 |
 | U0b Workflows / ChatWindow / Settings / Routine editor parity | **接线待验收 + 子能力依赖阻断** | Workflows 已有的 graph/run 接线不覆盖 side chat/持续状态；ChatWindow desktop commands、Settings access/voice/自动更新、Routine OS FolderPicker 缺精确 NSH capability/接入。逐项见本轮矩阵 |
+| U6c Routine 保存快捷键 | **静态接线待验收** | `mod+s` 调用现有 guarded save；官方与 NSH keymap 声明对照完成；测试/UI/跨平台焦点未运行 |
 | U0b Routines 列表状态摘要 | 静态对照完成；U6b 已静态接线 | 已集成 schema 保留 runs，官方摘要优先级/字段已核；纠正此前仅根据文档表格判定 native 缺口。编辑器其余行为待审；未运行验证 |
 | U6b Routine 运行摘要 | 已静态接线待验收 | 卡片消费当前 runs；active → 排程错误 → 最近失败/中断 → 排程描述，保留 Host 顺序。没有轮询频率变更、协议扩展或测试/Host/UI 运行 |
 | U0b Library 路由映射 | 静态对照完成；系统保存/导出未接入 | 官方 DetailsPanel pane 对应正式注入的 TSX `LibraryPage` 主路由/产物卡入口；读取和 rename 已接线，系统保存/浏览器导出未接入。仅静态映射；真实 Host/UI 未验收 |
@@ -341,7 +349,7 @@
 
 1. U0a 已收束当前状态冲突；U0b 仍按官方 renderer 文件与现有路由逐步交叉核验，已完成的 Threads/Memory/Network/Usage/Routine Follow-up/Computers 映射不得重复；全量 inventory 未审部分保留原状态。U2a 源码入口已接线，需在合法验证条件改变后验收。
 2. U4a.3 审入已推送，U4a.4 静态接线交付；U4a.5 等精确 Session 元数据契约，当前不扩 native；不声称 name-event、真实分组/排序或完整 parity 已验收。
-3. U8a Usage 显示差异、U6a Routine Follow-up 时间文案与 U6b 列表运行摘要已静态接线。U0b 本轮完成 Extensions/Workflows/ChatWindow/Settings 子页/Routine editor 的源码映射并修复 Agent eligibility；后续选剩余未审 renderer 路由，不重查 U4a.1/Memory/Network/Usage/Routine follow-up/Routine list summary/Computers/Settings General/Library 入口。desktop commands、updater 自动偏好、OS FolderPicker 与跨电脑扩展仍须精确 capability/授权后再决定；运行验收仍需合法解除门禁。
+3. U8a Usage 显示差异、U6a Routine Follow-up 时间文案、U6b 列表运行摘要与 U6c Routine `mod+s` 已静态接线。U0b 本轮完成五组源码 crosswalk，Extensions 的 curated-only 仍因 native projection 白名单缺字段而阻断。继续从剩余未审 renderer 路由选可独立实现项，不重复已审范围；desktop commands、updater 自动偏好、OS FolderPicker 与跨电脑扩展仍须精确 capability/授权后再决定。运行验收仍需合法解除门禁。
 4. 仅在协调者提供新且非等价的验收条件后，逐阶段重评 U1…U11 的运行验证；不是本计划的默认立即动作。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。
