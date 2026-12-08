@@ -24,7 +24,7 @@ function deferred<T>() {
 }
 
 function page(rows: readonly ChatEntry[], beforeSeq: string | null): JsonObject {
-  return { target: { botId: "bot-a" }, entries: rows as unknown as Json[], exhausted: beforeSeq === null,
+  return { target: { botId: "bot-a", historyGeneration: "7" }, entries: rows as unknown as Json[], exhausted: beforeSeq === null,
     nextCursor: beforeSeq === null ? null : { botId: "bot-a", historyGeneration: "7", beforeSeq } };
 }
 
@@ -180,7 +180,8 @@ test("the isolated candidate adapter rejects foreign owners, bad ordering, dupli
   const context = source().context;
   const valid = page([entry(100)], "100");
   const invalid: JsonObject[] = [
-    { ...valid, target: { botId: "bot-b" } },
+    { ...valid, target: { botId: "bot-b", historyGeneration: "7" } },
+    { ...valid, target: { botId: "bot-a", historyGeneration: "8" } },
     { ...valid, entries: [{ ...entry(100), botId: "bot-b" }] as unknown as Json[] },
     { ...valid, entries: [entry(101), entry(100)] as unknown as Json[] },
     { ...valid, entries: [entry(100), { ...entry(101), id: "entry-100" }] as unknown as Json[] },

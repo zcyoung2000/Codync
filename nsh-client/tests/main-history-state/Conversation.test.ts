@@ -42,7 +42,7 @@ class MainHistorySession implements NativeSession {
 
   answer(body: JsonObject, context: JsonObject, value: JsonObject, ok = true): JsonObject {
     return { ok, sessionId: this.sessionId, generation: body.generation, requestId: String(this.reads.length), botId: this.botId,
-      method: "mainHistory", context, request: body, scope: { kind: "main", botId: body.botId, cursor: body.cursor },
+      method: "mainHistory", context, request: body, scope: { kind: "mainHistory", botId: body.botId, cursor: body.cursor },
       ...(ok ? { value } : { error: { message: "fixture history transport failed" } }) };
   }
 

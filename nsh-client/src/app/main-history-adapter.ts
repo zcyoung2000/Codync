@@ -38,7 +38,8 @@ export async function readMainHistoryPage(
 ): Promise<MainHistoryPage> {
   const cursor = { botId: context.botId, historyGeneration: context.historyGeneration, beforeSeq };
   const value = object(await read("mainHistory", { botId: context.botId, cursor, limit: MAIN_HISTORY_PAGE_SIZE }));
-  if (!sameValue(value.target, { botId: context.botId }) || !Array.isArray(value.entries) || value.entries.length > MAIN_HISTORY_PAGE_SIZE
+  if (!sameValue(value.target, { botId: context.botId, historyGeneration: context.historyGeneration })
+    || !Array.isArray(value.entries) || value.entries.length > MAIN_HISTORY_PAGE_SIZE
     || typeof value.exhausted !== "boolean") throw new Error("主聊天历史页的目标、预算或结束状态不匹配。");
   let previous = 0;
   const ids = new Set<string>();
