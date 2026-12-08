@@ -15,7 +15,7 @@ fn ready(snapshot: &mut Snapshot) {
     snapshot.selected_thread = None;
     snapshot.history_request_generation = 7;
     snapshot.main_history = crate::main_history::MainHistory::initial("owner".into(), 7);
-    snapshot.main_history.initial_loading = false;
+    snapshot.main_history.finish_initial(&json!({"entries":[entry("loaded",1)]}));
 }
 
 #[test]
@@ -128,7 +128,8 @@ fn main_history_read_exposes_rows_before_the_200_row_projection_without_mutating
     assert_eq!(result["request"], body());
     assert_eq!(result["scope"]["kind"], "mainHistory");
     assert_eq!(result["context"]["historyGeneration"], "7");
-    assert_eq!(result["value"]["target"], json!({"botId":"owner","historyGeneration":"7"}));
+    assert_eq!(result["value"]["target"], json!({"botId":"owner","historyGeneration":"7","windowId":"7"}));
+    assert_eq!(result["value"]["updatesThrough"], "0");
     assert_eq!(result["value"]["entries"][0]["id"], "entry-39");
     assert_eq!(result["value"]["entries"][1]["id"], "entry-40");
     assert_eq!(result["value"]["exhausted"], true);
@@ -181,6 +182,11 @@ fn main_history_page_preserves_live_sse_versions_and_tombstones_during_the_read(
     removed["rev"] = 2.into();
     removed["data"]["removed"] = true.into();
     crate::apply_event(&state, &json!({"type":"entry","entry":removed}));
+    let journal = session.poll()["snapshot"]["history"]["updates"].clone();
+    assert_eq!(journal["through"], "3");
+    assert_eq!(journal["records"][0]["kind"], "upsert");
+    assert_eq!(journal["records"][1]["entry"]["text"], "new live version");
+    assert_eq!(journal["records"][2]["kind"], "remove");
     let mut newer_page = entry("page-newer", 38);
     newer_page["rev"] = 3.into();
     newer_page["data"]["text"] = "newer page version".into();
@@ -195,6 +201,42 @@ fn main_history_page_preserves_live_sse_versions_and_tombstones_during_the_read(
     assert_eq!(result["value"]["removedIds"], json!(["removed"]));
     assert!(state.lock().unwrap().main_history.removed("removed"));
     server.join().unwrap();
+    session.close();
+}
+
+#[test]
+fn main_history_window_cursor_matches_the_delivered_latest_200_rows() {
+    let session = Session::new().unwrap();
+    let mut snapshot = Snapshot::default();
+    ready(&mut snapshot);
+    snapshot.messages = (1..=240)
+        .map(|seq| crate::message_from_entry(&entry(&format!("entry-{seq}"), seq)).unwrap())
+        .collect();
+    let projected = super::super::projection::project(&session.0.shared, Some(&snapshot));
+    assert_eq!(projected["snapshot"]["truncated"]["messages"], true);
+    assert_eq!(projected["snapshot"]["history"]["beforeSeq"], "1");
+    assert_eq!(projected["snapshot"]["history"]["window"], json!({
+        "botId":"owner","historyGeneration":"7","windowId":"7","beforeSeq":"41"
+    }));
+
+    let mut oversized = entry("entry-41", 41);
+    oversized["data"]["text"] = "x".repeat(17 * 1024).into();
+    snapshot.messages[40] = crate::message_from_entry(&oversized).unwrap();
+    let projected = super::super::projection::project(&session.0.shared, Some(&snapshot));
+    assert_eq!(projected["snapshot"]["history"]["window"]["beforeSeq"], Value::Null);
+
+    snapshot.messages[40] = crate::message_from_entry(&entry("entry-41", 41)).unwrap();
+    let mut newer_oversized = entry("entry-240", 240);
+    newer_oversized["data"]["text"] = "x".repeat(17 * 1024).into();
+    snapshot.messages[239] = crate::message_from_entry(&newer_oversized).unwrap();
+    let projected = super::super::projection::project(&session.0.shared, Some(&snapshot));
+    assert_eq!(projected["snapshot"]["history"]["window"]["beforeSeq"], "41");
+
+    snapshot.selected_thread = Some(crate::ThreadSelection {
+        bot_id: "owner".into(), task_id: "task".into(), thread_id: "thread".into(),
+    });
+    let projected = super::super::projection::project(&session.0.shared, Some(&snapshot));
+    assert_eq!(projected["snapshot"]["history"]["window"], Value::Null);
     session.close();
 }
 

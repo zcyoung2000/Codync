@@ -100,6 +100,7 @@ pub struct Snapshot {
     pub selected_bot: Option<String>,
     pub history_request_generation: u64,
     pub main_history: main_history::MainHistory,
+    pub main_history_updates: main_history::UpdateJournal,
     pub messages: Vec<Message>,
     /// All selected-chat entries, including live ACP/tool updates, for the Trace drawer.
     pub trace_messages: Vec<Message>,
@@ -203,6 +204,7 @@ impl Default for Snapshot {
             selected_bot: None,
             history_request_generation: 0,
             main_history: main_history::MainHistory::default(),
+            main_history_updates: main_history::UpdateJournal::default(),
             messages: Vec::new(),
             trace_messages: Vec::new(),
             selected_thread: None,
@@ -3475,6 +3477,9 @@ fn apply_event_with_store(
             }
         }
         "entry" => {
+            if let Some(entry) = event.get("entry") {
+                current.main_history_updates.observe_entry(entry);
+            }
             if let Some(entry) = event.get("entry") {
                 reaction_actions::observe_event(&mut current, entry);
             }
