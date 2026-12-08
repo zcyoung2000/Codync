@@ -11,7 +11,7 @@ use reqwest::{Method, Url, blocking::Client};
 use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone)]
 pub struct AccountConfig {
@@ -150,6 +150,7 @@ pub struct AccountSession {
     client: Option<ClerkClient>,
     generation: u64,
     attempt: Option<Attempt>,
+    deadline: Option<Instant>,
 }
 struct ClerkRefusal(u16);
 impl std::fmt::Debug for ClerkRefusal {
@@ -180,6 +181,7 @@ impl AccountSession {
             client: None,
             generation: 0,
             attempt: None,
+            deadline: None,
         })
     }
     fn store_name(&self) -> String {
@@ -225,6 +227,16 @@ impl AccountSession {
         form: Option<&[(&str, &str)]>,
         nonce: Option<&str>,
     ) -> Result<Reply> {
+        self.exchange_scoped(method, path, form, nonce, None)
+    }
+    fn exchange_scoped(
+        &self,
+        method: Method,
+        path: &str,
+        form: Option<&[(&str, &str)]>,
+        nonce: Option<&str>,
+        session_id: Option<&str>,
+    ) -> Result<Reply> {
         ensure!(
             path.starts_with("v1/")
                 && !path.contains("..")
@@ -237,12 +249,21 @@ impl AccountSession {
             url.query_pairs_mut()
                 .append_pair("rotating_token_nonce", nonce);
         }
+        if let Some(session_id) = session_id {
+            url.query_pairs_mut()
+                .append_pair("_clerk_session_id", session_id);
+        }
         let mut req = self
             .http
             .request(method, url)
             .header("x-device-type", std::env::consts::OS)
             .header("x-app-version", "2.56.0")
             .header("x-bundle-id", &self.config.bundle_id);
+        if let Some(deadline) = self.deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            ensure!(!remaining.is_zero(), "Account operation deadline expired");
+            req = req.timeout(remaining.min(Duration::from_secs(20)));
+        }
         if let Some(token) = &self.token {
             req = req.header("Authorization", token.expose());
         }
@@ -508,5 +529,54 @@ impl AccountSession {
         self.token = None;
         self.client = None;
         Ok(())
+    }
+
+    pub fn delete_account(&mut self) -> Result<()> {
+        let active = self
+            .active()
+            .ok_or_else(|| anyhow::anyhow!("account is not signed in"))?;
+        let session_id = active.id.clone();
+        let user_id = active
+            .user
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("account user is missing"))?
+            .id
+            .clone();
+        let reply = self.exchange_scoped(Method::DELETE, "v1/me", None, None, Some(&session_id))?;
+        self.accept(reply)?;
+        self.cancel_sign_in();
+        self.client = None;
+        self.token = None;
+        DeviceIdentity::drop_saved(self.store.as_ref(), &user_id)?;
+        self.store.delete(&self.store_name())?;
+        Ok(())
+    }
+
+    pub(crate) fn sign_out_native(&mut self) -> Result<()> {
+        let active = self
+            .active()
+            .ok_or_else(|| anyhow::anyhow!("Account is not signed in"))?;
+        let session = active.id.clone();
+        let user = active
+            .user
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Account user is missing"))?
+            .id
+            .clone();
+        self.cancel_sign_in();
+        self.request(
+            Method::POST,
+            &format!("v1/client/sessions/{session}/remove"),
+            None,
+        )?;
+        self.client = None;
+        self.token = None;
+        DeviceIdentity::drop_saved(self.store.as_ref(), &user)?;
+        self.store.delete(&self.store_name())?;
+        Ok(())
+    }
+
+    pub(crate) fn set_deadline(&mut self, deadline: Instant) {
+        self.deadline = Some(deadline);
     }
 }

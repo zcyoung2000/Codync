@@ -1,0 +1,120 @@
+import { cleanup, effect, Scroll, signal, Text, View } from "nsh";
+import { array, object, string, type FeatureClient, type Json, type JsonObject } from "../contracts";
+import { createMutation, createRead } from "../requests";
+import { Button } from "../../ui/Button";
+import { Card } from "../../ui/Content";
+import { Dialog } from "../../ui/Dialog";
+import { Field } from "../../ui/Field";
+import { Select } from "../../ui/Select";
+import { Switch } from "../../ui/Switch";
+import { Checkbox } from "../../ui/Checkbox";
+import { decodeTemplate, portableTemplate, rebaseDraft } from "./template";
+import { botLoginChoices, withBotLogin } from "./logins";
+
+const editableFields = ["name", "description", "backend", "command", "loginProfile", "cwd", "permission", "mode", "model", "modelOptions", "fastMode", "fallbacks", "selfFallbacks", "threadAgent", "threadFallbacks", "pinned", "section", "hidden", "notify", "connectors", "skills", "computer", "manageTeam", "offeredToNetwork", "reachableByAssistants", "sharedMemory", "harnessMemory", "compaction", "maxThreads", "threadWorktrees", "slowNearLimit", "projects", "worktreeMode", "sharedFolders", "avatarColor", "avatarShape"];
+
+export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null; bots: JsonObject[]; group?: boolean; onClose: () => void }) {
+  const capturedId = string(props.bot?.id);
+  const draft = signal<JsonObject>(props.bot ? { ...props.bot, cwd: props.bot.managedWorkspace ? "" : props.bot.cwd ?? "" } : { name: "", description: "", backend: "claude", cwd: "", permission: "ask", mode: "auto" });
+  const members = signal<string[]>(array(props.bot?.members).map(member => string(member)));
+  const hello = createRead(props.client, "hello", () => ({}));
+  const plugins = createRead(props.client, "connectors", () => ({}));
+  const skills = createRead(props.client, "skills", () => ({}));
+  const models = createRead(props.client, "agentModels", () => draft().backend ? { backend: draft().backend ?? null, loginProfile: draft().loginProfile ?? null } : null);
+  const mutation = createMutation(props.client);
+  const notice = signal("");
+  const advanced = signal(false);
+  const templateOpen = signal(false);
+  const templateSource = signal("");
+  const templatePreview = signal<JsonObject | null>(null);
+  const templateGeneration = signal(0);
+  let previewGeneration = 0;
+  let previous = props.bot ?? {};
+  let disposed = false;
+  cleanup(() => { disposed = true; });
+  effect(() => {
+    const current = props.client.botConfig();
+    if (!capturedId || current.id !== capturedId) return;
+    draft.update(value => rebaseDraft(value, previous, current));
+    previous = current;
+  });
+  const change = (key: string, value: Json) => { draft.update(current => ({ ...current, [key]: value })); templateGeneration.update(value => value + 1); templatePreview.set(null); };
+  const chooseLogin = (backend: string, login: string | null) => { draft.update(current => withBotLogin(current, backend, login)); templateGeneration.update(value => value + 1); templatePreview.set(null); };
+  const group = () => props.group || props.bot?.kind === "group";
+  const listOptions = (items: Json[], current: string | null) => {
+    const options = items.map(item => ({ value: string(object(item).id), title: string(object(item).name ?? object(item).label ?? object(item).id) }));
+    if (current && !options.some(item => item.value === current)) options.unshift({ value: current, title: `${current}（保留当前值）` });
+    return options;
+  };
+  const submit = async () => {
+    if (!string(draft().name).trim() || (group() && members().length < 2)) { notice.set("填写名称；群聊至少选择两个 Bot。"); return; }
+    if (capturedId && props.client.botConfig().id !== capturedId) { notice.set("当前 Bot 已变化，草稿保留，本次未保存。"); return; }
+    const payload: JsonObject = {};
+    for (const field of editableFields) if (draft()[field] !== undefined) payload[field] = draft()[field];
+    if (capturedId) payload.id = capturedId;
+    if (group()) { payload.kind = "group"; payload.members = members(); }
+    if (payload.backend !== "custom") payload.command = null;
+    const method = capturedId ? "updateBot" : "createBot";
+    const result = await mutation.run(method, payload, capturedId ? "保存 Bot" : "创建 Bot");
+    if (!disposed && result?.outcome === "succeeded") props.onClose();
+  };
+  const previewTemplate = () => {
+    try { templatePreview.set(decodeTemplate(templateSource())); previewGeneration = templateGeneration(); notice.set(""); }
+    catch (failure) { notice.set(String(failure)); }
+  };
+  return <Dialog title={capturedId ? "Bot 设置" : group() ? "新建群聊" : "新建 Bot"} open onOpenChange={open => { if (!open) props.onClose(); }} footer={<>
+    <Button label="取消" onPress={props.onClose} /><Button label={mutation.pending() ? "正在保存…" : capturedId ? "保存" : "创建"} variant="primary" disabled={mutation.blocked()} onPress={() => void submit()} />
+  </>}>
+    <Scroll class="max-h-[580px]" contentClass="gap-4">
+      <Field label="名称" value={string(draft().name)} onChange={value => change("name", value)} onSubmit={() => void submit()} />
+      <Field label="说明" value={string(draft().description)} onChange={value => change("description", value)} multiline />
+      <If when={group()}>
+        <Card title="群聊成员"><Each of={props.bots.filter(bot => bot.kind !== "group" && bot.plain !== true)}>{bot => <Checkbox label={string(bot().name)} checked={members().includes(string(bot().id))} onChange={checked => members.update(current => checked ? [...current, string(bot().id)] : current.filter(id => id !== bot().id))} />}</Each></Card>
+      </If>
+      <If when={!group()}>
+        <Select label="Agent" value={string(draft().backend)} items={listOptions(array(object(hello.value()).backends), string(draft().backend))} onChange={value => { if (value) chooseLogin(value, null); }} />
+        <Select label="登录身份" value={string(draft().loginProfile) || "default"} items={botLoginChoices(object(hello.value()), draft())} onChange={value => { if (value) chooseLogin(string(draft().backend), value === "default" ? null : value); }} />
+        <Select label="模型" value={string(draft().model) || "default"} items={[{ value: "default", title: "Agent 默认模型" }, ...listOptions(array(object(models.value()).models), string(draft().model))]} onChange={value => change("model", value === "default" ? null : value)} />
+        <Each of={array(object(models.value()).options)}>{option => <Select label={string(object(option()).name ?? object(option()).id)} value={string(object(draft().modelOptions)[string(object(option()).id)])}
+          items={array(object(option()).values).map(value => ({ value: string(object(value).id ?? value), title: string(object(value).name ?? object(value).label ?? value) }))}
+          onChange={value => change("modelOptions", { ...object(draft().modelOptions), [string(object(option()).id)]: value })} />}</Each>
+        <Field label="工作目录" value={string(draft().cwd)} onChange={value => change("cwd", value)} placeholder="由 Host 创建独立目录" />
+        <Field label="项目目录（每行一个）" value={array(draft().projects).map(value => string(value)).join("\n")} onChange={value => change("projects", value.split("\n").map(path => path.trim()).filter(Boolean))} multiline />
+        <Select label="权限" value={string(draft().permission)} items={listOptions([{ id: "ask", name: "询问我" }, { id: "auto", name: "自动批准" }], string(draft().permission))} onChange={value => change("permission", value)} />
+        <Field label="Agent 模式" value={string(draft().mode)} onChange={value => change("mode", value || null)} description="保留 Agent 的模式 ID，留空使用默认模式" />
+        <Switch label="Fast mode" checked={draft().fastMode === true} onChange={value => change("fastMode", value)} />
+        <If when={draft().fastModeIssue}><Text class="text-xs text-muted-foreground">{string(draft().fastModeIssue)}</Text></If>
+        <Select label="并行线程" value={draft().maxThreads === null ? "unlimited" : String(draft().maxThreads ?? 1)} items={[1, 2, 3, 4, 5, 6].map(value => ({ value: String(value), title: String(value) })).concat([{ value: "unlimited", title: "不限制" }])} onChange={value => change("maxThreads", value === "unlimited" ? null : Number(value))} />
+        <Select label="Git worktree" value={string(draft().worktreeMode, "sideBySide")} items={[{ value: "off", title: "不使用" }, { value: "sideBySide", title: "并行时使用" }, { value: "always", title: "始终使用" }]} onChange={value => change("worktreeMode", value)} />
+        <Card title="Connectors"><Each of={array(object(plugins.value()).items)}>{plugin => <Checkbox label={string(object(plugin()).name)} checked={array(draft().connectors).includes(object(plugin()).id ?? null)} onChange={checked => change("connectors", checked ? [...array(draft().connectors), object(plugin()).id ?? null] : array(draft().connectors).filter(id => id !== object(plugin()).id))} />}</Each></Card>
+        <Card title="Skills"><Each of={array(object(skills.value()).items)}>{skill => <Checkbox label={string(object(skill()).name)} checked={array(draft().skills).includes(object(skill()).id ?? null)} onChange={checked => change("skills", checked ? [...array(draft().skills), object(skill()).id ?? null] : array(draft().skills).filter(id => id !== object(skill()).id))} />}</Each></Card>
+        <Switch label="电脑操作权限" checked={draft().computer === true} onChange={value => change("computer", value)} />
+        <If when={typeof draft().manageTeam === "boolean"}><Switch label="管理 Bot 团队" checked={draft().manageTeam === true} onChange={value => change("manageTeam", value)} /></If>
+        <Switch label="通知" checked={draft().notify !== false} onChange={value => change("notify", value)} />
+        <Field label="侧栏分组" value={string(draft().section)} onChange={value => change("section", value || null)} />
+        <Button label="高级配置" variant="ghost" onPress={() => advanced.update(value => !value)} />
+        <If when={advanced()}>
+          <Field label="Fallback Agents（JSON）" value={JSON.stringify(draft().fallbacks ?? [], null, 2)} onChange={value => { try { change("fallbacks", JSON.parse(value)); notice.set(""); } catch { notice.set("Fallback JSON 尚未完成，保留原配置。"); } }} multiline />
+          <If when={draft().backend === "custom"}><Field label="Agent 命令" value={string(draft().command)} onChange={value => change("command", value)} /></If>
+          <Field label="共享目录（JSON）" value={JSON.stringify(draft().sharedFolders ?? {}, null, 2)} onChange={value => { try { change("sharedFolders", JSON.parse(value)); notice.set(""); } catch { notice.set("共享目录 JSON 尚未完成，保留原配置。"); } }} multiline />
+        </If>
+        <If when={!capturedId}><Button label="从模板配置…" onPress={() => templateOpen.set(true)} /></If>
+      </If>
+      <If when={notice() || mutation.error()}><Text role="alert" class="text-sm text-destructive">{notice() || mutation.error()}</Text></If>
+    </Scroll>
+    <Dialog title="模板配置" open={templateOpen()} onOpenChange={open => { templateOpen.set(open); templatePreview.set(null); }} footer={<>
+      <Button label="取消" onPress={() => { templateOpen.set(false); templatePreview.set(null); }} />
+      <Button label="预览模板" onPress={previewTemplate} />
+      <Button label="应用到草稿" disabled={!templatePreview() || mutation.blocked()} onPress={() => {
+        if (!templatePreview() || previewGeneration !== templateGeneration()) return;
+        draft.set({ ...templatePreview(), name: draft().name ?? "" }); templatePreview.set(null); templateOpen.set(false); templateGeneration.update(value => value + 1);
+      }} />
+    </>}>
+      <Select label="来源 Bot" value={null} items={props.bots.filter(bot => bot.kind !== "group" && !bot.plain).map(bot => ({ value: string(bot.id), title: string(bot.name) }))} onChange={id => {
+        const source = props.bots.find(bot => bot.id === id); if (source) templateSource.set(JSON.stringify(portableTemplate(source), null, 2)); templatePreview.set(null);
+      }} />
+      <Field label="模板 JSON" value={templateSource()} onChange={value => { templateSource.set(value); templatePreview.set(null); }} multiline />
+      <If when={templatePreview()}><Text style={{ userSelect: "text" }} class="max-h-32 text-xs text-muted-foreground">{JSON.stringify(templatePreview(), null, 2)}</Text></If>
+    </Dialog>
+  </Dialog>;
+}

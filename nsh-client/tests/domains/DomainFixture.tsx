@@ -1,0 +1,53 @@
+import { mount, signal, Text, View } from "nsh";
+import { Window } from "nsh/desktop";
+import { object, string, type FeatureClient, type Json, type JsonObject, type MutationResult } from "../../src/features/contracts";
+import { RoutinesPage } from "../../src/features/routines/RoutinesPage";
+import { ExtensionsPage } from "../../src/features/extensions/ExtensionsPage";
+import { UsagePage } from "../../src/features/settings/UsagePage";
+import { WorkflowsPage } from "../../src/features/workflows/WorkflowsPage";
+import { Button } from "../../src/ui/Button";
+
+function DomainFixture() {
+  const page = signal("routines");
+  const request = signal<JsonObject>({});
+  const notice = signal("");
+  let workflowGraph: JsonObject = { nodes: [{ id: "prompt-a", kind: "prompt", at: { x: 48, y: 48 }, locked: false, fields: { title: "Prompt", text: "Original prompt" } }], edges: [], strokes: [] };
+  let workflowRevision = 7;
+  const workflow = () => ({ id: "workflow-a", title: "Review", source: "graph", graph: workflowGraph, revision: workflowRevision, enabled: true });
+  const client: FeatureClient = {
+    online: () => true, botId: () => "fixture-bot", botConfig: () => ({ id: "fixture-bot", kind: "agent" }),
+    notify: notice.set,
+    async read(method, body): Promise<Json> {
+      if (method === "routineSchedule") {
+        const draft = body.draft ? object(body.draft) : { kind: "cron", calendarStyle: "daily", hour: 9, minute: 0, zone: "UTC", original: [] };
+        return { draft, triggers: [{ type: "cron", expression: `${Number(draft.minute)} ${Number(draft.hour)} * * *`, timeZone: string(draft.zone) }], summary: "隔离 fixture 排程预览" };
+      }
+      if (method === "routines") return { routines: [], runs: [], followUps: [] };
+      if (method === "workflows") return { workflows: [workflow()] };
+      if (method === "workflow") return { workflow: workflow() };
+      if (method === "workflowVersions") return { versions: [] };
+      if (method === "workflowRuns") return { runs: [] };
+      if (method === "hello") return { backends: [{ id: "fixture", name: "Fixture Agent", available: true }] };
+      if (["connectors", "skills", "credentialLogins"].includes(method)) return { items: [] };
+      if (method === "usage") return { providers: [{ id: "fixture", name: "Fixture Agent", windows: [{ id: "day", name: "Daily", percent: 24 }], loginProfiles: [{ id: "work", name: "Work", windows: [{ id: "day", name: "Daily", percent: 42 }] }] }], services: [] };
+      throw new Error(`fixture 未提供 ${method}`);
+    },
+    async mutate(method, body, label): Promise<MutationResult> {
+      request.set({ method, body });
+      if (method === "saveWorkflowGraph") { workflowGraph = object(body.graph); workflowRevision++; return { id: "fixture-api", outcome: "succeeded", message: "隔离 fixture 保存工作流", value: { ok: true, revision: workflowRevision, workflow: workflow() } }; }
+      if (method === "saveRoutine" && (!Array.isArray(body.triggers) || "schedule" in body || typeof body.timeoutSeconds !== "number")) throw new Error("saveRoutine 请求不符合官方字段");
+      return { id: "fixture-api", outcome: "succeeded", message: `隔离 fixture：${label}`, value: { routine: { ...body, id: "routine-a" } } };
+    },
+  };
+  return <View class="flex-1 bg-background">
+    <View class="flex-row gap-2 p-2"><Text class="text-xs text-muted-foreground">隔离领域页面 · 无 Host 网络</Text><Each of={["routines", "workflows", "extensions", "usage"]}>{name => <Button label={`展示 ${name()}`} onPress={() => page.set(name())} />}</Each></View>
+    <If when={page() === "routines"}><RoutinesPage client={client} /></If>
+    <If when={page() === "extensions"}><ExtensionsPage client={client} /></If>
+    <If when={page() === "usage"}><UsagePage client={client} /></If>
+    <If when={page() === "workflows"}><WorkflowsPage client={client} /></If>
+    <Text class="text-xs text-muted-foreground" testID="domain-request">{`request:${JSON.stringify(request())}`}</Text>
+    <Text class="text-xs text-muted-foreground">{notice()}</Text>
+  </View>;
+}
+
+mount(() => <Window id="main" title="Codync · isolated domains" defaultSize={{ width: 1200, height: 800 }}><DomainFixture /></Window>);

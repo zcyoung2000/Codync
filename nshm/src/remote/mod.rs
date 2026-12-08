@@ -4,12 +4,16 @@
 //! The NSH UI can run blocking operations on its existing worker and publish the typed state.
 
 pub mod account;
+pub mod bridge;
 pub mod channel;
 pub mod cloud;
+pub mod configuration;
 pub mod host;
+pub mod ledger;
 pub mod lifecycle;
 pub mod runtime;
 pub mod secrets;
+mod service;
 
 // Reuse the pinned, pure wire implementation directly, including its upstream vector tests.
 // This is a read-only source dependency, not a second Host or a fork of its business logic.

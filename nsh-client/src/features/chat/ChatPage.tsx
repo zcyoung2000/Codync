@@ -1,0 +1,480 @@
+import { Clipboard, Image, keymap, List, Picker, Scroll, Text, View, cleanup, computed, effect, signal, type InputRef, type JSX, type ListRef } from "nsh";
+import { Input } from "nsh/base";
+import * as fileSystem from "fs/promises";
+import type { FeatureClient } from "../contracts";
+import { object, string } from "../contracts";
+import { Button } from "../../ui/Button";
+import { Badge, Card, Empty, Markdown } from "../../ui/Content";
+import { Dialog } from "../../ui/Dialog";
+import { Field } from "../../ui/Field";
+import { Icon } from "../../ui/Icon";
+import { Menu } from "../../ui/Menu";
+import { Select } from "../../ui/Select";
+import type { Attachment, ChatEntry, ChatTarget, ComposerAccessoryContext, Conversation, EntryAction, EntryTarget, FilePreview } from "./contracts";
+import { actionAllowed, currentEntry, entryKey, entryTarget, laneKey, MAX_FILE_BYTES, MAX_FILES, ownAnswerAllowed, replyable, sameTarget, saveFileKey } from "./session";
+import { canCopy, copyText, decisionChoices, entryFiles, fileCurrent, fileKey, formatSize, messageLabel, permissionOptions, PreviewRequest, QUICK_REACTIONS, statusLabel, threadContext, threadItems, threadKey, timeline } from "./model";
+import { readGrantedFiles } from "./uploads";
+import { createComposerAccessory } from "./accessory";
+import { FindBar } from "./FindBar";
+
+export interface ChatPageProps {
+  client: FeatureClient;
+  conversation: Conversation;
+  composerAccessory?: (context: ComposerAccessoryContext) => JSX.Element;
+}
+
+interface PaneProps extends ChatPageProps {
+  target: ChatTarget;
+  pulse(): number;
+}
+
+interface FileRequest {
+  entry: EntryTarget;
+  file: Attachment;
+}
+
+interface RowProps extends PaneProps {
+  entry: ChatEntry;
+  queue?: boolean;
+  findActive?: boolean;
+  onPreview: (request: FileRequest) => void;
+  onQuoteJump: (id: string) => void;
+  onNewThread: (entry: EntryTarget) => void;
+}
+
+function run(client: FeatureClient, operation: () => unknown): void {
+  try { void Promise.resolve(operation()).catch(reason => client.notify(String(reason))); }
+  catch (reason) { client.notify(String(reason)); }
+}
+
+export function ChatPage(props: ChatPageProps) {
+  const revision = signal(0);
+  cleanup(props.conversation.session.subscribe(() => revision.update(value => value + 1)));
+  return <View testID="chat-page" class="min-w-0 min-h-0 flex-1 bg-background">
+    <If when={!props.conversation.target()}><Empty title="选择一个聊天" description="选择 Bot 或工作线程后继续。" /></If>
+    <Each of={props.conversation.target() ? [props.conversation.target()!] : []} key={target => `${laneKey(target)}:${target.epoch}`}>
+      {target => <ConversationPane client={props.client} conversation={props.conversation} composerAccessory={props.composerAccessory} target={target()} pulse={() => revision()} />}
+    </Each>
+  </View>;
+}
+
+function ConversationPane(props: PaneProps) {
+  const target = { ...props.target };
+  const port = props.conversation;
+  const session = () => { props.pulse(); return port.session; };
+  const rows = computed(() => timeline(port.messages(), port.activity().working));
+  const paging = signal(false);
+  const refreshing = signal(false);
+  const switching = signal(false);
+  const error = signal("");
+  const awayFromEnd = signal(false);
+  const sharedOpen = signal(false);
+  const findOpen = signal(false);
+  const findFocus = signal(0);
+  const findEntry = signal<string | null>(null);
+  const preview = signal<{ request: FileRequest; busy: boolean; value?: FilePreview; error: string } | null>(null);
+  const newThread = signal<{ entry: EntryTarget; quote: string; rev?: number; truncated: boolean } | null>(null);
+  const previewRequest = new PreviewRequest();
+  let list: ListRef | undefined;
+  let alive = true;
+  cleanup(() => { alive = false; previewRequest.cancel(); });
+  effect(() => port.session.reconcile(port.messages()));
+  const openFind = () => { findOpen.set(true); findFocus.update(value => value + 1); };
+  keymap.bind("mod+f", openFind);
+
+  const report = (reason: unknown) => { if (alive && sameTarget(port.target(), target)) error.set(String(reason)); };
+  const loadOlder = async (explicit = false) => {
+    const history = port.history();
+    if (!sameTarget(port.target(), target) || !props.client.online() || paging() || history.loading || history.loadingOlder || !history.hasOlder || (!explicit && (!!error() || !!history.error))) return;
+    paging.set(true);
+    if (explicit) error.set("");
+    try { await port.loadOlder(target); } catch (reason) { report(reason); }
+    finally { if (alive) paging.set(false); }
+  };
+  const refresh = async () => {
+    if (!sameTarget(port.target(), target) || !props.client.online() || refreshing() || port.history().loading) return;
+    refreshing.set(true);
+    error.set("");
+    try { await port.refresh(target); } catch (reason) { report(reason); }
+    finally { if (alive) refreshing.set(false); }
+  };
+  const selectThread = async (value: string | null) => {
+    if (!sameTarget(port.target(), target) || switching() || value === null) return;
+    const thread = value === "main" ? null : port.threads().find(row => row.botId === target.botId && threadKey(row) === value);
+    if (thread === undefined) return;
+    switching.set(true);
+    try { await port.selectThread(target, thread); } catch (reason) { report(reason); }
+    finally { if (alive) switching.set(false); }
+  };
+  const openPreview = async (request: FileRequest) => {
+    if (!props.client.online() || !sameTarget(port.target(), target) || !fileCurrent(port, target, request.entry, request.file)) return;
+    sharedOpen.set(false);
+    const pending = { request, busy: true, error: "" };
+    preview.set(pending);
+    try {
+      const value = await previewRequest.read(port, target, request.entry, request.file);
+      if (alive && preview() === pending) preview.set(value ? { request, busy: false, value, error: "" } : null);
+    } catch (reason) {
+      if (alive && preview() === pending && sameTarget(port.target(), target)) preview.set({ request, busy: false, error: String(reason) });
+    }
+  };
+  const closePreview = () => { previewRequest.cancel(); preview.set(null); };
+  const jumpToQuote = (id: string) => {
+    if (!sameTarget(port.target(), target)) return;
+    const index = rows().messages.findIndex(entry => entry.id === id);
+    if (index < 0) { props.client.notify("引用消息尚未载入；可先加载更早消息。"); return; }
+    list?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+  };
+  const openNewThread = (entry: EntryTarget) => {
+    if (target.threadId || !port.createThreadFromEntry) return;
+    const current = currentEntry(port, target, entry);
+    if (!replyable(current)) return;
+    const quote = threadContext(current);
+    newThread.set({ entry: { ...entry }, quote: quote.text, ...(current.rev !== undefined ? { rev: current.rev } : {}), truncated: quote.truncated });
+  };
+  const paneProps = { client: props.client, conversation: port, target, pulse: () => props.pulse(), composerAccessory: props.composerAccessory };
+  return <View testID="chat-conversation" accessibilityLabel={target.threadId ? "工作线程聊天" : "Bot 聊天"} class="min-h-0 min-w-0 flex-1 pb-[env(keyboard-inset-height)]">
+    <View class="flex-row flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2">
+      <View class="min-w-0 flex-1 gap-1">
+        <Text role="header" class="text-base font-semibold text-foreground">{port.bot()?.name ?? target.botId}</Text>
+        <If when={target.threadId || port.threads().some(thread => thread.botId === target.botId)}>
+          <Select label="聊天目标" value={target.taskId && target.threadId ? threadKey({ botId: target.botId, taskId: target.taskId, threadId: target.threadId }) : "main"}
+            items={threadItems(port.threads(), target.botId)} disabled={switching()} onChange={value => { void selectThread(value); }} />
+        </If>
+      </View>
+      <Badge text={props.client.online() && port.bot()?.online ? "在线" : "离线 · 草稿保留"} />
+      <Button label="查找会话" iconOnly variant="ghost" onPress={openFind} testID="chat-find-open"><Icon name="search" /></Button>
+      <Button label="共享文件" variant="ghost" onPress={() => sharedOpen.set(true)} testID="chat-shared-files"><Icon name="folder" /></Button>
+      <Button label="刷新消息" variant="ghost" busy={refreshing()} disabled={!props.client.online() || refreshing() || port.history().loading}
+        onPress={() => { void refresh(); }} testID="chat-refresh"><Icon name="refresh" /></Button>
+    </View>
+    <If when={findOpen()}><FindBar entries={() => rows().messages} focusKey={findFocus()} onClose={() => { findOpen.set(false); findEntry.set(null); }} onMatch={(match, scroll) => {
+      findEntry.set(match?.entry ?? null);
+      if (scroll && match) {
+        const index = rows().messages.findIndex(entry => entryKey(entryTarget(entry)) === match.entry);
+        if (index >= 0) list?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+      }
+    }} /></If>
+    <If when={!!error() || !!port.history().error}>
+      <View role="alert" class="flex-row flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+        <Text class="min-w-0 flex-1 text-sm text-destructive">{error() || port.history().error}</Text>
+        <Button label="重试读取" disabled={!props.client.online() || refreshing()} onPress={() => { void refresh(); }} />
+      </View>
+    </If>
+    <If when={port.history().loading}><Text testID="chat-history-loading" class="px-4 py-2 text-sm text-muted-foreground">正在加载聊天记录…</Text></If>
+    <If when={session().actionCapacityReached()}><Text role="alert" class="border-b border-border px-4 py-2 text-sm text-destructive">已保留 128 项待确认的消息操作；后续审批、排队操作、停止和保存已暂停。原回执与防重锁继续保留，普通刷新不会确认这些操作。</Text></If>
+    <List ref={list} testID="chat-messages" accessibilityLabel="聊天消息" each={rows().messages} keyExtractor={entry => entryKey(entryTarget(entry))}
+      estimatedItemSize={96} alignment="bottom" maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 48 }}
+      keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" class="min-h-0 min-w-0 flex-1" contentClass="px-4 py-3 gap-3"
+      onLoadMoreAtStart={() => { void loadOlder(); }} loadMoreAtStartThreshold={0.4}
+      onScroll={event => awayFromEnd.set(event.contentSize.height - event.size.height - event.offset.y > 80)}
+      header={<If when={port.history().hasOlder || port.history().loadingOlder || paging()}>
+        <View class="items-center py-2"><Button label={port.history().loadingOlder || paging() ? "正在加载更早消息…" : "加载更早消息"}
+          busy={port.history().loadingOlder || paging()} disabled={!props.client.online() || port.history().loadingOlder || paging()}
+          onPress={() => { void loadOlder(true); }} testID="chat-load-older" /></View>
+      </If>}
+      empty={<If when={!port.history().loading}><Empty title="暂无已载入消息" description="可以读取记录、发送文字或添加附件。" /></If>}
+      footer={<If when={port.activity().working}><Text testID="chat-working" class="py-2 text-sm text-muted-foreground">Bot 正在工作…</Text></If>}
+    >{entry => <MessageRow {...paneProps} entry={entry()} findActive={findEntry() === entryKey(entryTarget(entry()))} onPreview={request => { void openPreview(request); }} onQuoteJump={jumpToQuote} onNewThread={openNewThread} />}</List>
+    <If when={awayFromEnd()}><View class="items-end px-4 py-1"><Button label="回到最新消息" variant="secondary" testID="chat-latest" onPress={() => list?.scrollToEnd({ animated: false })} /></View></If>
+    <If when={rows().queue.length > 0}>
+      <View class="max-h-48 border-t border-border bg-muted px-4 py-2">
+        <Text class="text-xs font-medium text-muted-foreground">{rows().queue.length} 条消息等待执行</Text>
+        <List testID="chat-queue" accessibilityLabel="排队消息" each={rows().queue} keyExtractor={entry => entryKey(entryTarget(entry))}
+          estimatedItemSize={72} class="min-h-16 max-h-36" contentClass="gap-2 py-2">
+          {entry => <MessageRow {...paneProps} entry={entry()} queue onPreview={request => { void openPreview(request); }} onQuoteJump={jumpToQuote} onNewThread={openNewThread} />}
+        </List>
+      </View>
+    </If>
+    <Composer {...paneProps} />
+    <If when={newThread()}>{request => <CreateThreadFromMessage client={props.client} conversation={port} target={target}
+      entry={request().entry} quote={request().quote} revision={request().rev} truncated={request().truncated} onClose={() => newThread.set(null)} />}</If>
+    <Dialog title="聊天共享文件" open={sharedOpen()} onOpenChange={open => sharedOpen.set(open)} footer={<Button label="关闭" onPress={() => sharedOpen.set(false)} />}>
+      <List testID="chat-shared-file-list" each={port.sharedFiles(target)} keyExtractor={row => `${entryKey(row.entry)}:${fileKey(row.file)}`}
+        estimatedItemSize={76} class="min-h-24 max-h-96" contentClass="gap-2"
+        empty={<Text class="text-sm text-muted-foreground">当前已载入的聊天没有共享文件。</Text>}>
+        {row => <AttachmentRow {...paneProps} entry={row().entry} file={row().file} onPreview={request => { void openPreview(request); }} />}
+      </List>
+    </Dialog>
+    <Dialog title={preview()?.request.file.name ?? "附件预览"} open={!!preview()} onOpenChange={open => { if (!open) closePreview(); }} footer={<Button label="关闭预览" onPress={closePreview} />}>
+      <If when={preview()?.busy}><Text class="text-sm text-muted-foreground">正在读取并校验附件…</Text></If>
+      <If when={preview()?.error}><Text role="alert" class="text-sm text-destructive">{preview()?.error}</Text></If>
+      <If when={preview()?.value?.kind === "image"}><Image testID="chat-attachment-image" accessibilityLabel={preview()?.request.file.name ?? "附件预览"}
+        src={preview()?.value?.src} style={{ width: "100%", height: 320, objectFit: "contain" }}
+        onError={event => props.client.notify(`图片无法显示：${event.message}`)} /></If>
+      <If when={preview()?.value?.kind === "text"}><Scroll class="max-h-96"><View selectable><Text testID="chat-attachment-text" class="text-sm font-mono text-foreground">{preview()?.value?.text}</Text></View></Scroll></If>
+      <If when={preview()?.value?.truncated}><Text class="text-xs text-muted-foreground">预览已截断，原文件未修改。</Text></If>
+    </Dialog>
+  </View>;
+}
+
+function Composer(props: PaneProps) {
+  const target = { ...props.target };
+  const port = props.conversation;
+  const session = () => { props.pulse(); return port.session; };
+  const draft = () => session().draft(target);
+  const state = () => session().sendState(target);
+  const height = signal(40);
+  const picking = signal(false);
+  const readingFiles = signal(false);
+  let input: InputRef | undefined;
+  let alive = true;
+  cleanup(() => { alive = false; });
+  const chooseFiles = async () => {
+    if (picking() || readingFiles() || !session().canAttach(port, target, props.client.online())) return;
+    const version = draft().version;
+    const remaining = MAX_FILES - draft().files.length;
+    if (remaining <= 0) { props.client.notify("每条消息最多 8 个附件。"); return; }
+    picking.set(true);
+    try {
+      const picked = await Picker.pickFiles({ multiple: true, limit: remaining, maxSize: MAX_FILE_BYTES });
+      if (!alive || !sameTarget(port.target(), target) || draft().version !== version) return;
+      const tooLarge = picked.filter(item => !item.file || item.status !== "read");
+      if (tooLarge.length) props.client.notify(`${tooLarge.map(item => item.name).join("、")} 超过附件大小限制，未添加。`);
+      const files = picked.flatMap(item => item.status === "read" && item.file ? [item.file] : []);
+      await session().attach(port, target, files, props.client.online());
+    } catch (reason) { if (alive && sameTarget(port.target(), target)) props.client.notify(`未添加附件：${String(reason)}`); }
+    finally { if (alive) picking.set(false); }
+  };
+  const attachUris = async (uris: readonly string[]) => {
+    if (!uris.length || readingFiles() || picking() || !session().canAttach(port, target, props.client.online())) return;
+    const version = draft().version;
+    readingFiles.set(true);
+    try {
+      const files = await readGrantedFiles(uris, fileSystem, () => alive && props.client.online() && sameTarget(port.target(), target) && draft().version === version,
+        MAX_FILES - draft().files.length);
+      if (alive && sameTarget(port.target(), target) && draft().version === version) await session().attach(port, target, files, props.client.online());
+    } catch (reason) { if (alive && sameTarget(port.target(), target)) props.client.notify(`未添加系统交付文件：${String(reason)}`); }
+    finally { if (alive) readingFiles.set(false); }
+  };
+  const send = () => { void session().send(port, target, props.client.online()); };
+  const stop = () => { void session().stop(port, target, props.client.online()); };
+  const accessoryContext = createComposerAccessory(port, target, {
+    session,
+    active: () => alive,
+    busy: () => picking() || readingFiles(),
+    report: reason => props.client.notify(String(reason)),
+  });
+  return <View testID="chat-composer" class="gap-2 border-t border-border bg-background px-4 py-3" onFileDrop={event => {
+    const files = event.files.flatMap(item => item.status === "read" && item.file ? [item.file] : []);
+    if (event.files.some(item => item.status === "tooLarge")) props.client.notify("部分拖入文件超过系统读取限制，未添加。");
+    if (files.length) void session().attach(port, target, files, props.client.online()).catch(reason => props.client.notify(String(reason)));
+    else if (!event.files.length) void attachUris(event.uris);
+  }}>
+    <If when={port.activity().talk === false}><Text testID="chat-readonly" class="text-sm text-muted-foreground">{port.activity().readOnlyReason ?? "此工作线程只读，当前 Host 不允许回复。草稿与附件已保留。"}</Text></If>
+    <If when={port.activity().talkFiles === false && port.activity().talk !== false}>
+      <Text testID="chat-attachment-unavailable" role="summary" class="text-sm text-muted-foreground">
+        {draft().files.length > 0 ? "当前会话没有附件发送能力证据；已保留附件，请移除附件后发送文字。" : "当前会话没有附件发送能力证据；添加附件不可用，可继续发送文字。"}
+      </Text>
+    </If>
+    <If when={draft().reply}>
+      <View class="flex-row items-center gap-2 rounded-md border-l-2 border-primary bg-muted px-3 py-2">
+        <Icon name="reply" />
+        <Text class="min-w-0 flex-1 text-sm text-muted-foreground">{draft().reply?.text}</Text>
+        <Button label="取消引用" variant="ghost" testID="chat-cancel-reply" onPress={() => run(props.client, () => session().editCurrent(port, target, { reply: null }))} />
+      </View>
+    </If>
+    <Each of={draft().files} key={file => file.id}>{file => <View class="flex-row items-center gap-2 rounded-md bg-muted px-2 py-1">
+      <Icon name="attach" /><Text class="min-w-0 flex-1 text-xs text-foreground">{file().name} · {formatSize(file().size)}</Text>
+      <Button label={`移除附件 ${file().name}`} variant="ghost" onPress={() => run(props.client, () => session().editCurrent(port, target, { files: draft().files.filter(item => item.id !== file().id) }))} />
+    </View>}</Each>
+    <Input ref={input} testID="chat-input" accessibilityLabel={target.threadId ? "线程消息" : "聊天消息输入"} value={draft().text}
+      onChange={({ value }) => run(props.client, () => session().editCurrent(port, target, { text: value }))} multiline readonly={port.activity().talk === false}
+      submitBehavior="newline" placeholder={target.threadId ? "回复此工作线程…" : "输入消息…"} autoCorrect={false}
+      onContentSizeChange={({ size }) => height.set(Math.max(40, Math.min(160, size.height)))} style={{ height: height() + 16 }}
+      pasteMaxSize={MAX_FILE_BYTES} pasteBehavior="report" onPaste={event => {
+        if (!sameTarget(port.target(), target) || port.activity().talk === false) return;
+        if (event.tooLarge.length) props.client.notify("部分粘贴附件超过 20 MiB，未添加。");
+        if (event.files.length) void session().attach(port, target, event.files, props.client.online()).catch(reason => props.client.notify(String(reason)));
+        else if (event.uris.length) void attachUris(event.uris);
+        else if (!event.tooLarge.length) input?.insertText(event.text);
+      }}
+      class="min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring" />
+    <View class="flex-row flex-wrap items-center justify-between gap-2">
+      <Button label={session().staging(target) || readingFiles() ? "暂存附件中…" : "添加附件"} variant="ghost" busy={picking() || readingFiles() || session().staging(target)}
+        disabled={picking() || readingFiles() || !session().canAttach(port, target, props.client.online())} onPress={() => { void chooseFiles(); }} testID="chat-attach"><Icon name="attach" /></Button>
+      <If when={props.composerAccessory}>{accessory => <View class="flex-row items-center gap-2">{accessory()(accessoryContext)}</View>}</If>
+      <View class="flex-row flex-wrap items-center gap-2">
+        <If when={state().unknown}><Button label="核对原发送请求" busy={state().reviewing} disabled={!props.client.online() || !state().canReview}
+          onPress={() => { void session().reviewSend(port, target); }} testID="chat-review-send" /></If>
+        <If when={port.activity().canStop}>
+          <Button label="停止" variant="secondary" busy={session().stopState(target)?.pending}
+            disabled={!props.client.online() || session().actionBlocked(`stop:${laneKey(target)}`)}
+            onPress={stop} testID="chat-stop"><Icon name="stop" /></Button>
+        </If>
+        <Button label={state().pending ? "正在发送…" : "发送"} variant="primary" busy={state().pending}
+          disabled={readingFiles() || picking() || !session().canSend(port, target, props.client.online())} onPress={send} testID="chat-send"><Icon name="send" /></Button>
+      </View>
+    </View>
+    <If when={session().notice(target)}><Text testID="chat-send-notice" role="summary" class="text-xs text-muted-foreground">{session().notice(target)}</Text></If>
+    <If when={session().stopState(target)?.notice}><Text role="summary" class="text-xs text-muted-foreground">{session().stopState(target)?.notice}</Text></If>
+    <If when={port.activity().working}><Text class="text-xs text-muted-foreground">Bot 正在工作；消息的接收或排队状态由 Host 确认。</Text></If>
+    <Text class="text-xs text-muted-foreground">回车换行，使用发送按钮提交。发送中仍可编辑下一版草稿。</Text>
+  </View>;
+}
+
+function MessageRow(props: RowProps) {
+  const session = () => { props.pulse(); return props.conversation.session; };
+  const wanted = () => entryTarget(props.entry);
+  const state = () => session().reactionState(wanted());
+  const allowedReaction = () => session().canReact(props.conversation, props.target, wanted(), props.client.online());
+  const actionState = () => session().actionState(entryKey(wanted()));
+  const doAction = (kind: EntryAction["kind"], value?: string) => {
+    const entry = wanted();
+    const action: EntryAction = kind === "permission" ? { kind, entry, optionId: value ?? "" } : kind === "decision" ? { kind, entry, choice: value ?? "" } : { kind, entry };
+    void session().entryAction(props.conversation, props.target, action, props.client.online());
+  };
+  const canAction = (kind: EntryAction["kind"], value?: string) => {
+    const entry = wanted();
+    const action: EntryAction = kind === "permission" ? { kind, entry, optionId: value ?? "" } : kind === "decision" ? { kind, entry, choice: value ?? "" } : { kind, entry };
+    return !session().entryBusy(props.target, entry) && actionAllowed(props.conversation, props.target, action, props.client.online());
+  };
+  const menuItems = () => {
+    const target = { ...props.target };
+    const entry = { ...wanted() };
+    const port = props.conversation;
+    const copy = async () => {
+      const current = currentEntry(port, target, entry);
+      if (!current || !canCopy(port, target, entry)) return;
+      try {
+        const result = await Clipboard.writeText(copyText(current));
+        props.client.notify(result === "written" ? "已复制消息。" : result === "requested" ? "已请求复制；系统尚未确认写入。" : "系统未写入剪贴板。");
+      } catch (reason) { props.client.notify(`复制未完成：${String(reason)}`); }
+    };
+    return [
+      { label: "复制消息", disabled: !canCopy(port, target, entry), onSelect: () => { void copy(); } },
+      { label: "引用回复", disabled: !replyable(currentEntry(port, target, entry)) || port.activity().talk === false, onSelect: () => run(props.client, () => session().quote(port, target, entry)) },
+      { label: "从此消息创建工作线程…", disabled: !!target.threadId || !port.createThreadFromEntry || !replyable(currentEntry(port, target, entry)) || !props.client.online(), onSelect: () => props.onNewThread(entry) },
+      ...QUICK_REACTIONS.map(emoji => ({ label: `反应 ${emoji}`, disabled: !session().canReact(port, target, entry, props.client.online()), onSelect: () => { void session().react(port, target, entry, emoji, props.client.online()); } })),
+    ];
+  };
+  return <View testID={`chat-entry:${entryKey(wanted())}`} class={`min-w-0 gap-2 rounded-lg border ${props.findActive ? "border-primary" : "border-border"} p-3 ${props.entry.kind === "user" ? "bg-secondary" : "bg-card"}`}>
+    <View class="flex-row items-center justify-between gap-2">
+      <Text class="min-w-0 flex-1 text-xs font-medium text-muted-foreground">{messageLabel(props.entry)}</Text>
+      <If when={statusLabel(props.entry)}><Badge text={statusLabel(props.entry)} /></If>
+      <Menu label={`消息操作 ${props.entry.id}`} icon="more" items={menuItems()} />
+    </View>
+    <If when={object(props.entry.data.thread).title}><Text class="text-xs text-muted-foreground">工作 · {string(object(props.entry.data.thread).title)}</Text></If>
+    <If when={object(props.entry.data.replyTo).id}><Button label={`引用：${string(object(props.entry.data.replyTo).text)}`} variant="ghost"
+      onPress={() => props.onQuoteJump(string(object(props.entry.data.replyTo).id))} /></If>
+    <If when={props.entry.kind === "permission"} else={<If when={props.entry.kind === "notice" && props.entry.data.decision === true} else={
+      <If when={props.entry.kind === "user"} else={<Markdown text={props.entry.text || string(props.entry.data.output)} />}><View selectable><Text class="text-sm text-foreground">{props.entry.text}</Text></View></If>
+    }>
+      <Card title={string(props.entry.data.question, props.entry.text)}>
+        <If when={props.entry.data.status === "pending"} else={<Text class="text-sm text-muted-foreground">{string(props.entry.data.selected, statusLabel(props.entry) || "此选择已结束。")}</Text>}>
+          <Each of={decisionChoices(props.entry)}>{(choice, index) => <Button label={`${index() + 1}. ${choice()}${props.entry.data.recommended === index() ? " · 建议" : ""}`}
+            disabled={!canAction("decision", choice())} busy={actionState()?.pending} onPress={() => doAction("decision", choice())} />}</Each>
+          <Each of={ownAnswerAllowed(props.conversation, props.target, wanted()) ? [wanted()] : []} key={entry => entryKey(entry)}>
+            {entry => <OwnAnswer client={props.client} conversation={props.conversation} target={props.target} pulse={props.pulse} entry={entry()} />}
+          </Each>
+        </If>
+      </Card>
+    </If>}>
+      <Card title={string(props.entry.data.title, "需要批准的操作")}>
+        <If when={props.entry.data.cwd}><Text class="text-xs text-muted-foreground">工作目录：{string(props.entry.data.cwd)}</Text></If>
+        <View selectable><Text class="text-sm font-mono text-foreground">{string(props.entry.data.command) || string(props.entry.data.detail, props.entry.data.detail ? JSON.stringify(props.entry.data.detail, null, 2) : "")}</Text></View>
+        <If when={props.entry.data.diffs}><View selectable><Text class="text-xs font-mono text-foreground">{JSON.stringify(props.entry.data.diffs, null, 2)}</Text></View></If>
+        <If when={props.entry.data.status === "pending"} else={<Text class="text-sm text-muted-foreground">{statusLabel(props.entry)}</Text>}>
+          <Each of={permissionOptions(props.entry)} key={option => option.id}>{option => <Button label={option().label} disabled={!canAction("permission", option().id)}
+            busy={actionState()?.pending} onPress={() => doAction("permission", option().id)} />}</Each>
+          <If when={permissionOptions(props.entry).length === 0}><Text class="text-sm text-muted-foreground">Host 未提供可用批准选项，未代拟选项。</Text></If>
+        </If>
+      </Card>
+    </If>
+    <Each of={entryFiles(props.entry)} key={file => fileKey(file)}>{file => <AttachmentRow client={props.client} conversation={props.conversation} target={props.target} pulse={props.pulse}
+      entry={wanted()} file={file()} onPreview={props.onPreview} />}</Each>
+    <If when={props.entry.kind === "agent" && props.entry.data.final === true && object(props.entry.data.artifact).id}>
+      <Card title={string(object(props.entry.data.artifact).title, "产物")}><Button label="在 Library 查看产物" disabled={!props.client.online() || !props.conversation.openArtifact} onPress={() => {
+        if (!props.conversation.openArtifact?.(props.target, wanted())) props.client.notify("当前产物卡片不可打开；可从 Library 读取当前版本。");
+      }} /></Card>
+    </If>
+    <If when={props.queue || (props.entry.kind === "user" && props.entry.data.status === "queued")}>
+      <View class="flex-row flex-wrap gap-2">
+        <Button label="现在处理" testID={`chat-steer:${props.entry.id}`} disabled={!canAction("steer")} onPress={() => doAction("steer")} />
+        <Button label="撤回排队消息" testID={`chat-unqueue:${props.entry.id}`} disabled={!canAction("unqueue")} onPress={() => doAction("unqueue")} />
+        <If when={!props.conversation.activity().canQueueActions}><Text class="text-xs text-muted-foreground">当前 Host 未声明队列操作能力。</Text></If>
+      </View>
+    </If>
+    <If when={actionState()?.notice}><Text role="summary" class="text-xs text-muted-foreground">{actionState()?.notice}</Text></If>
+    <View class="flex-row flex-wrap gap-1"><Each of={session().reactionsFor(props.entry)} key={emoji => `${entryKey(wanted())}:${emoji}`}>
+      {emoji => <Button label={emoji()} selected variant="ghost" disabled={!allowedReaction()}
+        onPress={() => { void session().react(props.conversation, props.target, wanted(), emoji(), props.client.online()); }} />}
+    </Each></View>
+    <If when={state()?.notice}><Text role="summary" class="text-xs text-muted-foreground">{state()?.notice}</Text></If>
+    <If when={state()?.unknown}>
+      <View class="flex-row flex-wrap gap-2">
+        <Button label="核对当前反应" busy={state()?.pending} disabled={!props.client.online() || !!state()?.pending || !replyable(currentEntry(props.conversation, props.target, wanted()))}
+          onPress={() => { void session().reviewReaction(props.conversation, props.target, wanted(), props.client.online()); }} />
+        <If when={state()?.review}><Button label="按当前状态继续（原操作仍未确认）" onPress={() => {
+          const review = state()?.review;
+          if (review) session().continueReaction(props.conversation, props.target, wanted(), review.request, props.client.online());
+        }} /></If>
+      </View>
+    </If>
+  </View>;
+}
+
+function CreateThreadFromMessage(props: { client: FeatureClient; conversation: Conversation; target: ChatTarget; entry: EntryTarget; quote: string; revision?: number; truncated: boolean; onClose: () => void }) {
+  const instruction = signal("");
+  const pending = signal(false);
+  const error = signal("");
+  const submit = async () => {
+    if (pending() || !instruction().trim() || !props.conversation.createThreadFromEntry) return;
+    pending.set(true); error.set("");
+    try {
+      const result = await props.conversation.createThreadFromEntry(props.target, props.entry, props.quote, props.revision, instruction());
+      props.client.notify(result.message);
+      if (result.outcome === "succeeded") props.onClose(); else error.set(result.message);
+    } catch (reason) { error.set(String(reason)); }
+    finally { pending.set(false); }
+  };
+  return <Dialog title="从消息创建工作线程" open onOpenChange={open => { if (!open && !pending()) props.onClose(); }} footer={<>
+    <Button label="取消" disabled={pending()} onPress={props.onClose} />
+    <Button label="创建线程" variant="primary" busy={pending()} disabled={pending() || !props.client.online() || !instruction().trim()} onPress={() => { void submit(); }} />
+  </>}>
+    <View class="gap-2">
+      <Text class="text-sm font-medium text-foreground">引用消息</Text>
+      <View class="max-h-40 rounded-md border border-border bg-muted p-3"><Scroll><Text class="text-sm text-muted-foreground">{props.quote || "（消息没有可显示的正文）"}</Text></Scroll></View>
+      <Text class="text-xs text-muted-foreground">引用内容{props.truncated ? "已截取前 4000 个字符" : ""}会作为新线程任务上下文发送；不会修改原消息。</Text>
+    </View>
+    <Field label="线程任务指令" value={instruction()} onChange={instruction.set} multiline description="填写希望新工作线程继续完成的任务。" error={error()} testID="chat-new-thread-instruction" />
+  </Dialog>;
+}
+
+function OwnAnswer(props: PaneProps & { entry: EntryTarget }) {
+  const target = { ...props.target };
+  const entry = { ...props.entry };
+  const session = () => { props.pulse(); return props.conversation.session; };
+  const disabled = () => !props.client.online() || !ownAnswerAllowed(props.conversation, target, entry)
+    || session().entryBusy(target, entry) || session().sendState(target).pending || session().sendState(target).unknown || props.conversation.activity().talk === false;
+  return <View class="gap-2">
+    <Field label="自己的回答" value={session().answer(entry)} onChange={value => session().editAnswer(props.conversation, target, entry, value)}
+      disabled={disabled()} testID={`chat-answer:${entry.id}`} placeholder="也可以用自己的话回答" />
+    <Button label="发送这个回答" disabled={disabled() || !session().answer(entry).trim()}
+      onPress={() => run(props.client, () => session().sendAnswer(props.conversation, target, entry, props.client.online()))} />
+  </View>;
+}
+
+function AttachmentRow(props: PaneProps & { entry: EntryTarget; file: Attachment; onPreview: (request: FileRequest) => void }) {
+  const session = () => { props.pulse(); return props.conversation.session; };
+  const key = () => saveFileKey(props.entry, props.file);
+  const state = () => session().actionState(key());
+  const current = () => props.client.online() && fileCurrent(props.conversation, props.target, props.entry, props.file);
+  return <View class="gap-1 rounded-md border border-border bg-muted p-2">
+    <View class="flex-row flex-wrap items-center gap-2"><Icon name="attach" /><Text class="min-w-0 flex-1 text-sm text-foreground">{props.file.name} · {formatSize(props.file.size)}</Text>
+      <Button label="查看附件" variant="ghost" disabled={!current()} onPress={() => {
+        if (current()) props.onPreview({ entry: { ...props.entry }, file: { ...props.file } });
+      }} />
+      <If when={!!props.conversation.saveAttachment}><Button label="保存附件" variant="ghost" busy={state()?.pending}
+        disabled={!current() || session().actionBlocked(key())} onPress={() => {
+          const target = { ...props.target };
+          const entry = { ...props.entry };
+          const file = { ...props.file };
+          void session().saveFile(props.conversation, target, entry, file, () => props.client.online() && fileCurrent(props.conversation, target, entry, file));
+        }} /></If>
+    </View>
+    <If when={!props.conversation.saveAttachment}><Text class="text-xs text-muted-foreground">当前适配器未提供系统保存能力，尚未保存到本地。</Text></If>
+    <If when={state()?.notice}><Text role="summary" class="text-xs text-muted-foreground">{state()?.notice}</Text></If>
+    <If when={props.file.kind === "shared"}><Text class="text-xs text-muted-foreground">Agent 共享文件；读取后校验完整性。</Text></If>
+  </View>;
+}

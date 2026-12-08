@@ -1,0 +1,70 @@
+import { expect, open, test } from "nsh/test";
+
+test("Routine editor submits previewed triggers and a numeric bounded timeout", async () => {
+  const app = await open("./DomainFixture.tsx", { width: 1200, height: 800, platform: "macos" });
+  await app.press("label:新建 Routine…");
+  await app.waitFor("text:隔离 fixture 排程预览");
+  await app.type("label:名称", "Morning review");
+  await app.type("label:任务指令", "Review the notes");
+  await app.press("label:保存");
+  await app.waitFor("text:隔离 fixture：保存 Routine");
+  const request = JSON.parse(app.texts().find(text => text.startsWith("request:"))!.slice(8));
+  expect(request.method).toBe("saveRoutine");
+  expect(request.body.triggers).toEqual([{ type: "cron", expression: "0 9 * * *", timeZone: "UTC" }]);
+  expect(request.body.timeoutSeconds).toBe(3600);
+  expect(request.body.botId).toBe("fixture-bot");
+  expect("schedule" in request.body).toBe(false);
+}, 30_000);
+
+test("Extensions tabs open the custom connector form and preserve its official payload", async () => {
+  const app = await open("./DomainFixture.tsx", { width: 1200, height: 800, platform: "macos" });
+  await app.press("label:展示 extensions");
+  await app.press("text:Connectors");
+  await app.press("label:添加 Connector…");
+  await app.type("label:名称", "Fixture connector");
+  await app.type("label:启动命令", "fixture-server --stdio");
+  await app.press("label:安装");
+  await app.waitFor("text:隔离 fixture：安装扩展");
+  const request = JSON.parse(app.texts().find(text => text.startsWith("request:"))!.slice(8));
+  expect(request.method).toBe("installConnector");
+  expect(request.body.name).toBe("Fixture connector");
+  expect(request.body.command).toBe("fixture-server --stdio");
+}, 30_000);
+
+test("Usage shows both default and named login readings", async () => {
+  const app = await open("./DomainFixture.tsx", { width: 1200, height: 800, platform: "macos" });
+  await app.press("label:展示 usage");
+  await app.waitFor("text:Work");
+  expect(app.texts()).toContain("24%");
+  expect(app.texts()).toContain("42%");
+  expect(app.texts()).toContain("默认身份");
+}, 30_000);
+
+test("Workflow prompt fields save the official text key and base revision", async () => {
+  const app = await open("./DomainFixture.tsx", { width: 1400, height: 900, platform: "macos" });
+  await app.press("label:展示 workflows");
+  await app.waitFor("text:Review");
+  await app.press("label:Review");
+  await app.press("label:编辑 Prompt");
+  await app.clear("label:内容");
+  await app.type("label:内容", "Updated prompt");
+  await app.press("label:保存");
+  const request = JSON.parse(app.texts().find(text => text.startsWith("request:"))!.slice(8));
+  expect(request.method).toBe("saveWorkflowGraph");
+  expect(request.body.baseRevision).toBe(7);
+  expect(request.body.graph.nodes[0].fields.text).toBe("Updated prompt");
+  expect("prompt" in request.body.graph.nodes[0].fields).toBe(false);
+}, 30_000);
+
+test("Workflow graph undo and redo preserve the actual field editor value", async () => {
+  const app = await open("./DomainFixture.tsx", { width: 1400, height: 900, platform: "macos" });
+  await app.press("label:展示 workflows");
+  await app.press("label:Review");
+  await app.press("label:编辑 Prompt");
+  await app.clear("label:内容");
+  await app.type("label:内容", "New prompt");
+  await app.press("label:撤销图编辑");
+  expect(app.value("label:内容")).not.toBe("New prompt");
+  await app.press("label:重做图编辑");
+  expect(app.value("label:内容")).toBe("New prompt");
+}, 30_000);

@@ -1,3 +1,4 @@
 [workspace]
-members = ["nshm", "nsh-client"]
+members = ["nshm", "nsh-client/ext/codync-native", "nsh-client/ext/codync-system", "nsh-client/ext/codync-artifact-view"]
+exclude = [".nsh", "nsh-client/.nsh"]
 resolver = "3"

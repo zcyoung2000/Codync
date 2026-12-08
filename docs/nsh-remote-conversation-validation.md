@@ -1,5 +1,7 @@
 # 远程回复、反应、Agent 文件与队列增量验收
 
+> 2026-12-07：以下是旧 Rust UI 历史接线/用例，其专属文件已清理；新 TSX 覆盖以 [状态矩阵](nsh-tsx-status.md) 为准，原熔断保留。恢复来源见 [清理记录](nsh-tsx-cleanup-20261207.md)。
+
 基线 `ff6f4807341632f9496b21167e79c4ac8e6fe102`，继续原目录和 `nsh-rewrite`。前批附件、审批、模型与账号入口见 [前批记录](nsh-remote-features-validation.md)。本批不修改 `official-electron/`、`nshm/`、其他 worktree 或全局设置，不操作真实账户、Keychain、手机或生产实例。NSH 仍为 0.8.0；仅新增 `sha2 0.10.9` 依赖。
 
 ## 本批可用操作与真实状态

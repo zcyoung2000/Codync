@@ -1,5 +1,7 @@
 # Codync NSH 逐元素行为矩阵（Element Behavior Matrix）
 
+> 2026-12-07：下列 Rust UI 路径已从当前树清理，内容保留为历史对照；当前覆盖和验收以 [TSX 状态矩阵](nsh-tsx-status.md) 为准。源码恢复依据见 [清理记录](nsh-tsx-cleanup-20261207.md)。
+
 > 基线对照：`official-electron/`（2.56.0, commit `4e24cd9faf3fdf8fffb6799e88dbc61d128b535b`）vs `nsh-client/src/lib.rs`。
 > 本文档独立跟踪**每个交互元素**的行为、状态、权限边界、副作用与测试证据；不允许仅凭“外观存在”认定对齐，未实现功能必须明确禁用并说明原因。
 

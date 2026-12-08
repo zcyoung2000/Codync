@@ -1,0 +1,10 @@
+{
+  "name": "Codync Workflow Camera Fixture",
+  "id": "dev.codync.nsh.workflow-camera-fixture",
+  "version": "0.1.0",
+  "nsh": "=0.8.0",
+  "entry": "App.tsx",
+  "theme": "../../theme.json",
+  "capabilities": { "application": true, "windows": { "kinds": ["normal"], "max": 1 } },
+  "dependencies": {}
+}

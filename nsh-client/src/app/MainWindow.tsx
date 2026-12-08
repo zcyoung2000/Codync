@@ -1,0 +1,133 @@
+import type { JSX } from "nsh";
+import { computed, List, signal, Text, View } from "nsh";
+import { AlertDialog } from "nsh/base";
+import type { AppPreferences } from "./preferences";
+import type { AppPage, AppStore } from "./store";
+import { object, string, type JsonObject } from "../features/contracts";
+import { BotEditor } from "../features/bots/BotEditor";
+import { MemoryPage } from "../features/memory/MemoryPage";
+import { RoutinesPage } from "../features/routines/RoutinesPage";
+import { WorkflowsPage } from "../features/workflows/WorkflowsPage";
+import { WorkflowPins } from "../features/workflows/WorkflowPins";
+import { ExtensionsPage } from "../features/extensions/ExtensionsPage";
+import { ComputersPage } from "../features/settings/ComputersPage";
+import { NetworkPage } from "../features/settings/NetworkPage";
+import { SettingsPage } from "../features/settings/SettingsPage";
+import { UsagePage } from "../features/settings/UsagePage";
+import { Button } from "../ui/Button";
+import { Empty } from "../ui/Content";
+import { Field } from "../ui/Field";
+import { Icon, type IconName } from "../ui/Icon";
+import { Menu } from "../ui/Menu";
+import { RemotePage } from "../features/remote/RemotePage";
+import { unavailableRemote } from "./remote";
+import { CreateThread, ThreadActions } from "../features/chat/ThreadTools";
+import { createArchive } from "./archive";
+import { ThreadList } from "../features/chat/ThreadList";
+
+const navigation: { id: AppPage; label: string; icon: IconName }[] = [
+  { id: "bots", label: "Bots", icon: "chat" }, { id: "threads", label: "Threads", icon: "threads" },
+  { id: "workflows", label: "Workflows", icon: "workflow" }, { id: "computers", label: "Computers", icon: "computer" },
+  { id: "network", label: "Network", icon: "network" }, { id: "extensions", label: "Extensions", icon: "extension" },
+  { id: "usage", label: "Usage", icon: "usage" },
+];
+type RosterRow = { key: string; section: string; bot: JsonObject | null };
+
+export function MainWindow(props: { store: AppStore; preferences: AppPreferences; chat?: () => JSX.Element; library?: () => JSX.Element; speech?: () => JSX.Element }) {
+  const page = props.store.page;
+  const search = signal("");
+  const workflowFocus = signal<string | null>(null);
+  const filter = signal("all");
+  const folded = signal<string[]>([]);
+  const edit = signal<{ key: number; bot: JsonObject | null; group: boolean } | null>(null);
+  const editorSequence = signal(0);
+  const newThread = signal<{ key: number; botId: string } | null>(null);
+  const archive = createArchive(props.store, () => page() === "threads");
+  const fullBot = (row: JsonObject) => ({ ...object(row.config), id: row.id ?? null, name: row.name ?? null, backend: row.backend ?? null });
+  const choose = (id: string) => { page.set("bots"); void props.store.select(id); };
+  const openEditor = (bot: JsonObject | null, group = false) => { editorSequence.update(value => value + 1); edit.set({ key: editorSequence(), bot, group }); };
+  const rows = computed<RosterRow[]>(() => {
+    const query = search().trim().toLowerCase();
+    const bots = props.store.bots().filter(bot => {
+      const config = object(bot.config);
+      return config.deleted !== true && (filter() === "archived" ? config.archived === true : config.archived !== true)
+        && (filter() !== "pinned" || config.pinned === true) && (filter() !== "unread" || Number(bot.unread) > 0)
+        && `${string(bot.name)} ${string(bot.backend)}`.toLowerCase().includes(query);
+    });
+    const sections = new Map<string, JsonObject[]>();
+    for (const bot of bots) {
+      const config = object(bot.config);
+      const group = config.pinned === true ? "置顶" : props.preferences.value().groupBots ? string(config.section, "Bots") || "Bots" : "Bots";
+      sections.set(group, [...(sections.get(group) ?? []), bot]);
+    }
+    return [...sections].sort(([left], [right]) => left === "置顶" ? -1 : right === "置顶" ? 1 : left.localeCompare(right)).flatMap(([section, entries]) => [
+      { key: `section:${section}`, section, bot: null }, ...folded().includes(section) ? [] : entries.map(bot => ({ key: `bot:${string(bot.id)}`, section, bot })),
+    ]);
+  });
+  const removeBot = async () => {
+    const selected = props.store.botId(); if (!selected) return;
+    const answer = await AlertDialog.show({ title: `删除“${string(props.store.bot().name)}”？`, description: "删除 Bot 及其工作。此操作无法从本客户端撤销。", actions: [{ id: "cancel", label: "取消", role: "cancel" }, { id: "delete", label: "删除 Bot", role: "destructive" }] });
+    if (answer.action !== "delete" || props.store.botId() !== selected) return;
+    const result = await props.store.feature.mutate("deleteBot", { botId: selected }, "删除 Bot"); props.store.notify(result.message);
+  };
+  const botMenu = () => [
+    { label: "Bot 设置…", disabled: !props.store.botId(), onSelect: () => openEditor(props.store.feature.botConfig()) },
+    { label: "Memory", disabled: !props.store.botId(), onSelect: () => page.set("memory") },
+    { label: "Library", disabled: !props.store.botId(), onSelect: () => page.set("library") },
+    { label: "Routines", disabled: !props.store.botId(), onSelect: () => page.set("routines") },
+    { label: "删除 Bot…", disabled: !props.store.botId() || !props.store.online(), onSelect: () => void removeBot() },
+  ];
+  return <View class="flex-1 min-h-0 min-w-0 flex-row bg-background" testID="codync-shell">
+    <View class="w-16 items-center gap-2 border-r border-border bg-card pb-3 pt-14">
+      <Each of={navigation}>{item => <Button label={item().label} iconOnly testID={`nav-${item().id}`} variant="ghost" selected={page() === item().id} onPress={() => { page.set(item().id); search.set(""); }}><Icon name={item().icon} size="md" /></Button>}</Each>
+      <View class="flex-1" />
+      <Button label="Settings" iconOnly testID="nav-settings" variant="ghost" selected={page() === "settings"} onPress={() => page.set("settings")}><Icon name="settings" size="md" /></Button>
+    </View>
+    <If when={page() === "bots" || page() === "threads"}>
+      <View class="w-64 min-h-0 border-r border-border bg-card" testID="roster">
+        <View desktop={{ windowDrag: true }} class="h-14 flex-row items-center gap-2 px-4"><Text role="header" class="flex-1 text-base font-semibold text-foreground">{page() === "threads" ? "Threads" : "Bots"}</Text>
+          <Menu label="新建" icon="plus" items={[{ label: "新建 Bot…", disabled: !props.store.online(), onSelect: () => openEditor(null) }, { label: "新建群聊…", disabled: !props.store.online(), onSelect: () => openEditor(null, true) }, { label: "新建工作线程…", disabled: !props.store.online() || !props.store.botId(), onSelect: () => { editorSequence.update(value => value + 1); newThread.set({ key: editorSequence(), botId: props.store.botId()! }); } }]} />
+          <If when={page() === "bots"}><Menu label="筛选" icon="more" items={[{ label: "全部", onSelect: () => filter.set("all") }, { label: "未读", onSelect: () => filter.set("unread") }, { label: "置顶", onSelect: () => filter.set("pinned") }, { label: "已归档", onSelect: () => filter.set("archived") }]} /></If>
+        </View>
+        <View class="px-3 pb-3"><Field label={page() === "threads" ? "搜索线程" : "搜索 Bot"} value={search()} onChange={search.set} testID="roster-search" /></View>
+        <If when={page() === "bots"}>
+          <WorkflowPins client={props.store.feature} onOpen={id => { workflowFocus.set(id); page.set("workflows"); }} />
+          <List each={rows()} keyExtractor={row => row.key} class="flex-1 min-h-0" estimatedItemSize={64} empty={<Empty title={props.store.online() ? "没有匹配的 Bot" : "尚未连接"} description={props.store.online() ? "从右上角新建 Bot。" : "前往 Computers 连接本机 Host。"} />}>
+            {row => <If when={row().bot} else={<Button label={row().section} variant="ghost" selected={!folded().includes(row().section)} onPress={() => folded.update(current => current.includes(row().section) ? current.filter(section => section !== row().section) : [...current, row().section])}><Icon name={folded().includes(row().section) ? "folder" : "down"} /></Button>}>
+              <View class="px-2 py-0.5"><Button label={string(row().bot?.name)} variant="ghost" selected={props.store.botId() === row().bot?.id} onPress={() => choose(string(row().bot?.id))} testID={`bot-${string(row().bot?.id)}`} /><View class="flex-row gap-2 px-3 pb-2"><Text class="flex-1 truncate text-xs text-muted-foreground">{string(row().bot?.activity) || string(row().bot?.status)}</Text><If when={Number(row().bot?.unread) > 0}><Text class="text-xs text-primary">{String(row().bot?.unread)}</Text></If></View></View>
+            </If>}
+          </List>
+        </If>
+        <If when={page() === "threads"}><ThreadList bots={props.store.bots()} older={archive.rows()} query={search()}
+          selected={{ botId: string(object(props.store.snapshot().selectedThread).botId), taskId: string(object(props.store.snapshot().selectedThread).taskId) }}
+          onOpen={row => { void props.store.command("loadThread", { botId: row.owner.id ?? null, taskId: row.task.id ?? null, threadId: row.task.thread ?? null }).catch(error => props.store.notify(String(error))); }}
+          actions={row => <ThreadActions store={props.store} botId={string(row.owner.id)} task={row.task} />} /></If>
+        <If when={page() === "threads"}><View class="gap-1 border-t border-border px-3 py-2"><If when={archive.error()}><Text role="alert" class="text-xs text-destructive">{archive.error()}</Text></If><Button label={archive.loading() ? "正在读取历史线程…" : archive.error() ? "刷新历史线程" : archive.more() ? "更早的线程" : "已显示全部历史线程"} disabled={!props.store.online() || archive.loading() || !archive.more() && !archive.error()} onPress={() => { if (archive.error()) archive.refresh(); else void archive.load(); }} /></View></If>
+        <View class="gap-1 border-t border-border p-3"><Text class="line-clamp-2 text-xs text-muted-foreground">{props.store.online() ? "Host 已连接" : string(props.store.snapshot().hostStatus, "Host 未连接")}</Text><Button label={props.store.state().connected === true ? "刷新" : "连接本机 Host"} variant="ghost" onPress={() => { if (props.store.state().connected === true) void props.store.refresh(); else void props.store.connect(); }} /></View>
+      </View>
+    </If>
+    <View class="flex-1 min-h-0 min-w-0">
+      <If when={page() === "bots" || page() === "threads"}>
+        <View desktop={{ windowDrag: true }} class="h-14 flex-row items-center gap-3 border-b border-border px-5"><Text class="flex-1 text-base font-semibold text-foreground">{string(props.store.bot().name, "Codync")}</Text><If when={props.store.botId()}>{props.speech?.()}<Menu label="Bot 操作" icon="more" items={botMenu()} /></If></View>
+        <If when={props.store.botId()} else={<Empty title={props.store.online() ? "选择一个 Bot" : "连接你的电脑"} description="与你的 Agent 聊天，查看工作与共享文件。"><Button label="Computers" onPress={() => page.set("computers")} /></Empty>}>
+          {props.chat ? props.chat() : <Empty title="聊天视图正在迁移" />}
+        </If>
+      </If>
+      <If when={page() === "workflows"}><WorkflowsPage client={props.store.feature} initialWorkflowId={workflowFocus()} /></If>
+      <If when={page() === "computers"}><ComputersPage store={props.store} /></If>
+      <If when={page() === "remote"}><View class="flex-row items-center border-b border-border p-3"><Button label="返回 Computers" variant="ghost" onPress={() => page.set("computers")} /></View><RemotePage client={unavailableRemote} unavailable="此版本尚未接通账户、SSH、Cloud 与手机配对。你仍可通过 Computers 连接本机 Host。" /></If>
+      <If when={page() === "network"}><NetworkPage client={props.store.feature} /></If>
+      <If when={page() === "extensions"}><ExtensionsPage client={props.store.feature} /></If>
+      <If when={page() === "usage"}><UsagePage client={props.store.feature} /></If>
+      <If when={page() === "settings"}><SettingsPage store={props.store} preferences={props.preferences} /></If>
+      <If when={page() === "memory" || page() === "library" || page() === "routines"}><View class="flex-row items-center gap-3 border-b border-border px-4 py-2"><Button label="返回聊天" variant="ghost" onPress={() => page.set("bots")} /><Text class="text-sm text-muted-foreground">{string(props.store.bot().name)}</Text></View></If>
+      <If when={page() === "memory"}><MemoryPage client={props.store.feature} /></If>
+      <If when={page() === "routines"}><RoutinesPage client={props.store.feature} /></If>
+      <If when={page() === "library"}>{props.library ? props.library() : <Empty title="Library 尚未接入" />}</If>
+      <If when={props.store.notice()}><View class="border-t border-border bg-card px-4 py-2"><Text role="summary" class="line-clamp-3 text-sm text-muted-foreground">{props.store.notice()}</Text></View></If>
+      <Each of={props.store.mutationReceipts().filter(receipt => receipt.outcome === "unknown")}>{receipt => <View class="border-t border-border px-4 py-2"><Text role="alert" class="text-xs text-destructive">{`${receipt().method ?? "操作"} · 原请求 ${receipt().id} 结果未确认；该目标继续锁定，没有自动重发。`}</Text></View>}</Each>
+    </View>
+    <Each of={edit() ? [edit()!] : []} key={editor => editor.key}>{editor => <BotEditor client={props.store.feature} bot={editor().bot} group={editor().group} bots={props.store.bots().map(fullBot)} onClose={() => edit.set(null)} />}</Each>
+    <Each of={newThread() ? [newThread()!] : []} key={request => request.key}>{request => <CreateThread store={props.store} botId={request().botId} onClose={() => newThread.set(null)} />}</Each>
+  </View>;
+}

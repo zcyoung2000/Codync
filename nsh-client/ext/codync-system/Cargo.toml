@@ -1,0 +1,9 @@
+[package]
+name = "codync-system"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+nsh-core = "=0.8.0"
+serde_json = "1"

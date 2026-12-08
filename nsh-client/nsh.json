@@ -3,7 +3,30 @@
   "id": "dev.codync.desktop.nsh",
   "version": "1.0.0",
   "build": 1,
-  "rust": ".",
-  "root": "App",
+  "nsh": "=0.8.0",
+  "entry": "App.tsx",
+  "theme": "theme.json",
+  "capabilities": {
+    "webview": { "hosts": [] },
+    "clipboard": true,
+    "picker": true,
+    "speech": true,
+    "notifications": true,
+    "application": true,
+    "openUrl": { "schemes": ["https", "http", "mailto"] },
+    "windows": { "kinds": ["normal", "dialog", "panel"], "max": 4 }
+  },
+  "dependencies": {
+    "codync-native": { "path": "ext/codync-native" },
+    "codync-system": { "path": "ext/codync-system" },
+    "codync-artifact-view": { "path": "ext/codync-artifact-view" },
+    "nsh-extra": { "version": "=0.8.0", "features": ["speech"] }
+  },
+  "window": {
+    "title": "Codync",
+    "defaultSize": { "width": 1200, "height": 800 },
+    "minSize": { "width": 800, "height": 560 },
+    "titleBar": { "style": "hidden", "height": 56, "controlsOffset": { "x": 12, "y": 22 } }
+  },
   "schemes": ["dev.codync.desktop.nsh"]
 }

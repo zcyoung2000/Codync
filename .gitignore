@@ -3,7 +3,8 @@
 /.nsh/
 /nsh-client/.nsh/
 /nsh-client/target/
+/nsh-client/tests/**/.nsh/
 /nshm/target/
 __pycache__/
 *.py[cod]
-/official-electron/
+/official-electron

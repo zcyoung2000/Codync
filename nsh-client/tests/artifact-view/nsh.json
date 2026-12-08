@@ -1,0 +1,9 @@
+{
+  "name": "Codync Artifact Isolation Fixture",
+  "id": "dev.codync.nsh.artifact-fixture",
+  "version": "0.1.0",
+  "nsh": "=0.8.0",
+  "entry": "App.tsx",
+  "capabilities": { "application": true, "webview": { "hosts": ["127.0.0.1"] }, "windows": { "kinds": ["normal"], "max": 1 } },
+  "dependencies": { "codync-artifact-view": { "path": "../../ext/codync-artifact-view", "features": ["test-hooks"] } }
+}
