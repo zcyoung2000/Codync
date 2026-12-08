@@ -280,6 +280,7 @@ function Composer(props: PaneProps) {
         <Button label="取消引用" variant="ghost" testID="chat-cancel-reply" onPress={() => run(props.client, () => session().editCurrent(port, target, { reply: null }))} />
       </View>
     </If>
+    <If when={draft().reply && (target.taskId || target.threadId)}><Text testID="chat-thread-quote-unavailable" role="summary" class="text-sm text-muted-foreground">工作线程不支持引用回复；引用与正文已保留，请取消引用后发送。</Text></If>
     <Each of={draft().files} key={file => file.id}>{file => <View class="flex-row items-center gap-2 rounded-md bg-muted px-2 py-1">
       <Icon name="attach" /><Text class="min-w-0 flex-1 text-xs text-foreground">{file().name} · {formatSize(file().size)}</Text>
       <Button label={`移除附件 ${file().name}`} variant="ghost" onPress={() => run(props.client, () => session().editCurrent(port, target, { files: draft().files.filter(item => item.id !== file().id) }))} />
@@ -349,7 +350,7 @@ function MessageRow(props: RowProps) {
     };
     return [
       { label: "复制消息", disabled: !canCopy(port, target, entry), onSelect: () => { void copy(); } },
-      { label: "引用回复", disabled: !replyable(currentEntry(port, target, entry)) || port.activity().talk === false, onSelect: () => run(props.client, () => session().quote(port, target, entry)) },
+      { label: "引用回复", disabled: !session().canQuote(port, target, entry), onSelect: () => run(props.client, () => session().quote(port, target, entry)) },
       { label: "从此消息创建工作线程…", disabled: !!target.threadId || !port.createThreadFromEntry || !replyable(currentEntry(port, target, entry)) || !props.client.online(), onSelect: () => props.onNewThread(entry) },
       ...QUICK_REACTIONS.map(emoji => ({ label: `反应 ${emoji}`, disabled: !session().canReact(port, target, entry, props.client.online()), onSelect: () => { void session().react(port, target, entry, emoji, props.client.online()); } })),
     ];

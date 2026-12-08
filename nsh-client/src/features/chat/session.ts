@@ -225,9 +225,13 @@ export class ChatSession {
     return this.setInsertion(port, ticket, `${current}${current && !/\s$/.test(current) ? "\n" : ""}${text}`);
   }
 
+  canQuote(port: Conversation, target: ChatTarget, entry: EntryTarget): boolean {
+    return !target.taskId && !target.threadId && port.activity().talk !== false && replyable(currentEntry(port, target, entry));
+  }
+
   quote(port: Conversation, target: ChatTarget, entry: EntryTarget): boolean {
     const message = currentEntry(port, target, entry);
-    if (!replyable(message) || port.activity().talk === false) return false;
+    if (!message || !this.canQuote(port, target, entry)) return false;
     const names = [...array(message.data.attachments), ...array(message.data.files)].map(file => string(object(file).name)).filter(Boolean).join(", ");
     const quote: ReplyQuote = { id: message.id, author: message.kind === "user" ? "user" : string(message.data.author, message.botId), text: (message.text || names).slice(0, 500) };
     const artifact = string(object(message.data.artifact).id);
@@ -239,6 +243,7 @@ export class ChatSession {
   canSend(port: Conversation, target: ChatTarget, online: boolean): boolean {
     const draft = this.draft(target);
     return online && available(port, target) && port.activity().talk !== false
+      && !(draft.reply && (target.taskId || target.threadId))
       && !(draft.files.length && port.activity().talkFiles === false)
       && !this.lanes.get(laneKey(target))?.send && !this.staging(target)
       && draft.files.length <= MAX_FILES && draft.files.every(file => !!file.id && file.size >= 0 && file.size <= MAX_FILE_BYTES)

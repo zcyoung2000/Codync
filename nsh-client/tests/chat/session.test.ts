@@ -58,12 +58,12 @@ test("only an unchanged submitted draft clears after confirmed send", async () =
   expect(session.draft(targetA).files).toEqual([]);
 });
 
-test("same Bot different tasks isolate text files and quotes", async () => {
+test("same Bot different tasks isolate text files and a legacy saved quote", async () => {
   const { session, port, state } = harness();
   state.target = threadOne;
   state.messages = [message("thread-message", "thread-1")];
   session.edit(threadOne, { text: "任务一", files: [upload] });
-  session.quote(port, threadOne, entryTarget(state.messages[0]));
+  session.edit(threadOne, { reply: { id: state.messages[0].id, author: "thread-1", text: state.messages[0].text } });
   state.target = threadTwo;
   session.edit(threadTwo, { text: "任务二" });
   expect(session.draft(threadTwo).files).toEqual([]);
