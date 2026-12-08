@@ -4,6 +4,7 @@ import { createMutation, createRead } from "../requests";
 import { Button } from "../../ui/Button";
 import { Card, Empty } from "../../ui/Content";
 import { Switch } from "../../ui/Switch";
+import { usageOutOfDate, usageWindowTitle } from "./usage-model";
 
 export function UsagePage(props: { client: FeatureClient }) {
   const usage = createRead(props.client, "usage", () => ({ refresh: true }));
@@ -34,8 +35,8 @@ export function UsagePage(props: { client: FeatureClient }) {
 
 function UsageWindows(props: { login: JsonObject }) {
   return <View class="gap-3"><Each of={array(props.login.windows)}>{item => <View class="gap-1.5">
-    <View class="flex-row gap-2"><Text class="flex-1 text-sm text-foreground">{string(object(item()).name ?? object(item()).title ?? object(item()).id)}</Text><Text class="text-sm text-muted-foreground">{string(object(item()).text) || `${Math.round(number(object(item()).percent))}%`}</Text></View>
+    <View class="flex-row gap-2"><Text class="flex-1 text-sm text-foreground">{usageWindowTitle(object(item()))}</Text><Text class="text-sm text-muted-foreground">{string(object(item()).text) || `${Math.round(number(object(item()).percent))}%`}</Text></View>
     <If when={!object(item()).text}><View class="h-1.5 overflow-hidden rounded-sm bg-secondary"><View style={{ width: `${Math.max(0, Math.min(100, number(object(item()).percent)))}%` }} class="h-1.5 bg-primary" /></View></If>
     <If when={object(item()).resetsAt}><Text class="text-xs text-muted-foreground">重置于 {new Date(number(object(item()).resetsAt)).toLocaleString()}</Text></If>
-  </View>}</Each><If when={!array(props.login.windows).length}><Text class="text-sm text-muted-foreground">尚无用量读数</Text></If><If when={props.login.failedAt || props.login.error || props.login.stale === true}><Text class="text-sm text-muted-foreground">上次读取失败，已保留最近读数。</Text></If></View>;
+  </View>}</Each><If when={!array(props.login.windows).length}><Text class="text-sm text-muted-foreground">尚无用量读数</Text></If><If when={usageOutOfDate(props.login)}><Text class="text-sm text-muted-foreground">上次读取失败，已保留最近读数。</Text></If></View>;
 }

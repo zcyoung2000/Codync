@@ -29,7 +29,7 @@ function DomainFixture() {
       if (method === "workflowRuns") return { runs: [] };
       if (method === "hello") return { backends: [{ id: "fixture", name: "Fixture Agent", available: true }] };
       if (["connectors", "skills", "credentialLogins"].includes(method)) return { items: [] };
-      if (method === "usage") return { providers: [{ id: "fixture", name: "Fixture Agent", windows: [{ id: "day", name: "Daily", percent: 24 }], loginProfiles: [{ id: "work", name: "Work", windows: [{ id: "day", name: "Daily", percent: 42 }] }] }], services: [] };
+      if (method === "usage") return { providers: [{ id: "fixture", name: "Fixture Agent", windows: [{ id: "session-limit", label: "5-hour", percent: 24 }], loginProfiles: [{ id: "work", name: "Work", windows: [{ id: "model-limit", label: "Weekly · Opus", percent: 42 }] }] }], services: [] };
       throw new Error(`fixture 未提供 ${method}`);
     },
     async mutate(method, body, label): Promise<MutationResult> {

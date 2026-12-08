@@ -1,4 +1,23 @@
 import { expect, open, test } from "nsh/test";
+import { usageOutOfDate, usageWindowTitle } from "../../src/features/settings/usage-model";
+
+test("Usage uses official window labels instead of wire IDs", () => {
+  expect(usageWindowTitle({ id: "session-limit", label: "5-hour", name: "old alias" })).toBe("会话");
+  expect(usageWindowTitle({ id: "model-limit", label: "Weekly · Opus" })).toBe("Opus");
+  expect(usageWindowTitle({ id: "weekly-limit", label: "Weekly" })).toBe("Weekly");
+  expect(usageWindowTitle({ id: "balance", label: "Credits", text: "$8" })).toBe("Credits");
+  expect(usageWindowTitle({ id: "legacy", name: "Daily" })).toBe("Daily");
+});
+
+test("Usage marks failed checks only when a login has retained readings", () => {
+  const windows = [{ id: "weekly", label: "Weekly", percent: 40 }];
+  expect(usageOutOfDate({ windows, failedAt: 0 })).toBe(true);
+  expect(usageOutOfDate({ windows, failedAt: 123 })).toBe(true);
+  expect(usageOutOfDate({ windows, failedAt: null })).toBe(false);
+  expect(usageOutOfDate({ windows })).toBe(false);
+  expect(usageOutOfDate({ windows: [], failedAt: 123 })).toBe(false);
+  expect(usageOutOfDate({ windows, failedAt: "invalid" })).toBe(false);
+});
 
 test("Routine editor submits previewed triggers and a numeric bounded timeout", async () => {
   const app = await open("./DomainFixture.tsx", { width: 1200, height: 800, platform: "macos" });
@@ -38,6 +57,8 @@ test("Usage shows both default and named login readings", async () => {
   expect(app.texts()).toContain("24%");
   expect(app.texts()).toContain("42%");
   expect(app.texts()).toContain("默认身份");
+  expect(app.texts()).toContain("会话");
+  expect(app.texts()).toContain("Opus");
 }, 30_000);
 
 test("Workflow prompt fields save the official text key and base revision", async () => {
