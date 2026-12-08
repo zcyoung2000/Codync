@@ -9,7 +9,7 @@ import { dimensions } from "../features/library/io";
 import { openLibraryArtifact } from "../features/library/ports";
 import type { AppStore, CommandTicket } from "./store";
 import { sameValue } from "./protocol";
-import { stageChatUpload } from "./uploads";
+import { discardChatUpload, stageChatUpload } from "./uploads";
 import { ThreadHistoryPages } from "./thread-history";
 
 type SubmittedSend = { target: ChatTarget; sessionId: string; runtimeId: string; commandId?: string; nonce?: string; source: "chat" | "library"; captured: boolean };
@@ -350,6 +350,7 @@ export function createConversation(store: AppStore): Conversation {
     react: (wanted, entry, emoji) => reaction(wanted, entry, emoji),
     readReactions: (wanted, entry) => reaction(wanted, entry),
     stageUpload: (wanted, file) => stageChatUpload(store, wanted, file, target),
+    discardUpload: (wanted, upload) => discardChatUpload(store, wanted, upload, target),
     sharedFiles: wanted => sameTarget(target(), wanted) ? messages().flatMap(entry => entryFiles(entry).filter(file => file.kind === "shared").map(file => ({ entry: entryTarget(entry), file }))) : [],
     openArtifact(wanted, entry) {
       const current = currentEntry(port, wanted, entry);

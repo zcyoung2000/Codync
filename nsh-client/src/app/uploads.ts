@@ -6,6 +6,12 @@ import type { AppStore } from "./store";
 
 export const UPLOAD_CHUNK_BYTES = 384 * 1024;
 
+export async function discardChatUpload(store: AppStore, target: ChatTarget, upload: Upload, current: () => ChatTarget | null): Promise<void> {
+  store.tick();
+  if (!store.online() || !sameTarget(current(), target)) throw new Error("附件目标已变化，本机暂存未释放。");
+  await store.command("dropUpload", { botId: target.botId, generation: String(target.epoch), uploadId: upload.id });
+}
+
 export async function stageChatUpload(store: AppStore, target: ChatTarget, file: File, current: () => ChatTarget | null): Promise<Upload> {
   const active = () => { store.tick(); return store.online() && sameTarget(current(), target); };
   if (!store.preparedChat || !active()) throw new Error("当前会话不支持附件暂存或聊天目标已变化。");

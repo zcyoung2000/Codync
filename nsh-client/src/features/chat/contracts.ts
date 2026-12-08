@@ -163,6 +163,7 @@ export interface Conversation {
   react(target: ChatTarget, entry: EntryTarget, emoji: string): Promise<ReactionResult>;
   readReactions(target: ChatTarget, entry: EntryTarget): Promise<ReactionResult>;
   stageUpload(target: ChatTarget, file: File): Promise<Upload>;
+  discardUpload?: (target: ChatTarget, upload: Upload) => Promise<void>;
   sharedFiles(target: ChatTarget): readonly { entry: EntryTarget; file: Attachment }[];
   readAttachment(target: ChatTarget, entry: EntryTarget, file: Attachment): Promise<FilePreview>;
   saveAttachment?: (target: ChatTarget, entry: EntryTarget, file: Attachment) => Promise<ActionReceipt>;

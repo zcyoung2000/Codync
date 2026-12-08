@@ -200,8 +200,22 @@ export class ChatSession {
 
   editCurrent(port: Conversation, target: ChatTarget, patch: Partial<Pick<ChatDraft, "text" | "files" | "reply">>): boolean {
     if (!sameTarget(port.target(), target)) return false;
+    const previousFiles = patch.files ? this.draft(target).files : [];
     this.edit(target, patch);
+    if (previousFiles.length) void this.discardUnusedUploads(port, target, previousFiles);
     return true;
+  }
+
+  private async discardUnusedUploads(port: Conversation, target: ChatTarget, files: readonly Upload[]): Promise<void> {
+    if (!port.discardUpload) return;
+    const lane = this.lanes.get(laneKey(target));
+    const retained = new Set([...(lane?.draft.files ?? []), ...(lane?.send?.draft.files ?? [])].map(file => file.id));
+    const discarded = new Set<string>();
+    await Promise.allSettled(files.filter(file => {
+      if (!file.id || retained.has(file.id) || discarded.has(file.id)) return false;
+      discarded.add(file.id);
+      return true;
+    }).map(async file => port.discardUpload!(target, file)));
   }
 
   canInsert(port: Conversation, target: ChatTarget): boolean {
@@ -384,11 +398,13 @@ export class ChatSession {
     try {
       if (lane.draft.files.length + files.length > MAX_FILES) throw new Error("每条消息最多 8 个附件。");
       for (const file of files) {
-        if (file.size > MAX_FILE_BYTES) throw new Error(`${file.name} 超过 20 MiB 限制。`);
+        if (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > MAX_FILE_BYTES) throw new Error(`${file.name} 超过 20 MiB 限制或大小无效。`);
+      }
+      for (const file of files) {
         const upload = await port.stageUpload(target, file);
-        if (!available(port, target) || port.activity().talk === false || port.activity().talkFiles === false || this.draft(target).version !== version) throw new Error("目标或草稿已变化，本次暂存附件未加入。原草稿已保留。");
         if (!upload.id || upload.size !== file.size || upload.name !== file.name) throw new Error("附件暂存返回不匹配，未添加。");
         staged.push(upload);
+        if (!available(port, target) || port.activity().talk === false || port.activity().talkFiles === false || this.draft(target).version !== version) throw new Error("目标或草稿已变化，本次暂存附件未加入。原草稿已保留。");
       }
       const current = this.draft(target);
       this.edit(target, { files: [...current.files, ...staged.filter(file => !current.files.some(item => item.id === file.id))] });
@@ -396,6 +412,7 @@ export class ChatSession {
       return true;
     } catch (error) {
       lane.notice = String(error);
+      await this.discardUnusedUploads(port, target, staged);
       return false;
     } finally {
       lane.staging = false;
