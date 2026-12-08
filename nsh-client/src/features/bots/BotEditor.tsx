@@ -41,6 +41,10 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
   const change = (key: string, value: Json) => { draft.update(current => ({ ...current, [key]: value })); templateGeneration.update(value => value + 1); templatePreview.set(null); };
   const chooseLogin = (backend: string, login: string | null) => { draft.update(current => withBotLogin(current, backend, login)); templateGeneration.update(value => value + 1); templatePreview.set(null); };
   const group = () => props.group || props.bot?.kind === "group";
+  const savedSlowNearLimit = () => {
+    const current = props.client.botConfig();
+    return capturedId && current.id === capturedId && typeof current.slowNearLimit === "boolean" ? current.slowNearLimit : null;
+  };
   const listOptions = (items: Json[], current: string | null) => {
     const options = items.map(item => ({ value: string(object(item).id), title: string(object(item).name ?? object(item).label ?? object(item).id) }));
     if (current && !options.some(item => item.value === current)) options.unshift({ value: current, title: `${current}（保留当前值）` });
@@ -85,8 +89,8 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
         <Switch label="Fast mode" checked={draft().fastMode === true} onChange={value => change("fastMode", value)} />
         <If when={draft().fastModeIssue}><Text class="text-xs text-muted-foreground">{string(draft().fastModeIssue)}</Text></If>
         <Select label="并行线程" value={draft().maxThreads === null ? "unlimited" : String(draft().maxThreads ?? 1)} items={[1, 2, 3, 4, 5, 6].map(value => ({ value: String(value), title: String(value) })).concat([{ value: "unlimited", title: "不限制" }])} onChange={value => change("maxThreads", value === "unlimited" ? null : Number(value))} />
-        <If when={typeof props.bot?.slowNearLimit === "boolean"}>
-          <Switch label="接近用量上限时放慢" checked={(draft().slowNearLimit ?? props.bot?.slowNearLimit) === true} onChange={value => change("slowNearLimit", value)} />
+        <If when={savedSlowNearLimit() !== null}>
+          <Switch label="接近用量上限时放慢" checked={(draft().slowNearLimit ?? savedSlowNearLimit()) === true} onChange={value => change("slowNearLimit", value)} />
           <Text class="text-xs text-muted-foreground">Agent 用量超过 75% 时一次只运行一个 thread；关闭后按并行线程设置运行。</Text>
         </If>
         <Select label="Git worktree" value={string(draft().worktreeMode, "sideBySide")} items={[{ value: "off", title: "不使用" }, { value: "sideBySide", title: "并行时使用" }, { value: "always", title: "始终使用" }]} onChange={value => change("worktreeMode", value)} />
