@@ -382,5 +382,23 @@
 5. U6d 已修复有源码证据的初载失败恢复阻断，U6c 保存门控同时收敛；不重复该节点或扩写路由映射。U6 文件夹选择、U4a.5 实时电脑名、Extensions curated-only 以及 Remote 仍各守现有依赖边界；下一独立产品阶段须有现成契约和实际差异依据。
 6. U6e 补入既有契约可支持的 Routine 列表持续读取；静态接线与真实计时/Host 验收分开。上述已明确的系统/native 依赖不因本次刷新实现解除，不重启已停止的 Picker/Remote 搜索或重复检查 curated 白名单。
 7. U6f 收敛 Routine editor 到原版支持的 Schedule/Webhook/Set by bot；Bot 创建的 interval/once/multi-trigger 仅按 Host 原触发器保留，列表轮询实现已按源码和现有 `routines` read 接口闭合。新增测试仍是未执行源码，后续优先只推进与这些节点无关且现成接口可支持的产品差异。
+8. U6e/U6f 实现阶段均已静态闭合，运行验收等待熔断条件改变；本轮筛查未发现聊天/Settings/Workflows 中可安全用现有接口复现官方行为的下一项，不再围绕 Routine 做微改。执行下列 owner handoff 后再选新功能，不能把这些依赖当作已完成。
+
+### 可执行依赖交接清单（当前已知阻断）
+
+本清单归并已审路由与当前 TSX/NSH 声明，不重复启动同方向源码扫描或系统 API 搜索。依赖交付须先进入独立 owner 阶段、冻结精确接口及副作用，再由 TSX 阶段接线；TSX 不能用本地偏好、文本输入、accepted receipt 或轮询猜测替代。
+
+| 行为与官方来源 | 当前缺口 / 最小交付 | Owner 与 TSX 完成门槛 |
+| --- | --- | --- |
+| Routine Folder 字段由官方 `RoutineEditorView.tsx` 的 `FolderPicker` 选择、清空或保留；保存仅提交选择结果 | 当前 TSX 只有路径文本输入，`saveRoutine.folder` 不等于系统目录选择。既有搜索已停止，不复查猜测 API | **NSH 平台/OS owner** 提供受支持的目录选择器与取消/错误/平台能力契约；之后 **TSX owner** 接真实选择器、清空与旧路径展示，不把手输路径标为 Picker 验收 |
+| 线程列表电脑分组用官方 store `hostName`，来源 `hello.name ?? computer.name` 并由 name event 更新 | 当前只读到 Session `hello.name`；缺 `computer.name` fallback 及实时 name-event 更新 | **native Session owner** 冻结当前 Session computer 元数据、fallback 与事件/身份生命周期；之后 **TSX owner** 按同 Session 更新分组并在缺失时不造名字 |
+| Marketplace Agent 官方资格为 `available || installed === true || curated === true`（`MarketplaceView.tsx`） | native hello sanitizer 当前未投影 `curated`；TSX 不能识别 curated-only Agent | **native projection owner** 增加受限 boolean 白名单字段并保留预算/截断语义；之后 **TSX owner** 纳入谓词并在缺失时兼容旧快照，静态与真实 catalog 验收分开 |
+| 官方 `ChatWindow` 接收 openBot/openAlert/reviewApprovals/refresh/stopBot 等桌面命令；`WorkingIndicator` 按偏好展开真实 trace steps | 当前 NSH desktop 类型/单窗 TSX 未提供等价命令事件；`Conversation.activity()` 没有官方 steps/activity 明细，普通消息投影不可冒充 trace stream | **NSH desktop/runtime owner** 冻结逐命令事件目标、身份、生命周期与回执；**native projection owner** 只在确有缺失时交付 bounded steps/event；之后 **TSX owner** 接命令分派和 WorkingIndicator，逐命令验证，不造 window event |
+| 官方 Workflows 页面集成同屏 Bot chat，并持续展示真实运行/审批步骤（`WorkflowsView.tsx`） | TSX 以 workflow route 和显式 refresh 为主；accepted 仅代表受理，不能替代运行事件/终态 | **native/runtime owner** 明确现有 workflow run/step 更新事件或冻结最小可读增量；**TSX owner** 在保持 workflow/bot/task 目标隔离的情况下接同屏布局、审批和状态；必须以真实 event/terminal evidence 验收，不能加推测性轮询 |
+| 官方 `UpdateSettings` 显示支持状态、最后检查、版本/进度/错误并写 auto-check/auto-download（`SettingsView.tsx::UpdateSettings`） | NSH `nsh/updater` 有手动 check/download/install/prompt/shellInfo，但生成声明无等价设置读写/活动状态订阅；单纯加 TSX Switch 会是假偏好 | **NSH updater/runtime owner** 提供同语义 preference/state/change stream 或明确不支持策略；**TSX owner** 只映射真实状态和 setter，保持 Unsupported/Development build 状态准确 |
+| 官方 Access/Voice Settings 管理设备访问授权与实时语音入口 | 当前 TSX 只说明实时通话未接入；已有系统听写能力不等同麦克风/屏幕授权或双向通话 | **OS/NSH capability owner** 交付平台权限查询、请求、撤销/拒绝和 call/audio session 生命周期；之后 **TSX owner** 做明确 capability gating/错误恢复，不触发真实设备验收未经授权 |
+| Library 系统保存/Open-in-browser 导出（官方 `ArtifactParts`/`LibraryView`） | `readArtifact/readUpload` 只读内容，不是系统保存/浏览器导出成功凭据 | **NSH platform/OS owner** 提供真实 save destination 与完成/取消/error seam；需要外部打开时提供受控 browser/openUrl 生命周期；之后 **TSX owner** 只在 adapter 成功后标记保存成功，并维持 HTML 安全边界 |
+
+**执行约束与退出门槛：**每个接口交付需含准确 schema/缺省/错误/副作用/生命周期、适用 parent 与 owner 隔离路径；有原生字段时还需预算、截断和身份规则。TSX 以单独阶段适配并静态 diff-check 后 commit/push。测试、build、check、fmt、Host、Remote、UI 仍受既有熔断/禁用约束；只有新的非等价验证授权或目标本身获得合法条件变化，才逐项重新评估。未满足门槛的项留在阻断状态，不以源码静态接线替代产品验收。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。
