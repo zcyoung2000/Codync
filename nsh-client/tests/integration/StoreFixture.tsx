@@ -8,6 +8,7 @@ import { Button } from "../../src/ui/Button";
 class ScriptedSession implements NativeSession {
   selected: string | null = null;
   busy = false;
+  pollError = false;
   forged = false;
   results: JsonObject = {};
   reads: JsonObject[] = [];
@@ -16,10 +17,12 @@ class ScriptedSession implements NativeSession {
   private sequence = 0;
   poll(): JsonObject {
     if (this.busy) return { contract: 1, sessionId: "store-fixture", busy: true };
+    if (this.pollError) return { contract: 1, sessionId: "store-fixture", error: { message: "fixture poll failed" } };
     return { contract: 1, sessionId: "store-fixture", generation: "1", connected: true, selecting: false, closed: false, commands: this.results,
       snapshot: { online: true, selectedBot: this.selected, selectedThread: null, historyGeneration: "1", bots: [], messages: [] } };
   }
   command(name: string, payload: JsonObject): JsonObject {
+    if (name === "connect" || name === "refresh") this.pollError = false;
     if (name === "ackCommand") { this.acks.push(string(payload.id)); delete this.results[string(payload.id)]; return { ok: true }; }
     const id = String(++this.sequence);
     if (name === "api") {
@@ -27,6 +30,8 @@ class ScriptedSession implements NativeSession {
       const body = object(payload.body);
       this.results[id] = { pending: false, ok: true, kind: "featureAction", command: "api", method: payload.method ?? null, scope: mutationScope(string(payload.method), body), generation: "1",
         context: readContext(object(this.poll().snapshot), botScoped(string(payload.method), body)), outcome: "unknown", message: "隔离 fixture：传输结果未知" };
+    } else {
+      this.results[id] = { pending: false, ok: true, command: name, generation: this.generation, context: null, outcome: "succeeded" };
     }
     return { ok: true, requestId: id };
   }
@@ -54,6 +59,7 @@ function StoreFixture() {
       return JSON.stringify({ first: first.outcome, second: second.outcome, sameId: first.id === second.id, actions: native.actions, acks: native.acks, retained: store.mutationReceipts().length });
     })} />
     <Button label="Busy poll timeout" onPress={() => run(async () => { native.busy = true; try { await store.wait(() => null, 50); return "incorrectly-resolved"; } catch { return "independent-timeout"; } finally { native.busy = false; } })} />
+    <Button label="Recover connection" onPress={() => run(async () => { native.pollError = true; store.tick(); await store.connect(); return store.fault() ? "recovery-failed" : "recovered"; })} />
     <Text testID="store-result">{result()}</Text>
   </View>;
 }

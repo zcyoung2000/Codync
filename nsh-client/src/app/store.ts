@@ -88,7 +88,7 @@ export function createStore(native: NativeSession) {
   const submit = (name: string, payload: JsonObject = {}): CommandTicket => {
     tick();
     if (closed) throw new Error("会话已关闭，本次未提交。");
-    if (!sessionId || fault()) throw new Error(fault() || "原生会话尚未就绪。");
+    if (!sessionId || fault() && name !== "connect" && name !== "refresh") throw new Error(fault() || "原生会话尚未就绪。");
     const capturedSession = sessionId;
     const capturedContext = payload.generation === undefined ? null : readContext(snapshot(), name !== "api" || botScoped(string(payload.method), object(payload.body)));
     const admitted = object(native.command(name, payload));

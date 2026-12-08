@@ -24,3 +24,10 @@ test("receipt wait times out independently while poll remains busy", async () =>
   await app.press("label:Busy poll timeout");
   await app.waitFor("text:independent-timeout");
 }, 30_000);
+
+test("connection recovery can clear a transient poll fault", async () => {
+  const app = await open("./StoreFixture.tsx");
+  await app.press("label:Recover connection");
+  await app.waitFor("text:recovered");
+  expect(app.texts()).not.toContain("recovery-failed");
+}, 30_000);
