@@ -44,9 +44,6 @@ impl UpdateJournal {
             } else {
                 Some(json!({"botId":bot_id,"kind":"invalidate"}))
             }
-        } else if matches!(entry["kind"].as_str(), Some("user" | "agent" | "permission" | "notice")) {
-            Some(json!({"botId":bot_id,"kind":"remove","id":id,"seq":seq,
-                "rev":entry["rev"].as_i64().filter(|rev| *rev >= 0)}))
         } else {
             None
         };
@@ -98,7 +95,7 @@ pub(super) fn stale_main_entry(snapshot: &Snapshot, entry: &Value) -> bool {
     if was_removed && removed_revision.is_none() {
         return true;
     }
-    if removed_revision.is_some_and(|revision| incoming.is_none_or(|incoming| *revision > incoming)) {
+    if removed_revision.is_some_and(|revision| incoming.is_none_or(|incoming| *revision >= incoming)) {
         return true;
     }
     snapshot.messages.iter().chain(&snapshot.trace_messages).any(|held| {
