@@ -80,6 +80,8 @@ Before publishing a page, process contiguous journal updates through its `update
 | deleteBot | `{botId}` | selected Bot; accepted acknowledgement |
 | stop | `{botId}` | selected main Bot only in this seam; thread stop uses existing chat command |
 | renameWork / dropWork | `{botId,taskId,title}` / `{botId,taskId}` | selected owner and actual task; accepted acknowledgement |
+| stopWork / workFirst / workStartAnyway / retryWork | `{botId,taskId}` | explicit current roster owner/task, independent of selected chat; accepted acknowledgement; see `work-queue-contract.md` |
+| workCutIn | `{botId,taskId,insteadOf?}` | explicit waiting task and optional same-owner giver; accepted acknowledgement; see `work-queue-contract.md` |
 | saveRoutine | `{botId,id?,name,instruction,triggers,enabled?,timeoutSeconds?,folder?}` | selected owner + Routine; canonical routine ID/owner checked; no key rotation |
 | setRoutineEnabled / deleteRoutine / runRoutine / cancelFollowUp | `{botId,id,enabled}` / `{botId,id}` | selected owner + Routine/follow-up; runs are accepted, not finished |
 | createWorkflow | `{title,graph?,script?,triggers?}` | global workflow list; canonical new ID |

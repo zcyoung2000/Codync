@@ -83,6 +83,7 @@ fn public_config(config: &Value) -> Value {
         }
     }
     if let Some(work) = config["work"].as_array() {
+        result.insert("workTruncated".into(), json!(work.len() > 200));
         result.insert(
             "work".into(),
             work.iter()
@@ -94,7 +95,7 @@ fn public_config(config: &Value) -> Value {
                             row.insert(key.into(), value.clone());
                         }
                     }
-                    for key in ["talk", "talkFiles"] {
+                    for key in ["talk", "talkFiles", "seat"] {
                         if let Some(value) = task.get(key).filter(|value| value.is_boolean()) {
                             row.insert(key.into(), value.clone());
                         }
@@ -111,7 +112,39 @@ fn public_config(config: &Value) -> Value {
                         }
                     }
                     if let Some(kind) = task["source"]["kind"].as_str() {
-                        row.insert("source".into(), json!({"kind":kind}));
+                        let mut source = json!({"kind":kind});
+                        if let Some(id) = task["source"].get("id").filter(|id| {
+                            id.is_null() || string(&task["source"], "id").is_ok()
+                        }) {
+                            source["id"] = id.clone();
+                        }
+                        row.insert("source".into(), source);
+                    }
+                    if let Some(origin) = task["origin"]
+                        .as_str()
+                        .filter(|origin| matches!(*origin, "bot" | "user"))
+                    {
+                        row.insert("origin".into(), json!(origin));
+                    }
+                    if let Some(started) = task.get("startedAt").filter(|value| {
+                        value.is_null() || value.as_i64().is_some_and(|time| time >= 0)
+                    }) {
+                        row.insert("startedAt".into(), started.clone());
+                    }
+                    if let Some(kind) = task["wait"]["kind"].as_str().filter(|kind| {
+                        matches!(*kind, "next" | "behind" | "after" | "usage")
+                    }) {
+                        let mut wait = json!({"kind":kind});
+                        if let Some(ahead) = task["wait"]["ahead"].as_u64() {
+                            wait["ahead"] = json!(ahead);
+                        }
+                        if let Some(agent) = task["wait"]
+                            .get("agent")
+                            .filter(|_| string(&task["wait"], "agent").is_ok())
+                        {
+                            wait["agent"] = agent.clone();
+                        }
+                        row.insert("wait".into(), wait);
                     }
                     Value::Object(row)
                 })

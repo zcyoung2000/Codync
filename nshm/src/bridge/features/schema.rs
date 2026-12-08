@@ -381,6 +381,9 @@ pub(super) fn workflow_method(method: &str) -> bool {
 }
 
 pub(super) fn bot_scoped(method: &str, body: &Value) -> bool {
+    if super::work_queue::is_action(method) {
+        return true;
+    }
     matches!(
         method,
         "memory"
@@ -750,6 +753,9 @@ fn config_field(key: &str, value: &Value) -> Result<(), String> {
 }
 
 pub(super) fn validate_action(method: &str, body: &Value) -> Result<(), String> {
+    if super::work_queue::is_action(method) {
+        return super::work_queue::validate(method, body);
+    }
     if matches!(method, "connectorSignIn" | "connectorSignInFinish") {
         return Err("connector OAuth responses require the one-shot Session methods".into());
     }
@@ -1337,6 +1343,9 @@ pub(super) fn action_value(
     body: &Value,
     value: &Value,
 ) -> Result<(Value, &'static str), String> {
+    if super::work_queue::is_action(method) {
+        return super::work_queue::receipt(value);
+    }
     if method == "setThreadModel" {
         return super::super::thread_model::receipt(value);
     }
