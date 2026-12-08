@@ -245,19 +245,35 @@
 
 | 官方原版入口 | 当前 TSX 映射 | U0b 状态 / 边界 |
 | --- | --- | --- |
-| `ChatWindow` / `BotRoster` | `MainWindow` 的 Bots/聊天入口与 `props.chat` | 路由 crosswalk 未完成；Bot 创建/编辑、主聊天发送与历史已有专项实现审查，但不等于完整入口映射 |
+| `ChatWindow` / `BotRoster` | `MainWindow` 的 Bots/聊天入口与注入的 `ChatPage` | 本轮完成入口/命令静态映射；主聊天发送/历史另有专项记录。多窗口命令、系统提示/权限、独立窗及全局快捷键仍依 NSH desktop seam/未审路由，不等于全入口 parity |
 | `ThreadsPage` | `MainWindow` + `ThreadList`/`ThreadTools` | 已审列表分组/排序、工作线程与队列动作的相关源码范围；运行和视觉未验收 |
-| `WorkflowsView` | `WorkflowsPage` | 未审 U0b 路由映射；复杂画布验证受既有熔断限制 |
+| `WorkflowsView` | `WorkflowsPage`、`WorkflowCanvas`、`WorkflowRuns`、pins | 本轮完成页面职责映射；聊天伴随画布、自动保存/运行实时状态及全局窗口行为仍有差异/待核。复杂画布验证受既有熔断限制 |
 | `settings/ComputersView` | `ComputersPage`；账户/SSH/Cloud 的禁用 placeholder 在 `RemotePage` | Computers crosswalk 已审；本机标签已按平台声明修正。Remote 能力仍禁用、依赖缺口不算实现 |
 | `settings/NetworkView` | `NetworkPage` | 已审基础列表/创建/加入/邀请/离开与原生阻断；不含全视觉和真实服务验收 |
 | `settings/UsageLimits` / `UsageChooser` | `UsagePage` | 已审 read/order/shown 与 label/旧读数；拖动交互未审/未接 |
-| `settings/SettingsView` | `SettingsPage` | General/侧栏路由映射本轮完成；Account、Language、text size、System/Privacy 与 Support 的缺项及条件见上表；Access/Voice/Updates 子页行为仍未审 |
+| `settings/SettingsView` | `SettingsPage`、`UpdatesPanel`、`ComputersPage`/`NetworkPage`/`UsagePage` | General 已审；本轮完成 Access/Voice/Updates 子页映射。Access/Voice 目前明确说明尚未接入；Updates 有手动 NSH 更新流程，但无官方自动检查/下载偏好映射。Account 等缺项见 Settings 主路由记录 |
 | `bots/MemoryView` / `MemoryFiles` / `MemoryInfoSheet` | `MemoryPage`/model/controller | 已审只读职责与入口映射；运行/视觉未验收 |
-| `routines/RoutinesView` | `RoutinesPage` | Follow-up 时间已审；列表入口与状态摘要已审，原生保留 runs，摘要已由 U6b 静态接线；编辑器各触发类型、错误/加载/离线及 Host 更新语义仍未审 |
-| `marketplace/MarketplaceView` 及子页 | `ExtensionsPage` | 未审 U0b 路由映射；Connector/Webhook 有独立阶段记录和验证熔断 |
+| `routines/RoutinesView` / `RoutineEditorView` | `RoutinesPage` 内列表与 `RoutineEditor` | Follow-up/摘要已审；本轮完成编辑器字段和 schedule preview/save 映射。文件夹 picker 缺 OS picker seam；其余仍待真实 Host/UI 验收 |
+| `marketplace/MarketplaceView` 及子页 | `ExtensionsPage`、Connector/Source 编辑器、OAuth/登录动作 | 本轮完成页面职责与桥能力映射；Agent 列表资格按官方逻辑修正。多 computer picker、已安装汇总/凭据表面、catalog 无限加载交互等未完全映射；认证只由用户显式 action 发起 |
 | `chat/DetailsPanel` 的 `LibraryView` / `ArtifactView` | `App.tsx` 注入的 `LibraryPage`，Bot 菜单及 `conversation.openArtifact` 可达 | 已审数据/操作映射与入口差异：详情 pane 映射为 TSX 顶层 page；contract 约束存在。真实 Host/文件/UI 未验收 |
 
 **未覆盖的非页面入口：**`ChatWindow` 的顶栏/菜单、搜索、独立窗口、Sheets/Dialogs、权限/更新/账户提示和全局快捷键仍未形成完整入口清单；后续按原版 source entry 逐项映射，不重复已标记的局部对照，也不以页面列表代替文件级 inventory。
+
+### U0b 增量源码映射：Extensions、Workflows、聊天入口、Settings 子页与 Routine 编辑器
+
+本轮基于官方 desktop renderer `MarketplaceView.tsx`/marketplace 子页、`WorkflowsView.tsx`、`ChatWindow.tsx`/`chat/ChatView.tsx`、`settings/SettingsView.tsx`、`routines/RoutineEditorView.tsx`，对照当前 TSX 页面及冻结 `feature-contract.md`/`chat-contract.md`。只做源码审查和一项有确切字段依据的 Extensions 列表修正；未运行测试、build/check/fmt、Host、Remote 或 UI。Remote 仍禁用，受保护未跟踪目录未改。
+
+| 官方范围 | 当前 TSX / bridge 对应 | 静态结论、差异与边界 |
+| --- | --- | --- |
+| Extensions：Agents、Connectors、Skills、Logins/Credentials、catalog、安装/移除、登录和连接状态 | `MainWindow` 的 `extensions` 路由 → `ExtensionsPage`；使用 `hello.backends`、`connectors`、`skills`、`credentialLogins`、`marketConnectors`、`marketSkills`、`skillDetails` 与受限 mutate | 官方只列 `available || installed === true || curated === true` 的 Agent；TSX 原先把所有 Backend 都列出，现已用相同条件过滤（仅使用公开 hello 字段）。Agent 登录为 `agentAuth` 显式 mutate，官方合同说明可能解锁 vault 并恢复待回复，页面不能自动调用；已保持按钮触发。官方多 computer chooser、已安装总览/凭据管理表面及 ConnectorCatalog 无限滚动，在 TSX 不是同一交互；它们依赖多 Session/catalog 完整闭包或 UI 能力，不能从单 Host 读结果推演。连接器 OAuth 只报告流程启动，不等于登录完成。 |
+| Workflows：列表/编辑、画布、版本、运行、伴随聊天/布局、运行进度 | `WorkflowsPage`/`WorkflowCanvas`/`WorkflowRuns`/`WorkflowPins`；合同含 workflow read/mutate、revision 与 run/step 接受回执 | TSX 已有图/脚本编辑、保存、撤销重做、版本预览/恢复、手动运行与运行页；官方有与工作流同屏的 Bot 聊天、自动保存/持续运行状态及恢复跟随等入口逻辑，TSX 当前以独立编辑页和显式保存为主。不可把 action accepted 当 run 完成。工作流视觉/交互验证方向已熔断，本轮不调整复杂画布或换入口重测。 |
+| ChatWindow/BotRoster/ChatView：入口路由、Bot roster、对话、Thread 切换、搜索/刷新、聊天命令与窗口事件 | `MainWindow`、`App.tsx` 注入的 `ChatPage`、`conversation.ts`、`ThreadList`；ChatPage 接现有 Conversation/session 与 `chat-contract.md` | 主聊天、线程目标、查找/刷新、附件/共享文件等核心区域已有 TSX 接线与专项状态记录；官方 `ChatWindow` 另监听 openBot/openAlert/reviewApprovals/refresh/stopBot/setRemoteScreen/sendMessage 等 desktop window commands，并控制 Host/Computer、welcome/access/modal 生命周期。当前单窗口 shell 未形成这些官方 desktop command/多电脑路径的完整映射；不能因页面可打开宣称完整入口等价。需逐个对照公开 NSH desktop 声明和真实 command source，不造自定义事件或直接 OS/Host IO。 |
+| Settings 子页：Computer access、Voice chat、Updates | `SettingsPage` 的 `access`/`voice`/`updates` 子页与 `UpdatesPanel`；本机平台文案按 NSH `process.platform` 映射 | Access、Voice 当前是明确的“尚未接入”说明，未展示无来源的系统权限/通话控件。Updates 已用 `nsh/updater` 提供手动检查、下载、安装重启与错误/进度；官方 `UpdateSettings` 另有自动检查/自动下载偏好、上次检查/版本和更新服务状态，TSX 未映射这些官方偏好及自动流程。若 NSH `0.8.0` 声明/发行配置不能提供同一语义，保持缺失说明，不以本地偏好冒充 updater 状态。 |
+| Routine editor：字段、触发器保留/替换、计划校验、预览、folder、timeout、保存/删除/试运行 | `RoutinesPage` 内 `RoutineEditor`；`routineSchedule` read、`saveRoutine` mutate，`routineWebhook` 单独一次性 seam | TSX 具备异步读取原 triggers、Host schedule preview/校验、cron/interval/once/webhook/保留原排程、name/instruction/timeout/folder 文本编辑及身份 fenced 保存；官方编辑器提供 OS FolderPicker、规范时区选择/区域化字段、⌘S/Ctrl+S、busy/offline/retry、试运行/删除和 webhook URL/key 生命周期。列表层另有 run/delete，不能据此说编辑器完整等价。Folder 字段合同允许传路径，但这不等于系统目录选择能力；不把自由文本说成 Picker。Webhook secret 只在专用结果显示、不能进入一般 read/poll。 |
+
+**本轮唯一实现：**`ExtensionsPage` Agent rows 现在遵循官方 `available || installed === true || curated === true` eligibility，再应用原搜索条件。此修正不改变 Agent 登录动作、协议或授权边界；回归测试与运行验证未执行。其它发现要么现有结构已接线但需验收，要么需要未提供的 desktop/multi-computer/OS capability，因此没有扩写功能或猜接口。
+
+**U0b 逐项状态：**Extensions、Workflows 页面职责、ChatWindow 核心入口映射、Settings Access/Voice/Updates、Routine editor 字段/桥映射本轮已静态审；不包含 UI parity、事件实时性、desktop command 全量验收、Host 动作效果和系统 FolderPicker。U0b 仍未完成全 renderer 文件清单；既往已审 Library、Routine Follow-up/summary、Computers、Network/Usage 等不重复计算。
 
 ### U0b 增量源码映射：Library 入口
 
@@ -306,6 +322,7 @@
 | U0b Network/Usage 源码映射 | 本轮静态对照完成，全量节点仍进行中 | Network 高级管理依赖原生精确动作和多 Session roster；Usage 读写接线与原版交互差异见执行记录；无实现/测试 |
 | U0b Computers 路由源码映射 | 本轮静态对照完成，全量节点仍进行中 | 本机 Host 状态与 connect/refresh 已接线；SSH/账户/Cloud/配对/其他账户电脑依赖未启用的 Remote session 和可信 native 投影/回执；无安全独立差异，本轮无代码实现或运行验收 |
 | U0b Settings 主路由映射 | 静态对照完成；两处平台标签已修复，待验收 | 官方 `window.codync.platform === 'darwin'` 与生成声明 `process.platform === 'macos'` 已按各自平台枚举映射；本轮改 Computers 标题和 Settings 分组文案。其余 General 缺项按消费链/Remote/native 依赖记录，未造空控件；测试/build/UI 未运行 |
+| U0b Extensions/Workflows/ChatWindow/Settings 子页/Routine editor | 本轮静态映射完成；Extensions Agent eligibility 已修正，待验收 | 逐页矩阵见“Extensions、Workflows、聊天入口、Settings 子页与 Routine 编辑器”。Agent 过滤纯消费 `hello.backends` 公开字段；未扩 native/desktop 协议。其余差异涉及多电脑/desktop command、OS FolderPicker、updater 偏好或工作流实时布局；无测试/build/check/fmt/Host/Remote/UI 运行 |
 | U0b Routines 列表状态摘要 | 静态对照完成；U6b 已静态接线 | 已集成 schema 保留 runs，官方摘要优先级/字段已核；纠正此前仅根据文档表格判定 native 缺口。编辑器其余行为待审；未运行验证 |
 | U6b Routine 运行摘要 | 已静态接线待验收 | 卡片消费当前 runs；active → 排程错误 → 最近失败/中断 → 排程描述，保留 Host 顺序。没有轮询频率变更、协议扩展或测试/Host/UI 运行 |
 | U0b Library 路由映射 | 静态对照完成；系统保存/导出未接入 | 官方 DetailsPanel pane 对应正式注入的 TSX `LibraryPage` 主路由/产物卡入口；读取和 rename 已接线，系统保存/浏览器导出未接入。仅静态映射；真实 Host/UI 未验收 |
@@ -322,7 +339,7 @@
 
 1. U0a 已收束当前状态冲突；U0b 仍按官方 renderer 文件与现有路由逐步交叉核验，已完成的 Threads/Memory/Network/Usage/Routine Follow-up/Computers 映射不得重复；全量 inventory 未审部分保留原状态。U2a 源码入口已接线，需在合法验证条件改变后验收。
 2. U4a.3 审入已推送，U4a.4 静态接线交付；U4a.5 等精确 Session 元数据契约，当前不扩 native；不声称 name-event、真实分组/排序或完整 parity 已验收。
-3. U8a Usage 显示差异、U6a Routine Follow-up 时间文案与 U6b 列表运行摘要已静态接线。继续在 U0b 选择未审过的 renderer 路由，不重查 U4a.1/Memory/Network/Usage/Routine follow-up/Routine list summary/Computers/Settings General/Library 入口。优先剩余 Extensions 主路由或 Settings Updates 子页源码对照；Network 高级管理/U4a.5 缺精确原生接口，不提前实现。运行验收仍需合法解除门禁。
+3. U8a Usage 显示差异、U6a Routine Follow-up 时间文案与 U6b 列表运行摘要已静态接线。U0b 本轮完成 Extensions/Workflows/ChatWindow/Settings 子页/Routine editor 的源码映射并修复 Agent eligibility；后续选剩余未审 renderer 路由，不重查 U4a.1/Memory/Network/Usage/Routine follow-up/Routine list summary/Computers/Settings General/Library 入口。desktop commands、updater 自动偏好、OS FolderPicker 与跨电脑扩展仍须精确 capability/授权后再决定；运行验收仍需合法解除门禁。
 4. 仅在协调者提供新且非等价的验收条件后，逐阶段重评 U1…U11 的运行验证；不是本计划的默认立即动作。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。
