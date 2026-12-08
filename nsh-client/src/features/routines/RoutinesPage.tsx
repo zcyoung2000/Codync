@@ -25,6 +25,14 @@ export function RoutinesPage(props: { client: FeatureClient; language?: "zh" | "
     return followUpLine(at, locale, settings.timeZone, Date.now(), language);
   };
   const listing = createRead(props.client, "routines", () => props.client.botId() ? { botId: props.client.botId() } : null);
+  effect(() => {
+    const botId = props.client.botId();
+    if (!botId || !props.client.online() || listing.loading()) return;
+    const timer = setTimeout(() => {
+      if (props.client.botId() === botId && props.client.online() && !listing.loading()) void listing.refresh();
+    }, 3000);
+    cleanup(() => clearTimeout(timer));
+  });
   const mutation = createMutation(props.client, listing.refresh);
   const editor = signal<JsonObject | null>(null);
   const editorKey = signal(0);

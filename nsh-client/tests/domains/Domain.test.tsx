@@ -47,6 +47,15 @@ test("Routine editor submits previewed triggers and a numeric bounded timeout", 
   expect("schedule" in request.body).toBe(false);
 }, 30_000);
 
+test("Routine listing refreshes background changes without a manual refresh or mutation", async () => {
+  const app = await open("./DomainFixture.tsx", { width: 1200, height: 800, platform: "macos" });
+  await app.waitFor("text:检查构建");
+  await app.press("label:模拟后台跟进变更");
+  await app.waitFor("text:后台新增的跟进内容");
+  expect(app.texts()).not.toContain("检查构建");
+  expect(app.texts()).toContain("request:{}");
+}, 30_000);
+
 test("Routine initial-load retry recovers the Host schedule and retains entered text", async () => {
   const app = await open("./DomainFixture.tsx", { width: 1200, height: 800, platform: "macos" });
   await app.press("label:模拟下次排程加载失败");

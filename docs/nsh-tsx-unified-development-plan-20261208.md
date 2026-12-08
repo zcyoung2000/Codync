@@ -310,7 +310,7 @@
 - **状态**：静态接线待验收；使用已集成的 `routines.runs`，没有原生协议变更。
 - **范围/来源**：`RoutinesView.summary` 与 `routine.ts::runLabel/isActiveRun`。`features/routines/summary.ts` 按原返回顺序寻找该 Routine 的 active run（pending/starting/running/recovering）；无 active 时先显示排程错误，再显示最近 failed/interrupted，最后回退 triggerDescriptions。不按客户端时间重新排序 runs；pending 的 notBefore 按原版区分将来重试时间、正在重试、普通排队。
 - **接线**：`RoutinesPage` 卡片第二行使用摘要；保留已有指令与原始 lastError。沿用现有页面中文显示与系统时间格式，不冒充全应用国际化完成。
-- **完成边界**：本次只处理当前成功读取的列表数据；官方每3秒载入与 TSX 显式刷新之间的差异仍待独立审查，不宣称运行状态实时同步。完整编辑器/运行记录详情不在此窄阶段范围。
+- **完成边界**：U6b 只处理当前成功读取的列表数据；官方每次读取结束后间隔3秒载入的差异由后续 U6e 静态接线，不宣称运行状态实时同步已验收。完整编辑器/运行记录详情不在此窄阶段范围。
 - **验证**：仅源码对照与 `git diff --check`，没有测试、build、check、fmt、Host、Remote 或 UI 运行；产品行为与视觉未验收，既有熔断不变。
 
 ### U6c — Routine 编辑器保存快捷键
@@ -322,11 +322,18 @@
 
 ### U6d — Routine 初载失败恢复与保存门控
 
-- **状态**：静态接线待验收，接续 U6 编辑器基础路径；不是再次路由映射。源码基线 `8c2c056a4ab6961ccaa2bc6502afcf913931e6f1`。
+- **状态**：静态接线待验收，接续 U6 编辑器基础路径；不是再次路由映射。源码基线 `8c2c056a4ab6961ccaa2bc6502afcf913931e6f1`；提交 `d160da7f602b153c8f924fe682d3e5e6775de019` 已推送。
 - **实际阻断**：初次 `routineSchedule({triggers,timeZone})` 失败后，原重试按钮调用 `{draft}` 校验，不能将 `loaded` 恢复为 true；即使校验默认草稿成功，按钮仍不可保存。U6c 快捷键调用的 `save()` 又未检查 loaded，造成按钮与快捷键门控不一致。
 - **官方依据与既有契约**：`RoutineEditorView.tsx::loadSchedule/checkSchedule/canSave` 区分初载重试与编辑校验；冻结 `feature-contract.md` 已允许两种 `routineSchedule` read 和 `saveRoutine` action，无需原生增量。
 - **实现**：未载入时显示加载/失败说明，不让默认排程当作原排程编辑；显式“重试加载排程”重新使用原 triggers，保留名称、正文等输入。已载入后的校验重试使用当前 draft；旧 draft 的迟到成功/失败不替换当前预览，未校验/失败时不展示旧摘要。保存按钮及 `mod+s` 共用 `canSave`，检查 loaded、身份、校验结果、必填字段和 mutation pending/Unknown/offline 门控。保存错误单列，不把它伪装成排程重试。
 - **验证**：仅源码静态审查与 `git diff --check`；原有 Domain fixture 新增一次性初载失败场景，新增1项回归源码覆盖同一编辑器重试、保留文本、提交 Host 返回的17点排程而非默认9点，执行0。测试/build/check/fmt/Host/Remote/UI/截图禁令保持；绑定、键盘与真实 Host/UI 均未验收。
+
+### U6e — Routine 列表持续更新
+
+- **状态/范围**：静态接线待验收；基于 `d160da7f602b153c8f924fe682d3e5e6775de019`，补 Routine runs/排程/跟进列表只能手动刷新的实际差异，不扩编辑器或认证能力。
+- **原版依据**：`official-electron/apps/desktop/src/renderer/views/routines/RoutinesView.tsx:61` 的 tick 在 `await load()` 后以 `setTimeout(tick, 3000)` 再读，切 Bot/卸载取消。读取失败保留已有列表并显示错误，下一个 tick 继续读取。
+- **既有接口/实现**：沿用 `createRead(client, 'routines', {botId})` 与已冻结 `routines` read；NSH 0.8 `effect`/`cleanup` 根据 Bot、online、loading 安排一次性 timer。读取进行中不发轮询；读取结束后等待3秒，手动或 mutation 后 refresh 会重新开始等待；离线/切 Bot/卸载清理 timer，回调再核原 Bot。原 createRead generation/disposed fence 与失败保留逻辑不改。仅读列表，不重发 mutation、不清除 Unknown、不将列表变化当动作回执。
+- **owner/验证**：仅 TSX 页面、原有 Domain fixture/test 与本计划；没有原生协议变化。新增1项回归源码覆盖后台 follow-up 内容变化无需手动刷新即被下一次读取显示，并确认未发 mutation，执行0。只做源码静态审查及 `git diff --check`；不运行测试/build/check/fmt/Host/Remote/UI。计时、切目标/卸载和真实 Host 行为仍待合法运行验收，不能称实时同步已通过。
 
 ### 节点状态
 
@@ -345,6 +352,7 @@
 | U0b Workflows / ChatWindow / Settings / Routine editor parity | **接线待验收 + 子能力依赖阻断** | Workflows 已有的 graph/run 接线不覆盖 side chat/持续状态；ChatWindow desktop commands、Settings access/voice/自动更新、Routine OS FolderPicker 缺精确 NSH capability/接入。逐项见本轮矩阵 |
 | U6c Routine 保存快捷键 | **静态接线待验收** | `mod+s` 调用现有 guarded save；官方与 NSH keymap 声明对照完成；测试/UI/跨平台焦点未运行 |
 | U6d Routine 初载恢复 | **静态接线待验收** | 初载重读与草稿校验分离；按钮/快捷键同一保存门控；新增1项回归源码执行0，无 native 修改 |
+| U6e Routine 列表持续更新 | **静态接线待验收** | 按原版读取完成后间隔3秒刷新，页面/目标/在线生命周期清理；新增1项回归源码执行0，无 native 修改 |
 | U0b Routines 列表状态摘要 | 静态对照完成；U6b 已静态接线 | 已集成 schema 保留 runs，官方摘要优先级/字段已核；纠正此前仅根据文档表格判定 native 缺口。编辑器其余行为待审；未运行验证 |
 | U6b Routine 运行摘要 | 已静态接线待验收 | 卡片消费当前 runs；active → 排程错误 → 最近失败/中断 → 排程描述，保留 Host 顺序。没有轮询频率变更、协议扩展或测试/Host/UI 运行 |
 | U0b Library 路由映射 | 静态对照完成；系统保存/导出未接入 | 官方 DetailsPanel pane 对应正式注入的 TSX `LibraryPage` 主路由/产物卡入口；读取和 rename 已接线，系统保存/浏览器导出未接入。仅静态映射；真实 Host/UI 未验收 |
@@ -364,5 +372,6 @@
 3. U8a Usage 显示差异、U6a Routine Follow-up 时间文案、U6b 列表运行摘要与 U6c Routine `mod+s` 已静态接线。U0b 五组源码 crosswalk 完成，Settings Support HTTPS 链接现已静态接线；Extensions curated-only 仍因 native projection 白名单缺字段而阻断。继续从其余未审 renderer 或已接线能力中选可独立实现项，不重复已审范围；desktop commands、updater 自动偏好、OS FolderPicker 与跨电脑扩展仍须精确 capability/授权后再决定。运行验收仍需合法解除门禁。
 4. 仅在协调者提供新且非等价的验收条件后，逐阶段重评 U1…U11 的运行验证；不是本计划的默认立即动作。
 5. U6d 已修复有源码证据的初载失败恢复阻断，U6c 保存门控同时收敛；不重复该节点或扩写路由映射。U6 文件夹选择、U4a.5 实时电脑名、Extensions curated-only 以及 Remote 仍各守现有依赖边界；下一独立产品阶段须有现成契约和实际差异依据。
+6. U6e 补入既有契约可支持的 Routine 列表持续读取；静态接线与真实计时/Host 验收分开。上述已明确的系统/native 依赖不因本次刷新实现解除，不重启已停止的 Picker/Remote 搜索或重复检查 curated 白名单。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。
