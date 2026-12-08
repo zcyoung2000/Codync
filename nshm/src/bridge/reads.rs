@@ -187,6 +187,36 @@ fn execute(shared: &Shared, job: &Job) -> Result<Value, String> {
             }
             thread::park_timeout(Duration::from_millis(2));
         }
+    } else if job.method == "threadHistory" {
+        let target = crate::ThreadSelection {
+            bot_id: string(&job.body, "botId")?,
+            task_id: string(&job.body, "taskId")?,
+            thread_id: string(&job.body, "threadId")?,
+        };
+        let cursor = &job.body["cursor"];
+        if before.selected_thread.as_ref() != Some(&target)
+            || crate::thread_actions::task(&before, &target).is_none()
+            || numeric(cursor, "historyGeneration")? != before.history_request_generation
+        {
+            return Err("thread history target or cursor is stale; no page returned".into());
+        }
+        let before_seq = string(cursor, "beforeSeq")?
+            .parse::<i64>()
+            .map_err(|_| "invalid thread history cursor")?;
+        let limit = job.body["limit"].as_u64().expect("validated limit");
+        let answer = bounded_call(
+            &config,
+            "history",
+            json!({"botId":target.thread_id,"beforeSeq":before_seq,"limit":limit}),
+            job.deadline,
+        )?;
+        thread_history_page(
+            &target,
+            &cursor["historyGeneration"],
+            before_seq,
+            limit,
+            &answer,
+        )?
     } else if matches!(job.method.as_str(), "readArtifact" | "readUpload") {
         super::library::read(&config, &job.method, &job.body, job.deadline, || {
             let current = checked_snapshot(shared, job, &runtime)?;
@@ -230,6 +260,16 @@ fn execute(shared: &Shared, job: &Job) -> Result<Value, String> {
     {
         return Err("Runtime history or thread identity changed; result discarded".into());
     }
+    if job.method == "threadHistory" {
+        let target = crate::ThreadSelection {
+            bot_id: string(&job.body, "botId")?,
+            task_id: string(&job.body, "taskId")?,
+            thread_id: string(&job.body, "threadId")?,
+        };
+        if crate::thread_actions::task(&after, &target).is_none() {
+            return Err("thread history task association changed; page discarded".into());
+        }
+    }
     if job.method == "readFile" {
         let data = value["data"].as_str().ok_or("invalid file data")?;
         let bytes = base64::engine::general_purpose::STANDARD
@@ -260,6 +300,134 @@ fn execute(shared: &Shared, job: &Job) -> Result<Value, String> {
         );
     }
     Ok(value)
+}
+
+fn thread_history_page(
+    target: &crate::ThreadSelection,
+    history_generation: &Value,
+    before_seq: i64,
+    limit: u64,
+    answer: &Value,
+) -> Result<Value, String> {
+    let entries = answer["entries"]
+        .as_array()
+        .ok_or("Host thread history response has no entries page")?;
+    if entries.len() > limit as usize {
+        return Err("Host thread history exceeded the requested page limit".into());
+    }
+    let mut previous_seq = 0;
+    let mut ids = std::collections::BTreeSet::new();
+    for entry in entries {
+        let seq = entry["seq"]
+            .as_i64()
+            .filter(|seq| *seq > previous_seq && *seq < before_seq)
+            .ok_or("Host thread history sequence is invalid or unordered")?;
+        let id = entry["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or("Host thread history entry has no identity")?;
+        if entry["botId"].as_str() != Some(target.thread_id.as_str()) || !ids.insert(id) {
+            return Err(
+                "Host thread history entry belongs to a different or duplicate identity".into(),
+            );
+        }
+        previous_seq = seq;
+    }
+    let next_cursor = if entries.len() == limit as usize {
+        let first = entries.first().ok_or("Host returned an empty full thread page")?;
+        Some(json!({
+            "botId":target.bot_id,
+            "taskId":target.task_id,
+            "threadId":target.thread_id,
+            "historyGeneration":history_generation,
+            "beforeSeq":first["seq"].as_i64().expect("validated sequence").to_string()
+        }))
+    } else {
+        None
+    };
+    let messages: Vec<_> = entries
+        .iter()
+        .filter_map(crate::message_from_entry)
+        .collect();
+    let result = json!({
+        "target":{"botId":target.bot_id,"taskId":target.task_id,"threadId":target.thread_id},
+        "entries":super::projection::messages(&messages),
+        "nextCursor":next_cursor,
+        "exhausted":entries.len() < limit as usize
+    });
+    if serde_json::to_vec(&result)
+        .map_err(|_| "invalid thread history page JSON")?
+        .len()
+        > 4 * 1024 * 1024
+    {
+        return Err("thread history page exceeds the public result budget".into());
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod thread_history_tests {
+    use super::*;
+
+    fn target() -> crate::ThreadSelection {
+        crate::ThreadSelection {
+            bot_id: "owner".into(),
+            task_id: "task".into(),
+            thread_id: "thread".into(),
+        }
+    }
+
+    fn entry(id: &str, seq: i64, bot_id: &str) -> Value {
+        json!({"id":id,"seq":seq,"botId":bot_id,"kind":"user","data":{"text":id}})
+    }
+
+    #[test]
+    fn thread_history_page_returns_a_thread_bound_advancing_cursor() {
+        let value = thread_history_page(
+            &target(),
+            &json!("7"),
+            10,
+            2,
+            &json!({"entries":[entry("older-1",7,"thread"),entry("older-2",8,"thread")]}),
+        )
+        .unwrap();
+        assert_eq!(value["target"]["botId"], "owner");
+        assert_eq!(value["entries"].as_array().unwrap().len(), 2);
+        assert_eq!(value["nextCursor"]["botId"], "owner");
+        assert_eq!(value["nextCursor"]["threadId"], "thread");
+        assert_eq!(value["nextCursor"]["historyGeneration"], "7");
+        assert_eq!(value["nextCursor"]["beforeSeq"], "7");
+        assert_eq!(value["exhausted"], false);
+    }
+
+    #[test]
+    fn thread_history_page_rejects_foreign_unordered_and_over_budget_entries() {
+        let target = target();
+        assert!(thread_history_page(
+            &target,
+            &json!("7"),
+            10,
+            2,
+            &json!({"entries":[entry("foreign",7,"other-thread")]}),
+        )
+        .is_err());
+        assert!(thread_history_page(
+            &target,
+            &json!("7"),
+            10,
+            2,
+            &json!({"entries":[entry("newer",8,"thread"),entry("older",7,"thread")]}),
+        )
+        .is_err());
+        assert!(thread_history_page(
+            &target,
+            &json!("7"),
+            10,
+            1,
+            &json!({"entries":[entry("one",7,"thread"),entry("two",8,"thread")]}),
+        )
+        .is_err());
+    }
 }
 
 pub(super) fn bounded_call(

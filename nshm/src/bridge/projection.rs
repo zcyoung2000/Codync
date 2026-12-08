@@ -8,7 +8,7 @@ fn bounded(value: Value, max: usize, identity: Value) -> Value {
     }
 }
 
-fn messages(rows: &[crate::Message]) -> Value {
+pub(super) fn messages(rows: &[crate::Message]) -> Value {
     rows.iter().rev().take(200).collect::<Vec<_>>().into_iter().rev().map(|row| {
         bounded(json!({"id":row.id,"botId":row.bot_id,"seq":row.seq,"rev":row.rev,"kind":row.kind,
             "text":row.text,"status":row.status,"data":row.data}), 16 * 1024,

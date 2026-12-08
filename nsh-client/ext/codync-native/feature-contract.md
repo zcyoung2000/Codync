@@ -32,8 +32,21 @@ Evidence describes only this request: `canonical` is a checked object-bearing Ho
 | workflowRuns | `{id,limit?:1..100,before?:{startedAt,id}}` | workflow/cursor identity |
 | workflowRun | `{runId}` | run identity checked in response |
 | olderThreads | `{botId?,before?:integer}` | selected owner when botId supplied; global archive otherwise; no synthetic Bot selection |
+| threadHistory | `{botId,taskId,threadId,cursor,limit:1..100}` | selected exact owner/task/thread; cursor is bound to that target and Runtime history generation |
 
 `agentAuth` is deliberately not a read. Official `api/mod.rs` unlocks the vault and `api/host.rs` can call `agent_signed_in`, answering pending chats. Pages must use the tracked action seam, with explicit user activation. No arbitrary `api_read`, Host path, headers or token is exposed.
+
+### Selected thread transcript pages
+
+The initial `loadThread` remains the existing `threadEntries` Host request `{botId:<owner Bot>,threadId}` and returns at most the newest 500 transcript entries. `loadOlder` is only for the selected Bot's main-chat history; it never loads work-thread history.
+
+`read('threadHistory', body)` is the only older-page seam. Its exact body is `{generation,botId,taskId,threadId,cursor,limit}` where `cursor` is exactly `{botId,taskId,threadId,historyGeneration,beforeSeq}`. `historyGeneration` and `beforeSeq` are decimal strings; `beforeSeq` is positive. `limit` is an integer from 1 through 100. The cursor target must equal the request target, the cursor history generation must equal the current Runtime history generation, and the current selected thread and its work-row association must still equal all three target IDs before and after the Host read. The outer bridge generation and Session ID are also retained by the normal `read()` envelope.
+
+For this typed adapter only, the native worker uses the official `history` route with wire body `{botId:<threadId>,beforeSeq:<cursor.beforeSeq>,limit}`. This is the thread's own Host chat key, not its owner Bot ID: official Host work threads have their own bot row/transcript, and `threadEntries` itself reads `store.history(threadId, i64::MAX, 500)`. The route returns entries oldest-first for the requested sequence boundary. The adapter does not accept a caller-selected Host route or a generic history query.
+
+The value is `{target:{botId,taskId,threadId},entries:[...],nextCursor:null|{botId,taskId,threadId,historyGeneration,beforeSeq},exhausted:boolean}`. A full page returns a cursor bound to the first raw entry's sequence and `exhausted:false`; a short or empty page returns `nextCursor:null` and `exhausted:true`. The page validates every raw entry's thread-key `botId`, nonempty unique ID, strictly ascending positive sequence below the supplied cursor, and count at most `limit`. The existing chat-entry projection is reused; at most 100 raw entries are read, each projected row is capped at 16 KiB, and the public page is capped at 4 MiB. Tool/non-chat rows may be omitted from `entries`, but still advance the raw page cursor.
+
+The client starts with a cursor bound to the oldest currently exposed `threadMessages` row and the same owner/task/thread/history generation. It prepends older entries by ID, sorts by sequence, and keeps the current poll's live copy on duplicate IDs. A stale selection/cursor, malformed Host page, Host error, or transport failure returns the normal failed read envelope; it never returns an empty successful page or changes Runtime history. Reads have no mutation receipt/Unknown state, are not automatically retried, and must leave existing client messages visible on error. A full page may be followed by one empty terminal page when the transcript length is an exact multiple of the requested limit.
 
 ## Mutation matrix
 
