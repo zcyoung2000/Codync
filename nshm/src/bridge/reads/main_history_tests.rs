@@ -316,7 +316,12 @@ fn main_history_sse_changes_reach_the_journal_after_their_rows_leave_the_poll_wi
     let mut stale_restore = entry("entry-2", 2);
     stale_restore["rev"] = 8.into();
     crate::apply_event(&state, &json!({"type":"entry","entry":stale_restore}));
-    crate::apply_event(&state, &json!({"type":"entry","entry":entry("entry-2",2)}));
+    let mut missing_revision = entry("entry-2", 2);
+    missing_revision.as_object_mut().unwrap().remove("rev");
+    crate::apply_event(&state, &json!({"type":"entry","entry":missing_revision}));
+    let mut equal_revision = entry("entry-2", 2);
+    equal_revision["rev"] = 9.into();
+    crate::apply_event(&state, &json!({"type":"entry","entry":equal_revision}));
     let snapshot = state.lock().unwrap();
     let projected = super::super::projection::project(&session.0.shared, Some(&snapshot));
     assert_eq!(projected["snapshot"]["messages"][0]["seq"], 41);
