@@ -72,6 +72,7 @@ export interface ComposerAccessoryContext {
 
 export interface SendReceipt {
   id: string;
+  commandId?: string;
   target: ChatTarget;
   outcome: "sent" | "notSent" | "rejected" | "unknown";
   message: string;

@@ -12,16 +12,20 @@ import { sameValue } from "./protocol";
 import { stageChatUpload } from "./uploads";
 import { ThreadHistoryPages } from "./thread-history";
 
-type SubmittedSend = { target: ChatTarget; sessionId: string; runtimeId: string; nonce?: string; source: "chat" | "library"; captured: boolean };
+type SubmittedSend = { target: ChatTarget; sessionId: string; runtimeId: string; commandId?: string; nonce?: string; source: "chat" | "library"; captured: boolean };
+type PendingSendCommand = { target: ChatTarget; ticket: CommandTicket; source: "chat" | "library" };
 const CHUNK = 384 * 1024;
 const actionOutcomes: Record<string, MutationResult["outcome"]> = { Succeeded: "succeeded", Rejected: "failed", NotSent: "notSent", Unknown: "unknown" };
 const sendOutcomes: Record<string, SendReceipt["outcome"]> = { Sent: "sent", NotSent: "notSent", Rejected: "rejected", Unknown: "unknown" };
 const reactionSources: Record<string, ReactionObservation["source"]> = { CanonicalResponse: "canonical", ExplicitFreshRead: "freshRead", LiveEvent: "event" };
+const sendCommandKey = (id: string) => `command:${id}`;
 
 class NativeRefusal extends Error {}
 
 export function createConversation(store: AppStore): Conversation {
   const sends = new Map<string, SubmittedSend>();
+  const sendCommandAliases = new Map<string, string>();
+  const pendingSendCommands = new Map<string, PendingSendCommand>();
   const threadHistoryRevision = signal(0);
   const threadHistory = new ThreadHistoryPages(() => threadHistoryRevision.update(value => value + 1));
   const acknowledged = new Set<string>();
@@ -33,7 +37,10 @@ export function createConversation(store: AppStore): Conversation {
       acknowledgements.delete(key);
       void store.command(receipt.command, { id: receipt.id }).then(() => {
         if (receipt.command !== "ackSend") return;
-        sends.delete(receipt.id); acknowledged.add(receipt.id);
+        const submission = sends.get(receipt.id);
+        sends.delete(receipt.id);
+        if (submission?.commandId) sendCommandAliases.delete(sendCommandKey(submission.commandId));
+        acknowledged.add(receipt.id);
         if (acknowledged.size > 512) acknowledged.delete(acknowledged.values().next().value!);
       }).catch(error => store.notify(`原回执仍保留：${String(error)}`));
     }
@@ -72,11 +79,12 @@ export function createConversation(store: AppStore): Conversation {
     if (!store.online() || !sameTarget(target(), wanted)) throw new Error("聊天目标已变化或 Host 离线，本次未提交。");
   };
   const scoped = (wanted: ChatTarget) => ({ botId: wanted.botId, generation: String(wanted.epoch) });
-  const admitted = async (ticket: CommandTicket): Promise<JsonObject> => {
+  const admitted = async (ticket: CommandTicket, requireRuntimeId = false): Promise<JsonObject> => {
     const result = await store.complete(ticket);
     if (result.command !== ticket.name || result.generation !== ticket.generation || !sameValue(result.context, ticket.context)) throw new Error("命令回执不匹配，原请求保留。");
     if (result.ok === false) { store.acknowledge("ackCommand", ticket.id); throw new NativeRefusal(string(object(result.error).message, "原生层拒绝了请求。")); }
     if (result.ok !== true) throw new Error("命令结果未确认，原请求保留。");
+    if (requireRuntimeId && !string(result.runtimeId)) throw new Error("原生层尚未提供原发送编号；命令回执仍保留。");
     store.acknowledge("ackCommand", ticket.id);
     return result;
   };
@@ -90,7 +98,7 @@ export function createConversation(store: AppStore): Conversation {
       lanes.delete(laneKey(submission.target));
       acknowledgements.set(`send:${submission.runtimeId}`, { command: "ackSend", id: submission.runtimeId, source: submission.source, recorded: () => !store.chatSession.sendState(submission.target).pending && !store.chatSession.sendState(submission.target).unknown });
     }
-    return { id: submission.runtimeId, target: { ...submission.target }, outcome: classified, message: classified === "sent" ? "Host 已确认原消息送达。" : classified === "unknown" ? "原请求结果未确认，保留草稿且不会重发。" : "Host 未接受原消息，草稿保留。", ...(submission.nonce ? { nonce: submission.nonce } : {}) };
+    return { id: submission.runtimeId, ...(submission.commandId ? { commandId: submission.commandId } : {}), target: { ...submission.target }, outcome: classified, message: classified === "sent" ? "Host 已确认原消息送达。" : classified === "unknown" ? "原请求结果未确认，保留草稿且不会重发。" : "Host 未接受原消息，草稿保留。", ...(submission.nonce ? { nonce: submission.nonce } : {}) };
   };
   const waitSend = async (submission: SubmittedSend): Promise<SendReceipt> => {
     try {
@@ -100,7 +108,7 @@ export function createConversation(store: AppStore): Conversation {
         return match && match.outcome !== "Sending" ? match : null;
       }, 60_000);
       return terminalSend(submission, row);
-    } catch (error) { return { id: submission.runtimeId, target: { ...submission.target }, outcome: "unknown", message: String(error), ...(submission.nonce ? { nonce: submission.nonce } : {}) }; }
+    } catch (error) { return { id: submission.runtimeId, ...(submission.commandId ? { commandId: submission.commandId } : {}), target: { ...submission.target }, outcome: "unknown", message: String(error), ...(submission.nonce ? { nonce: submission.nonce } : {}) }; }
   };
   const notSent = (wanted: ChatTarget, message: string): SendReceipt => ({ id: localId(), target: { ...wanted }, outcome: "notSent", message });
   const reaction = async (wanted: ChatTarget, entry: EntryTarget, emoji?: string): Promise<ReactionResult> => {
@@ -196,32 +204,65 @@ export function createConversation(store: AppStore): Conversation {
       if ((files.length || reply) && !store.preparedChat) return notSent(wanted, "当前原生模块尚未接通带附件或引用的发送，原草稿保留。");
       if (wanted.threadId && reply) return notSent(wanted, "Host 工作线程不支持引用回复，原草稿保留。");
       if (files.length && port.activity().talkFiles !== true) return notSent(wanted, "当前线程没有附件权限，原草稿保留。");
-      if (store.chatSession.sendState(wanted).unknown || lanes.has(laneKey(wanted)) || sends.size >= 64) return notSent(wanted, "此聊天有发送尚待确认，或保留的发送已达上限；本次未提交。");
+      if (store.chatSession.sendState(wanted).unknown || lanes.has(laneKey(wanted)) || sends.size + pendingSendCommands.size >= 64) return notSent(wanted, "此聊天有发送尚待确认，或保留的发送已达上限；本次未提交。");
       if (port.activity().talk === false) return notSent(wanted, "当前线程没有回复权限，本次未提交。");
       let ticket: CommandTicket;
       try { ticket = store.submit("send", { ...scoped(wanted), text, ...(files.length ? { files: files.map(file => file.id) } : {}), ...(reply ? { reply: { ...reply } } : {}) }); }
       catch (error) { return notSent(wanted, String(error)); }
       lanes.set(laneKey(wanted), ticket.id);
+      const pending: PendingSendCommand = { target: { ...wanted }, ticket, source: store.chatSession.sendState(wanted).pending ? "chat" : "library" };
+      const pendingId = sendCommandKey(ticket.id);
+      pendingSendCommands.set(pendingId, pending);
       try {
-        const acceptance = await admitted(ticket);
+        const acceptance = await admitted(ticket, true);
         const runtimeId = string(acceptance.runtimeId);
         if (!runtimeId) throw new Error("未收到原生发送编号。");
-        const submission: SubmittedSend = { target: { ...wanted }, sessionId: ticket.sessionId, runtimeId, source: store.chatSession.sendState(wanted).pending ? "chat" : "library", captured: true };
+        const submission: SubmittedSend = { target: { ...wanted }, sessionId: ticket.sessionId, runtimeId, commandId: ticket.id, source: pending.source, captured: true };
+        pendingSendCommands.delete(pendingId);
         sends.set(runtimeId, submission);
+        sendCommandAliases.set(pendingId, runtimeId);
         return waitSend(submission);
       } catch (error) {
-        if (error instanceof NativeRefusal) lanes.delete(laneKey(wanted));
-        return { id: ticket.id, target: { ...wanted }, outcome: error instanceof NativeRefusal ? "notSent" : "unknown", message: String(error) };
+        if (error instanceof NativeRefusal) {
+          pendingSendCommands.delete(pendingId);
+          lanes.delete(laneKey(wanted));
+          return { id: ticket.id, target: { ...wanted }, outcome: "notSent", message: String(error) };
+        }
+        return { id: pendingId, commandId: ticket.id, target: { ...wanted }, outcome: "unknown", message: `发送命令回执未确认；原请求仍保留，可核对且不会重发。${String(error)}` };
       }
     },
     async reviewSend(wanted, id) {
-      const submission = sends.get(id);
+      const pending = pendingSendCommands.get(id);
+      if (pending && sameTarget(pending.target, wanted)) {
+        try {
+          const acceptance = await store.complete(pending.ticket);
+          if (acceptance.command !== pending.ticket.name || acceptance.generation !== pending.ticket.generation || !sameValue(acceptance.context, pending.ticket.context)) throw new Error("发送命令回执身份不匹配。");
+          if (acceptance.ok === false) {
+            store.acknowledge("ackCommand", pending.ticket.id);
+            pendingSendCommands.delete(id);
+            lanes.delete(laneKey(pending.target));
+            return { id, commandId: pending.ticket.id, target: { ...pending.target }, outcome: "notSent", message: string(object(acceptance.error).message, "原生层未接受该发送；原草稿保留。") };
+          }
+          if (acceptance.ok !== true) throw new Error("发送命令结果仍未确认。");
+          const runtimeId = string(acceptance.runtimeId);
+          if (!runtimeId) throw new Error("原生层尚未提供发送回执编号。");
+          const submission: SubmittedSend = { target: { ...pending.target }, sessionId: pending.ticket.sessionId, runtimeId, commandId: pending.ticket.id, source: pending.source, captured: true };
+          pendingSendCommands.delete(id);
+          sends.set(runtimeId, submission);
+          sendCommandAliases.set(id, runtimeId);
+          store.acknowledge("ackCommand", pending.ticket.id);
+          return waitSend(submission);
+        } catch (error) {
+          return { id, commandId: pending.ticket.id, target: { ...pending.target }, outcome: "unknown", message: `原发送命令仍未确认；没有重新提交。${String(error)}` };
+        }
+      }
+      const submission = sends.get(id) ?? sends.get(sendCommandAliases.get(id) ?? "");
       if (!submission || !sameTarget(submission.target, wanted)) return { id, target: wanted, outcome: "unknown", message: "无法确定原发送身份，未发起新请求。" };
       store.tick();
       const selected = target();
       if (submission.captured && sameTarget(selected, submission.target) && store.online() && submission.nonce) {
         const original = messages().find(entry => entry.kind === "user" && !entry.local && entry.data.clientNonce === submission.nonce);
-        if (original) await store.command("confirmUnknownSend", { ...scoped(submission.target), entryId: original.id, id });
+        if (original) await store.command("confirmUnknownSend", { ...scoped(submission.target), entryId: original.id, id: submission.runtimeId });
       }
       return waitSend(submission);
     },
@@ -306,6 +347,7 @@ export function createConversation(store: AppStore): Conversation {
       for (const receipt of receipts) {
         const id = string(receipt.id);
         if (!id || receipt.botId !== (selected.threadId ?? selected.botId) || !["Sending", "Unknown", "Sent"].includes(string(receipt.outcome)) || sends.has(id) || acknowledged.has(id)) continue;
+        if ([...pendingSendCommands.values()].some(pending => laneKey(pending.target) === laneKey(selected))) continue;
         const submission: SubmittedSend = { target: { ...selected }, sessionId, runtimeId: id, nonce: string(receipt.nonce), source: "chat", captured: false };
         sends.set(id, submission);
         lanes.set(laneKey(selected), id);

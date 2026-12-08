@@ -134,6 +134,29 @@ test("review cannot replace the original request or nonce with another success",
   expect(session.sendState(targetA).unknown).toBe(true);
 });
 
+test("late send admission review matches the original command before accepting a runtime receipt", async () => {
+  const { session, port } = harness();
+  const commandId = "9";
+  session.edit(targetA, { text: "原消息" });
+  port.send = async target => ({ id: `command:${commandId}`, commandId, target: { ...target }, outcome: "unknown", message: "命令回执暂未到达" });
+  await session.send(port, targetA, true);
+  expect(session.sendState(targetA).unknown).toBe(true);
+  port.reviewSend = async target => ({ id: "runtime-send-9", commandId: "different-command", target: { ...target }, outcome: "sent", message: "错误关联" });
+  await session.reviewSend(port, targetA);
+  expect(session.sendState(targetA).unknown).toBe(true);
+  expect(session.draft(targetA).text).toBe("原消息");
+  port.reviewSend = async target => ({ id: "runtime-send-9", commandId, target: { ...target }, outcome: "unknown", message: "原命令已确认，传输仍未确认" });
+  await session.reviewSend(port, targetA);
+  port.reviewSend = async target => ({ id: "another-runtime-send", commandId, target: { ...target }, outcome: "sent", message: "错误传输编号" });
+  await session.reviewSend(port, targetA);
+  expect(session.sendState(targetA).unknown).toBe(true);
+  expect(session.draft(targetA).text).toBe("原消息");
+  port.reviewSend = async target => ({ id: "runtime-send-9", commandId, target: { ...target }, outcome: "sent", message: "原发送已确认" });
+  await session.reviewSend(port, targetA);
+  expect(session.sendState(targetA).unknown).toBe(false);
+  expect(session.draft(targetA).text).toBe("");
+});
+
 test("a failed old submit cannot clear a newer reply or attachments", async () => {
   const { session, port } = harness();
   const pending = deferred<SendReceipt>();

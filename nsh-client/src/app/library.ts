@@ -27,7 +27,7 @@ export function installLibraryComposer(client: FeatureClient, conversation: Conv
     if (!Array.isArray(rows) || rows.length > 128) return;
     for (const row of rows) if (Array.isArray(row) && row.length === 2 && typeof row[0] === "string" && row[0].length <= 1024 && typeof row[1] === "string" && row[1].length <= 32 * 1024 && !changed.has(row[0])) drafts.set(row[0], row[1]);
   }).catch(() => { if (alive) client.notify("本机产物草稿无法读取。"); });
-  const receipt = (result: SendReceipt): MutationResult => ({ id: result.id, outcome: result.outcome === "sent" ? "succeeded" : result.outcome === "rejected" ? "failed" : result.outcome, message: result.message });
+  const receipt = (result: SendReceipt, id = result.id): MutationResult => ({ id, outcome: result.outcome === "sent" ? "succeeded" : result.outcome === "rejected" ? "failed" : result.outcome, message: result.message });
   const stop = bindLibrarySend(client, {
     recorded: () => save(),
     draft: key => drafts.get(key) ?? "",
@@ -49,7 +49,7 @@ export function installLibraryComposer(client: FeatureClient, conversation: Conv
       if (!original || !conversation.target() || laneKey(conversation.target()!) !== laneKey(original)) return { id, outcome: "unknown", message: "原发送目标未载入；未发起新请求。" };
       const result = await conversation.reviewSend(original, id);
       if (result.outcome !== "unknown") requests.delete(id);
-      return receipt(result);
+      return receipt(result, id);
     },
   });
   cleanup(() => { alive = false; stop(); });

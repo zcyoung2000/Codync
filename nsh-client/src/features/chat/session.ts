@@ -255,10 +255,14 @@ export class ChatSession {
     const lane = this.lanes.get(laneKey(target));
     const pending = lane?.send;
     if (!lane || !pending || pending.generation !== generation) return;
+    const previous = pending.receipt;
+    const matchesOriginal = !previous?.id || (previous.id === receipt.id || !!previous.commandId
+      && previous.id === `command:${previous.commandId}` && previous.commandId === receipt.commandId)
+      && (!previous.commandId || previous.commandId === receipt.commandId);
     if (!receipt.id || !sameTarget(receipt.target, target) || !["sent", "notSent", "rejected", "unknown"].includes(receipt.outcome)
-      || (pending.receipt?.id && pending.receipt.id !== receipt.id) || (pending.receipt?.nonce && pending.receipt.nonce !== receipt.nonce)) {
+      || !matchesOriginal || (pending.receipt?.nonce && pending.receipt.nonce !== receipt.nonce)) {
       lane.notice = "发送回执身份不匹配；结果未确认，草稿已保留。";
-      pending.receipt = { id: pending.receipt?.id ?? "", nonce: pending.receipt?.nonce, target, outcome: "unknown", message: lane.notice };
+      pending.receipt = { id: pending.receipt?.id ?? "", commandId: pending.receipt?.commandId, nonce: pending.receipt?.nonce, target, outcome: "unknown", message: lane.notice };
     } else if (receipt.outcome === "sent") {
       if (pending.answer) {
         const key = entryKey(pending.answer);

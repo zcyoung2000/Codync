@@ -12,6 +12,8 @@ class PreparedSession implements NativeSession {
   thread = false;
   talkFiles = true;
   rejectSend = false;
+  deferSendCommand = false;
+  lastSendCommandId = "";
   sendOutcome = "Sent";
   confirmedMessage = false;
   forgedUpload = false;
@@ -51,6 +53,10 @@ class PreparedSession implements NativeSession {
       this.commands[id] = { ...base, ok: true, kind: "uploadStage", uploadId: this.uploadId, chunkLimit: UPLOAD_CHUNK_BYTES, fileLimit: 20 * 1024 * 1024 };
     } else if (name === "send") {
       if (this.rejectSend) this.commands[id] = { ...base, ok: false, error: { code: "command", message: "known pre-dispatch refusal" } };
+      else if (this.deferSendCommand) {
+        this.lastSendCommandId = id;
+        this.commands[id] = { ...base, pending: true };
+      }
       else {
         this.commands[id] = { ...base, ok: true, kind: "enqueued", runtimeId: id };
         this.sendReceipts.push({ id, botId: this.thread ? "task-thread" : "owner", nonce: "fixture-nonce", outcome: this.sendOutcome });
@@ -64,6 +70,11 @@ class PreparedSession implements NativeSession {
       this.apiReceipts.push({ id, botId: body.botId ?? null, outcome: "Succeeded", message: "fixture thread created" });
     } else this.commands[id] = { ...base, ok: true, kind: "enqueued", runtimeId: null };
     return { ok: true, requestId: id };
+  }
+  resolveDeferredSendCommand(): void {
+    const commandId = this.lastSendCommandId;
+    this.commands[commandId] = { ...object(this.commands[commandId]), pending: false, ok: true, kind: "enqueued", runtimeId: `runtime-${commandId}` };
+    this.sendReceipts.push({ id: `runtime-${commandId}`, botId: this.thread ? "task-thread" : "owner", nonce: "fixture-nonce", outcome: "Unknown" });
   }
   async uploadChunk(body: JsonObject, bytes: Uint8Array): Promise<JsonObject> {
     const generation = this.generation;
@@ -151,6 +162,19 @@ function PreparedChatFixture() {
       native.generation = "2"; native.confirmedMessage = true; store.tick();
       const receipt = await conversation.reviewSend(original, sent.id);
       return { outcome: receipt.outcome, epoch: receipt.target.epoch, confirmations: native.calls.filter(call => call.name === "confirmUnknownSend").length, sends: native.calls.filter(call => call.name === "send").length };
+    })} />
+    <Button label="Review delayed send admission" onPress={() => run(async () => {
+      native.deferSendCommand = true; native.sendOutcome = "Unknown";
+      const sending = conversation.send(target(), "one original message", [], null);
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const commandId = native.lastSendCommandId;
+      native.confirmedMessage = true; native.resolveDeferredSendCommand(); store.tick();
+      const reviewed = await conversation.reviewSend(target(), `command:${commandId}`);
+      const reviewedAgain = await conversation.reviewSend(target(), `command:${commandId}`);
+      const confirm = native.calls.find(call => call.name === "confirmUnknownSend");
+      native.confirmedMessage = false; store.tick();
+      const original = await sending;
+      return { commandId, reviewId: reviewed.id, commandIdOnReceipt: reviewed.commandId, confirmationId: confirm?.body.id, review: reviewed.outcome, again: reviewedAgain.outcome, sameRuntimeId: reviewedAgain.id === reviewed.id, original: original.outcome, sends: native.calls.filter(call => call.name === "send").length };
     })} />
     <Button label="Restored receipt review" onPress={() => run(async () => {
       native.confirmedMessage = true;
