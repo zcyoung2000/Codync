@@ -85,6 +85,10 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
         <Switch label="Fast mode" checked={draft().fastMode === true} onChange={value => change("fastMode", value)} />
         <If when={draft().fastModeIssue}><Text class="text-xs text-muted-foreground">{string(draft().fastModeIssue)}</Text></If>
         <Select label="并行线程" value={draft().maxThreads === null ? "unlimited" : String(draft().maxThreads ?? 1)} items={[1, 2, 3, 4, 5, 6].map(value => ({ value: String(value), title: String(value) })).concat([{ value: "unlimited", title: "不限制" }])} onChange={value => change("maxThreads", value === "unlimited" ? null : Number(value))} />
+        <If when={typeof props.bot?.slowNearLimit === "boolean"}>
+          <Switch label="接近用量上限时放慢" checked={(draft().slowNearLimit ?? props.bot?.slowNearLimit) === true} onChange={value => change("slowNearLimit", value)} />
+          <Text class="text-xs text-muted-foreground">Agent 用量超过 75% 时一次只运行一个 thread；关闭后按并行线程设置运行。</Text>
+        </If>
         <Select label="Git worktree" value={string(draft().worktreeMode, "sideBySide")} items={[{ value: "off", title: "不使用" }, { value: "sideBySide", title: "并行时使用" }, { value: "always", title: "始终使用" }]} onChange={value => change("worktreeMode", value)} />
         <Card title="Connectors"><Each of={array(object(plugins.value()).items)}>{plugin => <Checkbox label={string(object(plugin()).name)} checked={array(draft().connectors).includes(object(plugin()).id ?? null)} onChange={checked => change("connectors", checked ? [...array(draft().connectors), object(plugin()).id ?? null] : array(draft().connectors).filter(id => id !== object(plugin()).id))} />}</Each></Card>
         <Card title="Skills"><Each of={array(object(skills.value()).items)}>{skill => <Checkbox label={string(object(skill()).name)} checked={array(draft().skills).includes(object(skill()).id ?? null)} onChange={checked => change("skills", checked ? [...array(draft().skills), object(skill()).id ?? null] : array(draft().skills).filter(id => id !== object(skill()).id))} />}</Each></Card>

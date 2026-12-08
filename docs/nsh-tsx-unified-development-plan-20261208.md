@@ -159,11 +159,11 @@
 | U0b 全文件/路由映射 | 进行中，未宣称 inventory 已验收 | 按后续节点关联原文件核对；尚未完成项保留 checkbox |
 | U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
 | U4a 分组投影候选 | 依赖阻断，未实施 | 等 native owner 对当前基线交冻结契约/manifest；不使用 `bbac8b4` 候选父基线强套补丁 |
-| U2a Bot 用量保护设置 | 已定位、待实现 | 官方 `BotEditorView.tsx` 的 Slow down near usage limit；TSX 已有 `slowNearLimit` 白名单与 native bool 投影/写入支持，但没有对应设置控件。仅在已保存 Bot 的当前投影有 bool 时接既有 updateBot；不新增协议、不运行 UI/Host/旧测试 |
+| U2a Bot 用量保护设置 | 已接线待验收 | `BotEditor.tsx` 对已保存且当前投影 `slowNearLimit` 为 boolean 的 Bot 显示原版开关与说明；复用 draft 与既有 `updateBot` 提交，未新增 native 协议。类型/构建/Host/UI/截图和既有测试均未运行；真实保存行为待合法验收 |
 
 ## 当前下一步顺序
 
-1. U0a 已收束当前状态冲突；U0b 随节点继续核全量官方文件，未审项目不宣称完成。下一项执行上表 U2a，在已核实合同内补官方设置入口。
+1. U0a 已收束当前状态冲突；U0b 随节点继续核全量官方文件，未审项目不宣称完成。U2a 源码入口已接线，需在合法验证条件改变后验收。
 2. U4：等待/接收 native owner 的精确 Threads grouping/sorting projection contract；按 U4a 核字段来源、缺省/removed/live 语义、Session host-name 更新、截断/排序稳定性和准确基线，再决定最小安全分组适配。当前创建时间/状态排序与 Host 顺序平局规则已有 TSX；不实现依赖缺字段的 folder/last-active/computer parity。
 3. 在不触发熔断目标且不依赖未冻结契约的前提下，从 U2/U3/U6 选择一个有官方行为证据的独立基础 gap；如果均被 native/验收门槛阻断，推进 U0/U10 可支持的静态和矩阵修正，不制造功能。
 4. 仅在协调者提供新且非等价的验收条件后，逐阶段重评 U1…U11 的运行验证；不是本计划的默认立即动作。
