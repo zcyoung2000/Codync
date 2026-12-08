@@ -1,0 +1,8 @@
+{
+  "name": "Codync Draft Storage Read Guard Fixture",
+  "id": "dev.codync.nsh.draft-storage-fixture",
+  "version": "0.1.0",
+  "nsh": "=0.8.0",
+  "entry": "App.tsx",
+  "dependencies": {}
+}
