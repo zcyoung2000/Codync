@@ -307,10 +307,15 @@ fn main_history_sse_changes_reach_the_journal_after_their_rows_leave_the_poll_wi
     updated["rev"] = 8.into();
     updated["data"]["text"] = "updated outside poll".into();
     crate::apply_event(&state, &json!({"type":"entry","entry":updated}));
-    crate::apply_event(&state, &json!({"type":"entry","entry":entry("entry-1",1)}));
+    let mut stale_update = entry("entry-1", 1);
+    stale_update["rev"] = 7.into();
+    crate::apply_event(&state, &json!({"type":"entry","entry":stale_update}));
     crate::apply_event(&state, &json!({"type":"entry","entry":{
         "id":"entry-2","botId":"owner","seq":2,"rev":9,"kind":"user","data":{"removed":true}
     }}));
+    let mut stale_restore = entry("entry-2", 2);
+    stale_restore["rev"] = 8.into();
+    crate::apply_event(&state, &json!({"type":"entry","entry":stale_restore}));
     crate::apply_event(&state, &json!({"type":"entry","entry":entry("entry-2",2)}));
     let snapshot = state.lock().unwrap();
     let projected = super::super::projection::project(&session.0.shared, Some(&snapshot));

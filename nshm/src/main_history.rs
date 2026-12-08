@@ -44,6 +44,9 @@ impl UpdateJournal {
             } else {
                 Some(json!({"botId":bot_id,"kind":"invalidate"}))
             }
+        } else if matches!(entry["kind"].as_str(), Some("user" | "agent" | "permission" | "notice")) {
+            Some(json!({"botId":bot_id,"kind":"remove","id":id,"seq":seq,
+                "rev":entry["rev"].as_i64().filter(|rev| *rev >= 0)}))
         } else {
             None
         };
@@ -85,17 +88,24 @@ impl UpdateJournal {
 }
 
 pub(super) fn stale_main_entry(snapshot: &Snapshot, entry: &Value) -> bool {
-    snapshot.selected_bot.as_deref() == entry["botId"].as_str()
-        && entry["rev"].as_i64().is_some_and(|incoming| {
-            let removed_revision = entry["id"].as_str()
-                .and_then(|id| snapshot.main_history.removed_revisions.get(id));
-            removed_revision.is_some_and(|revision| *revision > incoming)
-                || snapshot.messages.iter().chain(&snapshot.trace_messages).any(|held| {
-                Some(held.id.as_str()) == entry["id"].as_str()
-                    && Some(held.bot_id.as_str()) == entry["botId"].as_str()
-                    && held.rev.is_some_and(|revision| revision > incoming)
-            })
-        })
+    if snapshot.selected_bot.as_deref() != entry["botId"].as_str() {
+        return false;
+    }
+    let incoming = entry["rev"].as_i64();
+    let removed_revision = entry["id"].as_str()
+        .and_then(|id| snapshot.main_history.removed_revisions.get(id));
+    let was_removed = entry["id"].as_str().is_some_and(|id| snapshot.main_history.removed(id));
+    if was_removed && removed_revision.is_none() {
+        return true;
+    }
+    if removed_revision.is_some_and(|revision| incoming.is_none_or(|incoming| *revision > incoming)) {
+        return true;
+    }
+    snapshot.messages.iter().chain(&snapshot.trace_messages).any(|held| {
+        Some(held.id.as_str()) == entry["id"].as_str()
+            && Some(held.bot_id.as_str()) == entry["botId"].as_str()
+            && held.rev.is_some_and(|revision| incoming.is_none_or(|incoming| revision > incoming))
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
