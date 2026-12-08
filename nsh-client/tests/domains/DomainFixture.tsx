@@ -11,6 +11,8 @@ function DomainFixture() {
   const page = signal("routines");
   const request = signal<JsonObject>({});
   const notice = signal("");
+  let failScheduleLoad = false;
+  let recoveredSchedule = false;
   let workflowGraph: JsonObject = { nodes: [{ id: "prompt-a", kind: "prompt", at: { x: 48, y: 48 }, locked: false, fields: { title: "Prompt", text: "Original prompt" } }], edges: [], strokes: [] };
   let workflowRevision = 7;
   const workflow = () => ({ id: "workflow-a", title: "Review", source: "graph", graph: workflowGraph, revision: workflowRevision, enabled: true });
@@ -19,7 +21,12 @@ function DomainFixture() {
     notify: notice.set,
     async read(method, body): Promise<Json> {
       if (method === "routineSchedule") {
-        const draft = body.draft ? object(body.draft) : { kind: "cron", calendarStyle: "daily", hour: 9, minute: 0, zone: "UTC", original: [] };
+        if (!body.draft && failScheduleLoad) {
+          failScheduleLoad = false;
+          recoveredSchedule = true;
+          throw new Error("fixture：首次排程读取失败");
+        }
+        const draft = body.draft ? object(body.draft) : { kind: "cron", calendarStyle: "daily", hour: recoveredSchedule ? 17 : 9, minute: 0, zone: "UTC", original: [] };
         return { draft, triggers: [{ type: "cron", expression: `${Number(draft.minute)} ${Number(draft.hour)} * * *`, timeZone: string(draft.zone) }], summary: "隔离 fixture 排程预览" };
       }
       if (method === "routines") return { routines: [], runs: [], followUps: [{ id: "follow-up", botId: "fixture-bot", at: Date.now() - 1, note: "检查构建" }] };
@@ -40,6 +47,7 @@ function DomainFixture() {
     },
   };
   return <View class="flex-1 bg-background">
+    <Button label="模拟下次排程加载失败" onPress={() => { failScheduleLoad = true; }} />
     <View class="flex-row gap-2 p-2"><Text class="text-xs text-muted-foreground">隔离领域页面 · 无 Host 网络</Text><Each of={["routines", "workflows", "extensions", "usage"]}>{name => <Button label={`展示 ${name()}`} onPress={() => page.set(name())} />}</Each></View>
     <If when={page() === "routines"}><RoutinesPage client={client} /></If>
     <If when={page() === "extensions"}><ExtensionsPage client={client} /></If>

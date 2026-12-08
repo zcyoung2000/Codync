@@ -88,26 +88,33 @@ function RoutineEditor(props: { client: FeatureClient; routine: JsonObject; onCl
   const preview = signal<JsonObject>({});
   const scheduleError = signal("");
   const loaded = signal(false);
+  const loading = signal(false);
   const validTimeout = () => /^\d+$/.test(timeout()) && Number(timeout()) >= 1 && Number(timeout()) <= 86400;
   const mutation = createMutation(props.client);
   let generation = 0;
   let disposed = false;
   const validate = async () => {
+    if (disposed || !loaded() || mutation.blocked() || botId !== props.client.botId()) return;
     const draft = schedule();
     const ticket = ++generation;
     checked.set("");
+    scheduleError.set("");
     try {
       const result = object(await props.client.read("routineSchedule", { draft }));
-      if (disposed || ticket !== generation || botId !== props.client.botId()) return;
+      if (disposed || ticket !== generation || draft !== schedule() || botId !== props.client.botId()) return;
       preview.set(result); scheduleError.set(""); checked.set(JSON.stringify(draft));
-    } catch (failure) { if (!disposed && ticket === generation) scheduleError.set(String(failure)); }
+    } catch (failure) { if (!disposed && ticket === generation && draft === schedule() && botId === props.client.botId()) scheduleError.set(String(failure)); }
   };
   const hydrate = async () => {
+    if (disposed || loaded() || loading() || botId !== props.client.botId()) return;
+    const ticket = ++generation;
+    loading.set(true); scheduleError.set(""); checked.set("");
     try {
       const result = object(await props.client.read("routineSchedule", { triggers: props.routine.triggers ?? [], timeZone: string(schedule().zone) }));
-      if (disposed || botId !== props.client.botId()) return;
+      if (disposed || ticket !== generation || botId !== props.client.botId()) return;
       schedule.set({ ...initialSchedule(), ...object(result.draft) }); loaded.set(true);
-    } catch (failure) { if (!disposed) scheduleError.set(String(failure)); }
+    } catch (failure) { if (!disposed && ticket === generation && botId === props.client.botId()) scheduleError.set(String(failure)); }
+    finally { if (!disposed && ticket === generation) loading.set(false); }
   };
   void hydrate();
   effect(() => {
@@ -117,20 +124,27 @@ function RoutineEditor(props: { client: FeatureClient; routine: JsonObject; onCl
     cleanup(() => clearTimeout(timer));
   });
   cleanup(() => { disposed = true; generation++; });
-  const update = (change: JsonObject) => schedule.update(value => ({ ...value, ...change }));
+  const update = (change: JsonObject) => {
+    if (!loaded() || mutation.blocked() || botId !== props.client.botId()) return;
+    checked.set(""); scheduleError.set("");
+    schedule.update(value => ({ ...value, ...change }));
+  };
+  const canSave = () => !disposed && loaded() && !mutation.blocked() && !scheduleError() && botId === props.client.botId()
+    && checked() === JSON.stringify(schedule()) && validTimeout() && !!name().trim() && !!instruction().trim();
   const save = async () => {
-    if (botId !== props.client.botId() || checked() !== JSON.stringify(schedule()) || !validTimeout() || !name().trim() || !instruction().trim()) return;
+    if (!canSave()) return;
     const result = await mutation.run("saveRoutine", { botId, ...(props.routine.id ? { id: props.routine.id } : {}), name: name().trim(), instruction: instruction(), triggers: array(preview().triggers), timeoutSeconds: Number(timeout()), folder: folder() || null }, "保存 Routine");
     if (result?.outcome === "succeeded" && botId === props.client.botId()) props.onSaved();
   };
   keymap.bind("mod+s", () => { void save(); });
   return <Dialog title={props.routine.id ? "编辑 Routine" : "新建 Routine"} open onOpenChange={open => { if (!open) props.onClose(); }} footer={<>
     <Button label="取消" onPress={props.onClose} /><Button label={mutation.pending() ? "正在保存…" : "保存"} variant="primary"
-      disabled={mutation.blocked() || !loaded() || checked() !== JSON.stringify(schedule()) || !validTimeout() || !name().trim() || !instruction().trim() || botId !== props.client.botId()} onPress={() => void save()} />
+      disabled={!canSave()} onPress={() => void save()} />
   </>}>
     <Scroll class="max-h-[560px]" contentClass="gap-4">
       <Field label="名称" value={name()} onChange={name.set} />
       <Field label="任务指令" value={instruction()} onChange={instruction.set} multiline />
+      <If when={loaded()} else={<Text role="summary" class="text-sm text-muted-foreground">{loading() ? "正在加载原排程…" : "排程尚未加载，请重试读取。"}</Text>}>
       <Select label="触发方式" value={string(schedule().kind)} onChange={kind => update({ kind: kind ?? "cron" })}
         items={[{ value: "cron", title: "时间排程" }, { value: "interval", title: "固定间隔" }, { value: "once", title: "一次性" }, { value: "webhook", title: "Webhook" }, ...(array(props.routine.triggers).length ? [{ value: "keep", title: "保留 Bot 原排程" }] : [])]} />
       <If when={schedule().kind === "interval"}><View class="flex-row gap-3"><Field label="每隔" value={string(schedule().amount)} onChange={amount => update({ amount })} /><Select label="间隔单位" value={String(number(schedule().unit))} onChange={unit => update({ unit: Number(unit) })} items={[{ value: "1", title: "秒" }, { value: "60", title: "分钟" }, { value: "3600", title: "小时" }, { value: "86400", title: "天" }]} /></View></If>
@@ -146,11 +160,13 @@ function RoutineEditor(props: { client: FeatureClient; routine: JsonObject; onCl
         <If when={schedule().calendarStyle !== "custom" && schedule().calendarStyle !== "minutes"}><View class="flex-row gap-3"><If when={schedule().calendarStyle !== "hourly"}><Field label="小时" value={String(number(schedule().hour))} onChange={hour => update({ hour: Number(hour) })} /></If><Field label="分钟" value={String(number(schedule().minute))} onChange={minute => update({ minute: Number(minute) })} /></View></If>
         <Field label="时区" value={string(schedule().zone)} onChange={zone => update({ zone })} />
       </If>
-      <Text class="text-sm text-muted-foreground">{string(preview().summary) || (schedule().kind === "webhook" ? "保存后生成 Webhook。" : "正在由 Host 校验排程…")}</Text>
-      <If when={preview().warning}><Text class="text-sm text-destructive">{string(preview().warning)}</Text></If>
+      <Text class="text-sm text-muted-foreground">{checked() === JSON.stringify(schedule()) ? string(preview().summary) || (schedule().kind === "webhook" ? "保存后生成 Webhook。" : "排程已校验。") : scheduleError() ? "排程校验失败。" : "正在由 Host 校验排程…"}</Text>
+      <If when={checked() === JSON.stringify(schedule()) && preview().warning}><Text class="text-sm text-destructive">{string(preview().warning)}</Text></If>
+      </If>
       <Field label="超时（秒）" value={timeout()} onChange={timeout.set} description="1 秒至 24 小时" error={validTimeout() ? undefined : "请输入 1 到 86400 的整数。"} />
       <Field label="工作目录" value={folder()} onChange={folder.set} placeholder="使用 Bot 的工作目录" />
-      <If when={scheduleError() || mutation.error()}><Text role="alert" class="text-sm text-destructive">{scheduleError() || mutation.error()}</Text><Button label="重新校验排程" onPress={() => void validate()} /></If>
+      <If when={scheduleError()}><Text role="alert" class="text-sm text-destructive">{scheduleError()}</Text><Button label={loaded() ? "重新校验排程" : "重试加载排程"} disabled={loading() || mutation.blocked() || botId !== props.client.botId()} onPress={() => { if (loaded()) void validate(); else void hydrate(); }} /></If>
+      <If when={mutation.error()}><Text role="alert" class="text-sm text-destructive">{mutation.error()}</Text></If>
     </Scroll>
   </Dialog>;
 }

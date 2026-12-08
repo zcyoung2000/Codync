@@ -47,6 +47,25 @@ test("Routine editor submits previewed triggers and a numeric bounded timeout", 
   expect("schedule" in request.body).toBe(false);
 }, 30_000);
 
+test("Routine initial-load retry recovers the Host schedule and retains entered text", async () => {
+  const app = await open("./DomainFixture.tsx", { width: 1200, height: 800, platform: "macos" });
+  await app.press("label:模拟下次排程加载失败");
+  await app.press("label:新建 Routine…");
+  await app.waitFor("text:Error: fixture：首次排程读取失败");
+  await app.type("label:名称", "Recovered routine");
+  await app.type("label:任务指令", "Retain these instructions");
+  expect(app.texts()).not.toContain("触发方式");
+  expect(app.texts()).toContain("request:{}");
+  await app.press("label:重试加载排程");
+  await app.waitFor("text:隔离 fixture 排程预览");
+  await app.press("label:保存");
+  await app.waitFor("text:隔离 fixture：保存 Routine");
+  const request = JSON.parse(app.texts().find(text => text.startsWith("request:"))!.slice(8));
+  expect(request.body.name).toBe("Recovered routine");
+  expect(request.body.instruction).toBe("Retain these instructions");
+  expect(request.body.triggers).toEqual([{ type: "cron", expression: "0 17 * * *", timeZone: "UTC" }]);
+}, 30_000);
+
 test("Extensions tabs open the custom connector form and preserve its official payload", async () => {
   const app = await open("./DomainFixture.tsx", { width: 1200, height: 800, platform: "macos" });
   await app.press("label:展示 extensions");
