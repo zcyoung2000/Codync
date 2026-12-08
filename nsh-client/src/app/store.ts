@@ -3,6 +3,7 @@ import { array, object, string, type FeatureClient, type FeatureIdentity, type J
 import { acceptedThreadModel, botScoped, mutationScope, mutationTarget, readContext, sameValue } from "./protocol";
 import { ChatSession } from "../features/chat/session";
 import { canonicalConnectorEdit, connectorOauthValue } from "../features/extensions/source";
+import { createThreadNavigation } from "./thread-navigation";
 
 export interface NativeSession {
   poll(): unknown;
@@ -117,6 +118,7 @@ export function createStore(native: NativeSession) {
     if (result.ok !== true) throw new Error(string(object(result.error).message, "请求未提交。"));
     return { ...result, requestId: ticket.id };
   };
+  const threadNavigation = createThreadNavigation(command);
   const mutate = async (method: string, body: JsonObject, label: string): Promise<MutationResult> => {
     tick();
     const scope = mutationScope(method, body);
@@ -291,15 +293,18 @@ export function createStore(native: NativeSession) {
     finally { connectionAction.set(null); }
   };
   const selectBot = async (selected: string) => {
-    if (!selected || selectionAction() !== null || selected === botId()) return;
+    if (!selected || selectionAction() !== null || threadNavigation.state()?.pending || selected === botId()) return;
     selectionAction.set(selected);
     try { await command("select", { botId: selected }); }
     catch (error) { notify(String(error)); }
     finally { selectionAction.set(null); }
   };
+  const openThread = (target: { botId: string; taskId: string; threadId: string }) => selectionAction() === null ? threadNavigation.open(target) : Promise.resolve(false);
+  const retryThreadOpen = () => selectionAction() === null ? threadNavigation.retry() : Promise.resolve(false);
   return {
     state: () => state(), snapshot, bots, bot, botId, generation, identity, online, notice: () => notice(), notify, fault: () => fault(), connectionAction: () => connectionAction(), selectionAction: () => selectionAction(), mutationReceipts: () => mutationReceipts(),
     feature, command, submit, complete, acknowledge, wait, tick, close, page, chatSession, startThread,
+    openThread, retryThreadOpen, threadOpenState: threadNavigation.state,
     preparedChat: typeof native.uploadChunk === "function", uploadChunk,
     connect: () => runConnectionAction("connect"),
     refresh: () => runConnectionAction("refresh"),

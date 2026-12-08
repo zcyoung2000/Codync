@@ -46,8 +46,8 @@ export function ThreadActions(props: { store: AppStore; botId: string; task: Jso
   return <>
     <Menu label={`工作操作 ${string(props.task.title)}`} icon="more" items={[
       { label: "重命名…", disabled: !current() || mutation.blocked(), onSelect: () => { title.set(string(props.task.title)); editing.set(true); } },
-      { label: "打开线程", disabled: !current() || !props.store.online() || !string(props.task.thread), onSelect: () => {
-        void props.store.command("loadThread", { botId: props.botId, taskId: props.task.id ?? null, threadId: props.task.thread ?? null }).catch(error => props.store.notify(String(error)));
+      { label: "打开线程", disabled: !current() || !props.store.online() || !!props.store.threadOpenState()?.pending || !string(props.task.thread), onSelect: () => {
+        void props.store.openThread({ botId: props.botId, taskId: string(props.task.id), threadId: string(props.task.thread) });
       } },
       { label: "线程模型与选项…", disabled: !selectedThreadModel(props.store, props.botId, string(props.task.id)), onSelect: () => modelEditing.set(true) },
       { label: "删除工作…", disabled: !current() || mutation.blocked(), onSelect: () => void remove() },

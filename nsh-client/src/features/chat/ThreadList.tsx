@@ -12,6 +12,7 @@ export function ThreadList(props: {
   bots: JsonObject[];
   older: JsonObject[];
   query: string;
+  opening?: boolean;
   selected?: { botId: string; taskId: string };
   onOpen: (row: ThreadRow) => void;
   actions?: (row: ThreadRow) => JSX.Element;
@@ -48,7 +49,7 @@ export function ThreadList(props: {
         <Each of={item().row ? [item().row!] : []} key={row => row.key}>{row => <View class="gap-1 px-2 py-1.5" testID={`thread-row-${string(row().owner.id)}-${string(row().task.id)}`}>
           <View class="flex-row items-center"><BaseButton accessibilityLabel={string(row().task.title, "未命名工作")}
             class="min-h-8 min-w-0 flex-1 flex-row items-center rounded-md px-3 py-1.5 hover:bg-muted active:bg-accent selected:bg-accent disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-ring"
-            testID={`thread-open-${string(row().owner.id)}-${string(row().task.id)}`} disabled={!string(row().task.thread)}
+            testID={`thread-open-${string(row().owner.id)}-${string(row().task.id)}`} disabled={!string(row().task.thread) || props.opening === true}
             selected={props.selected?.botId === row().owner.id && props.selected?.taskId === row().task.id} onPress={() => { if (string(row().task.thread)) props.onOpen(row()); }}>
             <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{string(row().task.title, "未命名工作")}</Text>
           </BaseButton><View class="shrink-0">{props.actions?.(row())}</View></View>

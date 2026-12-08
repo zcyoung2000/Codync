@@ -230,7 +230,7 @@ export function createConversation(store: AppStore): Conversation {
       if (wanted.threadId) throw new Error("当前线程不能直接重新读取；可切回主聊天后重新打开此线程。");
       await store.command("select", { botId: wanted.botId });
     },
-    async selectThread(wanted, thread) { check(wanted); if (thread) { if (thread.botId !== wanted.botId) throw new Error("线程所属 Bot 不匹配。"); await store.command("loadThread", { botId: thread.botId, taskId: thread.taskId, threadId: thread.threadId }); } else await store.command("select", { botId: wanted.botId }); },
+    async selectThread(wanted, thread) { check(wanted); if (thread) { if (thread.botId !== wanted.botId) throw new Error("线程所属 Bot 不匹配。"); await store.openThread({ botId: thread.botId, taskId: thread.taskId, threadId: thread.threadId }); } else await store.command("select", { botId: wanted.botId }); },
     async createThreadFromEntry(wanted, entry, expectedQuote, expectedRev, instruction) {
       try { check(wanted); } catch (error) { return { id: "", outcome: "notSent", message: String(error) }; }
       if (wanted.threadId) return { id: "", outcome: "notSent", message: "工作线程内不能再创建嵌套线程。" };
