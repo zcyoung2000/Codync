@@ -3,36 +3,68 @@ import { setColorScheme, signal, Storage } from "nsh";
 type Preferences = { appearance: "system" | "light" | "dark"; language: "zh" | "en"; textSize: "standard" | "large"; groupBots: boolean; notifyReplies: boolean; activityWindow: boolean };
 const defaults: Preferences = { appearance: "system", language: "zh", textSize: "standard", groupBots: true, notifyReplies: false, activityWindow: false };
 
-export function createPreferences() {
+export type PreferencesStorage = Pick<typeof Storage, "getItem" | "setItem">;
+
+function restorePreferences(saved: string | null): Preferences {
+  if (saved === null) return { ...defaults };
+  const parsed: unknown = JSON.parse(saved);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("偏好数据格式无效。");
+  const row = parsed as Record<string, unknown>;
+  const allowed: Record<keyof Preferences, readonly unknown[]> = {
+    appearance: ["system", "light", "dark"], language: ["zh", "en"], textSize: ["standard", "large"],
+    groupBots: [true, false], notifyReplies: [true, false], activityWindow: [true, false],
+  };
+  const restored: Record<string, unknown> = {};
+  for (const key of Object.keys(defaults) as (keyof Preferences)[]) {
+    if (row[key] === undefined) continue;
+    if (!allowed[key].includes(row[key])) throw new Error("已保存偏好的字段无效。");
+    restored[key] = row[key];
+  }
+  return { ...defaults, ...restored };
+}
+
+export function createPreferences(storage: PreferencesStorage = Storage, appearance: typeof setColorScheme = setColorScheme) {
   const value = signal<Preferences>(defaults);
   const error = signal("");
   let revision = 0;
   let alive = true;
-  const initial = revision;
-  void Storage.getItem("codync.preferences.v1").then(saved => {
-    if (!alive || revision !== initial || !saved) return;
-    try {
-      const parsed = JSON.parse(saved);
-      const next: Preferences = {
-        appearance: ["system", "light", "dark"].includes(parsed.appearance) ? parsed.appearance : defaults.appearance,
-        language: parsed.language === "en" ? "en" : "zh",
-        textSize: parsed.textSize === "large" ? "large" : "standard",
-        groupBots: typeof parsed.groupBots === "boolean" ? parsed.groupBots : true,
-        notifyReplies: parsed.notifyReplies === true,
-        activityWindow: parsed.activityWindow === true,
-      };
-      value.set(next); setColorScheme(next.appearance);
-    } catch { error.set("本机偏好无法读取，已使用默认设置。"); }
-  }).catch(() => { if (alive) error.set("本机偏好读取失败。"); });
+  let restored = false;
+  let readFailed = false;
+  let pending: Partial<Preferences> = {};
   let writing = Promise.resolve();
+  const save = (next: Preferences, capturedRevision: number) => {
+    writing = writing.then(async () => {
+      if (!alive) return;
+      await storage.setItem("codync.preferences.v1", JSON.stringify(next));
+      if (alive && capturedRevision === revision) error.set("");
+    }).catch(() => { if (alive) error.set("偏好保存结果未确认；更改保留在本窗口，没有自动重试。"); });
+  };
+  void storage.getItem("codync.preferences.v1").then(saved => {
+    if (!alive) return;
+    const original = restorePreferences(saved);
+    const next = { ...original, ...pending };
+    value.set(next); appearance(next.appearance);
+    restored = true;
+    if (Object.keys(pending).length) { error.set("本机偏好正在保存；结果尚未确认。"); save(next, revision); }
+    else error.set("");
+    pending = {};
+  }).catch(() => {
+    if (!alive) return;
+    readFailed = true;
+    error.set("本机偏好无法读取，已暂停保存以保留原记录；更改仅保留在本窗口。解决存储问题后重新打开应用。");
+  });
   const update = (patch: Partial<Preferences>) => {
+    if (!alive) return;
     revision++;
     const next = { ...value(), ...patch };
-    value.set(next); setColorScheme(next.appearance);
-    writing = writing.then(async () => {
-      await Storage.setItem("codync.preferences.v1", JSON.stringify(next));
-      if (alive) error.set("");
-    }).catch(() => { if (alive) error.set("偏好尚未保存到本机。"); });
+    value.set(next); appearance(next.appearance);
+    if (!restored) {
+      pending = { ...pending, ...patch };
+      if (!readFailed) error.set("本机偏好仍在读取；当前更改尚未保存。");
+      return;
+    }
+    error.set("本机偏好正在保存；结果尚未确认。");
+    save(next, revision);
   };
   return { value: () => value(), error: () => error(), update, close: () => { alive = false; } };
 }
