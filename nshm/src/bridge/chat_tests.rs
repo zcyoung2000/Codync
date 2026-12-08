@@ -74,6 +74,29 @@ fn projection_preserves_official_entry_revision_and_explicit_thread_permissions(
 }
 
 #[test]
+fn roster_projection_exposes_only_a_typed_read_only_host_lead_flag() {
+    let session = Session::new().unwrap();
+    let (_dir, _commands, state) = attach(&session, "http://127.0.0.1:1".into());
+    for (lead, expected) in [
+        (Some(json!(true)), json!(true)),
+        (Some(json!(false)), json!(false)),
+        (Some(json!("true")), Value::Null),
+        (None, Value::Null),
+    ] {
+        let mut snapshot = state.lock().unwrap().clone();
+        if let Some(lead) = lead {
+            snapshot.bots[0].config["lead"] = lead;
+        } else {
+            snapshot.bots[0].config.as_object_mut().unwrap().remove("lead");
+        }
+        let value = projection::project(&session.0.shared, Some(&snapshot));
+        assert_eq!(value["snapshot"]["bots"][0]["lead"], expected);
+        assert!(value["snapshot"]["bots"][0]["config"].get("lead").is_none());
+    }
+    session.close();
+}
+
+#[test]
 fn native_thread_send_requires_true_talk_and_never_assumes_missing_permission() {
     let session = Session::new().unwrap();
     let (_dir, commands, state) = attach(&session, "http://127.0.0.1:1".into());

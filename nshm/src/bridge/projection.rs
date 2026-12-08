@@ -135,7 +135,8 @@ pub(super) fn project(shared: &Shared, snapshot: Option<&Snapshot>) -> Value {
     if let Some(snapshot) = snapshot {
         let projected_messages = messages(&snapshot.messages);
         let bots: Vec<_> = snapshot.bots.iter().take(200).map(|bot| {
-            bounded(json!({"id":bot.id,"name":bot.name,"backend":bot.backend,"status":bot.status,
+            bounded(json!({"id":bot.id,"lead":bot.config.get("lead").and_then(Value::as_bool),
+                "name":bot.name,"backend":bot.backend,"status":bot.status,
                 "activity":bot.activity,"unread":bot.unread,"config":public_config(&bot.config)}),16*1024,
                 json!({"id":bot.id,"name":bot.name.chars().take(200).collect::<String>(),"truncated":true}))
         }).collect();
