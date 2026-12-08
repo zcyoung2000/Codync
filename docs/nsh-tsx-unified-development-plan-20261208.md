@@ -80,8 +80,8 @@
   1. **U4a.1（完成）**：只读核对官方排序/分组与当前 TSX 类型/偏好；产出本节矩阵，不改 TSX/native 代码。
   2. **U4a.2（已冻结，运行未验收）**：批准 parent 上的 `61c54266288e627c21ce5dddf406864b3cf25773` 仅三个约定文件；无 schema/命令/Runtime/Snapshot/native 导出/TSX 改动。每 Bot 16 KiB、work 最多 200、poll 2 MiB 与截断逻辑未改。3 项纯投影测试源码执行 0。
   3. **U4a.3（静态审入完成并推送）**：实核 parent、三路径 SHA256、基线至集成 `214cfd46559779ad0f8ac551ef65bd443ef391b6` 的 native 路径无差异；精确 cherry-pick 为 `f488f167a5bdacbba05df39e2b8409e8385907cc`，无整分支 merge。主会话已澄清本阶段没有独立 HANDOFF/manifest/patch 文件，三项 blob SHA 即 manifest；无格式信息的 patch SHA 不列作可复现证据。
-  4. **U4a.4（静态接线待验收）**：typed metadata、folder/bot/computer/none 分组、独立活动排序开关、旧偏好兼容、Session/generation 绑定的 hello.name 读取与显式刷新、partial 提示已接线。旧 `threadOrder=status/created` 保留为状态排序开关，新 `threadActive=false` 默认保留旧时间序；两者可组合。5 项模型及 2 项偏好测试源码未运行，既有 UI 选择器随文案更新但未运行。
-  5. **U4a.5（依赖阻断）**：电脑名实时 name-event 与 `computer.name` fallback 不在本次三文件合同内；当前只有单 Session hello.name 的最近成功读取。缺名时不伪造电脑组，显式刷新仅走已存在的 hello read。取得准确 Session 元数据合同后单独评估，不扩大 native owner 权限。
+  4. **U4a.4（静态接线待验收）**：TSX 阶段 `8ac4ab4ad7d0adbd9ac25f6f285f42fdce24a114` 已推送，typed metadata、folder/bot/computer/none 分组、独立活动排序开关、旧偏好兼容、Session/generation 绑定的 hello.name 读取与显式刷新、partial 提示已接线。旧 `threadOrder=status/created` 保留为状态排序开关，新 `threadActive=false` 默认保留旧时间序；两者可组合。新增5项模型及2项偏好用例源码未运行；既有 UI 菜单选择器随文案修订但未运行。
+  5. **U4a.5（依赖阻断）**：电脑名实时 name-event 与 `computer.name` fallback 不在本次三文件合同内；当前只有单 Session `hello.name` 最近成功读取。缺名不造电脑组，显式刷新仅走已有 `hello` read。取得准确 Session 元数据合同后单独评估，不扩大原生层开发范围。
 - **完成门槛**：contract 精确冻结字段来源、缺省/null/removed、worktree pairing、Session name 更新、partial/截断预算和稳定组序；native patch 经获批基线与逐文件哈希审计；TSX mapping 与官方语义逐项对应；合法验证目标、依赖闭包和副作用在执行前审核并获得授权。当前所有 build/check/test/fmt/Host/Remote/UI 均禁止，不以本计划更新重置预算；阶段如无法合法验证须标“静态接线待验收”，不可宣称列表完整或 parity 完成。
 
 ##### U4a.2 已批准的唯一 owner 方案
@@ -149,9 +149,9 @@
 - **完成定义**：clean build 的 TSX/native type 与 bindings 一致；必要的格式/lint/测试、隔离 Host/E2E、真实打包/启动/更新与卸载均有 raw logs；每平台分别验收或明确不支持；安全审计无 secrets。
 - **验证/风险**：不得把历史旧 Rust UI 产物或旧报告算当前 TSX 完成；不得以被熔断统一 check 的换命令运行替代。完整终态前不得宣称“全量迁移完成”。
 
-## Native / TSX 双 owner 执行规约
+## 原生层开发线程 / TSX 集成线程执行规约
 
-1. **Native owner**（当前协调线程 `e5edd147-6819-4388-bfcd-748106e69d6c`）：独占 `nshm/**` 与 `nsh-client/ext/codync-native/**` 的新实现、测试和冻结交付；对新增 list projection 仅交精确字段、缺失/截断语义、时序、预算、错误与 test source。集成者不读写其活动工作树来拷实现，不并发改 owner 目录。
+1. **原生层开发线程**（当前协调线程 `e5edd147-6819-4388-bfcd-748106e69d6c`）：独占 `nshm/**` 与 `nsh-client/ext/codync-native/**` 的新实现、测试和冻结交付；对新增 list projection 仅交精确字段、缺失/截断语义、时序、预算、错误与 test source。集成者不读写其活动工作树来拷实现，不并发改原生层目录。
 2. **TSX integrator**（本工作树 `codync/nsh-tsx`）：维护 app/feature adapter、UI 和独立状态；从 frozen HANDOFF/manifest/contract 核基线 parent、patch hash、变更路径、前后内容哈希、依赖顺序与 final commit。仅在精确适用时 cherry-pick 单一 native commit/阶段，不 merge 整个 owner branch；TSX adapter 另作窄 commit。
 3. **契约交接**：native 初始告知或活动 branch 的半成品不等于冻结接口。字段未冻结时只实现不依赖它的部分，并在本计划记录阻断，不猜 `configureRemote`/projection 字段、不造数据、不把 TSX 实现说成 native capability。
 4. **原生能力及安全**：UI 不可绕过 `FeatureClient/Session` 直接网络或文件 I/O；所有 mutate 等 terminal receipt/evidence，Unknown 不 ACK/重放/解锁；跨身份切换旧 scope 立即失效并保留原 request 回执。
@@ -189,6 +189,27 @@
 
 尚未关闭的 U0b 工作：其它 renderer 文件/路由全量映射；Memory 原版逐状态行为和全部视觉差异未在本次审查。当前无新增 Memory 产品实现授权或 native 依赖变更。
 
+### U0b 增量源码映射：Network 与 Usage（只读对照）
+
+本轮只读核对官方 `renderer/views/settings/NetworkView.tsx`、`NetworkSection.tsx`、`NetworkSheets.tsx`、`renderer/store/network.ts`、`settings/UsageLimits.tsx`、`settings/UsageChooser.tsx`、`renderer/lib/usage-order.ts`、`renderer/store/bot-store.ts`，与 TSX `features/settings/NetworkPage.tsx`、`UsagePage.tsx` 及冻结 feature contract。没有改产品代码或运行验证。
+
+| 官方职责 | TSX/冻结合同对应 | 结果与依赖 |
+| --- | --- | --- |
+| Network 按 managed computer 分节；master/managedStore membership 去重；网络事件刷新投影；提供恢复、成员提升/移除、规则/access/session/cloud assistant 等管理界面 | TSX 当前是单一 FeatureClient 网络列表；合同只列 `networkView/networkCreate/networkJoin/networkInvite/networkLeave` | 基础列表/创建/加入/邀请/离开已接线。多 computer 管理及 recovery/promote/remove/rules/access/session/cloud assistants 无精确动作和可信多 Session roster；不猜 endpoint、不绕原生会话模块，标记 U8 依赖阻断 |
+| 创建/加入提供 connector choice 和 relay URL 校验；回车可提交；一次性邀请可刷新并展示过期；recovery code 仅显示一次，用户确认保存后清除 | TSX 用 Connector ID 文本字段；invite expiry 可显示；创建/加入成功 receipt 后展示 recovery code，用户显式确认清除；没有 relay URL validator、connector choice、Enter 提交、invite refresh 流 | 自由填写 Connector ID 不能宣称官方选择 parity。后续按官方 connector choices/URL validation 对照冻结能力；Unknown/终态回执仍待合法运行验收 |
+| UsageLimits 保留 Host 首次 provider 顺序和已见读数，按 Host services 排序；展示多 login profile、窗口 label/text/percent/reset、过期状态 | TSX 显示 providers/loginProfiles/windows、text/percent/reset、stale/error 与显式 refresh；read failure 保留现值 | 原生 `schema.rs::read_value("usage")` 保留 providers/services 内字段。静态确认 TSX 忽略官方 UsageWindow.label，只读 name/title/id；failedAt 的判断也未遵循“有旧读数且 failedAt 非 null”。转 U8a 窄修复；Provider 图标/动效未审 |
+| UsageChooser 用 Host `services` 列 provider（含暂无读数）；shown 和排序分别写 `setUsageShown/setUsageOrder`；支持拖动、键盘上下移动，并在写入时保留 pending order | TSX 使用 service 清单、Switch 与上/下移按钮调用冻结动作；未实现拖动；service 无 usage 时列表编辑空态需核 | 两个动作已有精确合同和调用点；上/下移是原版交互简化。拖动可作为后续纯 TSX parity 候选，但应先核原版 pointer/键盘行为和允许的窄验证副作用；本轮不实现 |
+
+**节点判断：**Network 高级管理受原生动作/多 Session 阻断；Usage 拖动交互是后续可单独评估的纯 TSX 差异。U0b 全 renderer→route crosswalk 继续进行；此源码映射不等于产品验收。
+
+### U8a — Usage 窗口名称与旧读数状态
+
+- **状态**：进行中；由本轮 U0b 源码对照确认的独立 TSX 字段遗漏，无新增原生依赖。
+- **范围**：按官方 `usage/usage-model.ts::windowTitle` 使用 `UsageWindow.label`（5-hour→Session、Weekly · model→model）；按 `usage-logins.ts::isOutOfDate` 仅在 failedAt 非 null 且 windows 非空时标识旧读数。修订已有 fixture 使用真实 label 字段。
+- **前置**：已读冻结 `usage` global read 合同与 `schema.rs::read_value`；providers/services 保留对应字段；无新 API、凭据、Host/Remote 操作。
+- **完成定义**：默认/命名 login 均显示官方窗口名称，旧读数提示不误报“没有读数”的情况；原始结果与 percent/text 保持；新增回归源码准确覆盖此差异。
+- **验证/风险**：仅静态审查和 diff check；全部 test/build/check/fmt/Host/UI/截图禁令继续有效。回归可写入原有 tests/domains，但执行 0，不换入口；真实 UI 待授权验收。拖动、实时 usage event、resetText/时区格式、provider 图标不在本窄阶段内。
+
 ### 节点状态
 
 | 子节点 | 状态与实际产出 | 证据 / 下一动作 |
@@ -197,18 +218,19 @@
 | U0a 当前集成摘要 | 静态修订完成；原失败日志和历史验收保留 | `nsh-tsx-status.md` 当前表；核 `reads.rs` main/thread 分派、Store scope、Conversation page 消费、lead 投影和 queue action 分派；不产生运行通过结论 |
 | U0b 全文件/路由映射 | 进行中，未宣称 inventory 已验收 | 增量映射已纳入 U4a.1：official `ThreadsPage.tsx`/`shared/work.ts` 对照 TSX `ThreadList.tsx`/`thread-list.ts`/`preferences.ts`；全量 renderer 文件和路由交叉核验仍未完成，保留原 inventory checkbox |
 | U0b Memory 源码职责映射 | 本轮窄范围静态映射完成，全量节点仍进行中 | 见本节五项原文件对应关系；确认官方文件内容为只读，设置写入不等于笔记编辑；无代码扩展、测试或视觉结论 |
+| U0b Network/Usage 源码映射 | 本轮静态对照完成，全量节点仍进行中 | Network 高级管理依赖原生精确动作和多 Session roster；Usage 读写接线与原版交互差异见执行记录；无实现/测试 |
 | U2b 并行线程能力门控 | 本轮实现完成，静态审查后提交 | 官方 BotEditor 仅在 saved.maxThreads 可用时显示；TSX 使用同 ID 的当前 `botConfig()` 字段存在性区分缺省（不支持）与 null（Unlimited），新 Bot/不支持 Host 不显示控件。沿现有 draft/updateBot，无 native 扩展；熔断测试/build/UI 未运行 |
 | U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
-| U4a 分组投影与 TSX 接线 | U4a.3 已推送；U4a.4 静态接线待验收 | 精确三路径审入，独立 TSX 分组/活动排序/偏好兼容及 partial 提示；U4a.5 实时电脑元数据仍阻断，运行验证仍熔断 |
+| U4a 分组投影与 TSX 接线 | U4a.3/4 已推送；静态接线待验收 | native `f488f167a5bdacbba05df39e2b8409e8385907cc`；TSX `8ac4ab4ad7d0adbd9ac25f6f285f42fdce24a114`。新增7项 TSX、3项 native 用例源码未运行；U4a.5 name-event/computer.name fallback 仍阻断 |
 | U2a Bot 用量保护设置 | 已接线待验收；入口提交 `ecd5c96` 已推送 | `BotEditor.tsx` 对已保存且当前投影 `slowNearLimit` 为 boolean 的 Bot 显示原版开关与说明；静态续审将能力门控绑定 `client.botConfig()` 的当前相同 ID，不使用打开编辑器时的旧快照。复用 draft 与既有 `updateBot` 提交，未新增 native 协议。类型/构建/Host/UI/截图和既有测试均未运行；真实保存行为待合法验收 |
 | U4a.1 官方语义/TSX 兼容矩阵 | 静态审查完成；仅计划更新 | 基于当前 HEAD `e16314296b0963203a33c55162493a4f0cae0a82`、official `shared/work.ts` 与 `ThreadsPage.tsx`、owner `CONTRACT-REVIEW` 输入；见 U4a 字段矩阵。未改 TSX/native 实现，未运行验证 |
 | U4a.2 native 分组/排序投影 | 已冻结 `61c5426`，三个新增测试执行 0 | parent 固定 `3fb761ae9193e84c7655ababad3c3cfed531a4d0`；三路径 SHA 实核一致，独立审入 `f488f16`；旧树 18 个脏路径未改动 |
 
 ## 当前下一步顺序
 
-1. U0a 已收束当前状态冲突；U0b 仍按官方 renderer 文件与现有路由逐步交叉核验，已完成的 U4a.1 映射不得重复；全量 inventory 未审部分保留原状态。U2a 源码入口已接线，需在合法验证条件改变后验收。
+1. U0a 已收束当前状态冲突；U0b 仍按官方 renderer 文件与现有路由逐步交叉核验，已完成的 U4a.1/Memory/Network/Usage 映射不得重复；全量 inventory 未审部分保留原状态。U2a 源码入口已接线，需在合法验证条件改变后验收。
 2. U4a.3 审入已推送，U4a.4 静态接线交付；U4a.5 等精确 Session 元数据契约，当前不扩 native；不声称 name-event、真实分组/排序或完整 parity 已验收。
-3. U2b Bot 设置门控和本轮 U4a.3/4 收束后，在 U0b 选择未审过的源文件继续静态映射，不重查 U4a.1/Memory。若发现只依赖受限 native seam 的功能，标明依赖，不提前改实现。
+3. U2b Bot 设置门控和本轮 U4a.3/4 收束后，在 U0b 选择未审过的源文件继续静态映射，不重查 U4a.1/Memory/Network/Usage。若发现只依赖缺失原生接口的功能，标明依赖，不提前改实现。
 4. 仅在协调者提供新且非等价的验收条件后，逐阶段重评 U1…U11 的运行验证；不是本计划的默认立即动作。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。
