@@ -43,6 +43,60 @@ fn global_read_does_not_require_or_inject_selected_bot_and_redacts_credentials()
 }
 
 #[test]
+fn thread_history_uses_the_selected_thread_key_and_returns_a_bound_cursor() {
+    let (address, seen, reply, server) = fixture();
+    let session = Session::new().unwrap();
+    let (_directory, _commands, state) = attach(&session, address);
+    let target = crate::ThreadSelection {
+        bot_id: "owner".into(),
+        task_id: "task".into(),
+        thread_id: "thread".into(),
+    };
+    {
+        let mut snapshot = state.lock().unwrap();
+        snapshot.selected_thread = Some(target.clone());
+        snapshot.bots[0].config["work"] = json!([{"id":"task","thread":"thread","title":"Fixture"}]);
+    }
+    let pending = session
+        .read(
+            "threadHistory".into(),
+            json!({
+                "generation":"0",
+                "botId":"owner",
+                "taskId":"task",
+                "threadId":"thread",
+                "cursor":{"botId":"owner","taskId":"task","threadId":"thread","historyGeneration":"7","beforeSeq":"100"},
+                "limit":2
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        seen.recv_timeout(Duration::from_secs(3)).unwrap(),
+        (
+            "/api/history".into(),
+            json!({"botId":"thread","beforeSeq":100,"limit":2})
+        )
+    );
+    reply
+        .send(json!({"entries":[
+            {"id":"entry-1","botId":"thread","seq":10,"kind":"user","data":{"text":"older one"}},
+            {"id":"entry-2","botId":"thread","seq":20,"kind":"user","data":{"text":"older two"}}
+        ]}))
+        .unwrap();
+    let result = pending.wait().unwrap();
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["scope"]["kind"], "thread");
+    assert_eq!(result["scope"]["threadId"], "thread");
+    assert_eq!(result["value"]["entries"][0]["id"], "entry-1");
+    assert_eq!(result["value"]["nextCursor"]["botId"], "owner");
+    assert_eq!(result["value"]["nextCursor"]["threadId"], "thread");
+    assert_eq!(result["value"]["nextCursor"]["historyGeneration"], "7");
+    assert_eq!(result["value"]["nextCursor"]["beforeSeq"], "10");
+    server.join().unwrap();
+    session.close();
+}
+
+#[test]
 fn global_create_waits_for_actual_host_receipt_while_chat_commands_remain_responsive() {
     let (address, seen, reply, server) = fixture();
     let session = Session::new().unwrap();
@@ -188,6 +242,28 @@ fn validators_reject_raw_routes_extra_fields_side_effect_reads_and_malformed_nes
         assert!(validate_action(method, &body).is_err(), "{method}");
     }
     assert!(validate_action("updateBot",&json!({"id":"owner","sharedMemory":null,"harnessMemory":null,"notify":null,"sharedFolders":{"/project":["node_modules"]},"fallbacks":[{"backend":"codex","model":null,"loginProfile":null,"modelOptions":{}}]})).is_ok());
+}
+
+#[test]
+fn thread_history_requires_the_exact_thread_bound_decimal_cursor_and_page_budget() {
+    let body = json!({
+        "generation":"3",
+        "botId":"owner",
+        "taskId":"task",
+        "threadId":"thread",
+        "cursor":{"botId":"owner","taskId":"task","threadId":"thread","historyGeneration":"7","beforeSeq":"100"},
+        "limit":100
+    });
+    assert!(validate_read("threadHistory", &body).is_ok());
+
+    for invalid in [
+        json!({"generation":"3","botId":"owner","taskId":"task","threadId":"thread","cursor":{"botId":"other","taskId":"task","threadId":"thread","historyGeneration":"7","beforeSeq":"100"},"limit":100}),
+        json!({"generation":"3","botId":"owner","taskId":"task","threadId":"thread","cursor":{"botId":"owner","taskId":"task","threadId":"thread","historyGeneration":"7","beforeSeq":"0"},"limit":100}),
+        json!({"generation":"3","botId":"owner","taskId":"task","threadId":"thread","cursor":{"botId":"owner","taskId":"task","threadId":"thread","historyGeneration":"7","beforeSeq":"100"},"limit":101}),
+        json!({"generation":"3","botId":"owner","taskId":"task","threadId":"thread","cursor":{"botId":"owner","taskId":"task","threadId":"thread","historyGeneration":"7","beforeSeq":"100","other":"x"},"limit":100}),
+    ] {
+        assert!(validate_read("threadHistory", &invalid).is_err());
+    }
 }
 
 #[test]

@@ -389,6 +389,7 @@ pub(super) fn bot_scoped(method: &str, body: &Value) -> bool {
             | "readFile"
             | "readArtifact"
             | "readUpload"
+            | "threadHistory"
             | "routines"
             | "updateBot"
             | "deleteBot"
@@ -426,6 +427,10 @@ pub(super) fn validate_read(method: &str, body: &Value) -> Result<(), String> {
         "workflowRuns" => (&["id", "limit", "before"], &["id"]),
         "workflowRun" => (&["runId"], &["runId"]),
         "olderThreads" => (&["botId", "before"], &[]),
+        "threadHistory" => (
+            &["botId", "taskId", "threadId", "cursor", "limit"],
+            &["botId", "taskId", "threadId", "cursor", "limit"],
+        ),
         "agentAuth" => {
             return Err("agentAuth may resume pending chats; use the tracked action seam".into());
         }
@@ -440,8 +445,55 @@ pub(super) fn validate_read(method: &str, body: &Value) -> Result<(), String> {
             string(body, key)?;
         }
     }
-    for key in ["search", "cursor", "timeZone"] {
+    if method == "threadHistory" {
+        string(body, "taskId")?;
+        string(body, "threadId")?;
+        shape(
+            &body["cursor"],
+            &[
+                "botId",
+                "taskId",
+                "threadId",
+                "historyGeneration",
+                "beforeSeq",
+            ],
+            &[
+                "botId",
+                "taskId",
+                "threadId",
+                "historyGeneration",
+                "beforeSeq",
+            ],
+        )?;
+        for key in ["botId", "taskId", "threadId"] {
+            if string(&body["cursor"], key)? != string(body, key)? {
+                return Err("thread history cursor target mismatch".into());
+            }
+        }
+        for key in ["historyGeneration", "beforeSeq"] {
+            let value = string(&body["cursor"], key)?;
+            if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(format!("{key} must be a decimal string"));
+            }
+            if key == "historyGeneration" {
+                value
+                    .parse::<u64>()
+                    .map_err(|_| "historyGeneration is outside its valid range")?;
+            } else {
+                value
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|number| *number > 0)
+                    .ok_or("beforeSeq is outside its valid range")?;
+            }
+        }
+        integer(&body["limit"], 1, 100)?;
+    }
+    for key in ["search", "timeZone"] {
         optional(body, key, |value| text(value, 4096, true))?;
+    }
+    if method == "marketConnectors" {
+        optional(body, "cursor", |value| text(value, 4096, true))?;
     }
     optional(body, "source", |value| text(value, 512, false))?;
     optional(body, "loginProfile", |value| {

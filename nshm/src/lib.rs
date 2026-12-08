@@ -3685,7 +3685,7 @@ fn upsert_bot(bots: &mut Vec<BotSummary>, bot: BotSummary) {
     }
 }
 
-fn message_from_entry(entry: &Value) -> Option<Message> {
+pub(crate) fn message_from_entry(entry: &Value) -> Option<Message> {
     entry_message(entry, true)
 }
 
