@@ -294,7 +294,9 @@ export function createStore(native: NativeSession) {
     finally { connectionAction.set(null); }
   };
   const selectBot = async (selected: string) => {
-    if (!selected || selectionAction() !== null || threadNavigation.state()?.pending || selected === botId()) return;
+    tick();
+    if (!selected || selectionAction() !== null || threadNavigation.state()?.pending
+      || selected === botId() && snapshot().selectedThread == null && state().selecting !== true) return;
     selectionAction.set(selected);
     try { await command("select", { botId: selected }); }
     catch (error) { notify(String(error)); }
