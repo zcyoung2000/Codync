@@ -1,7 +1,7 @@
 import { setColorScheme, signal, Storage } from "nsh";
 
-type Preferences = { appearance: "system" | "light" | "dark"; language: "zh" | "en"; textSize: "standard" | "large"; groupBots: boolean; notifyReplies: boolean; activityWindow: boolean };
-const defaults: Preferences = { appearance: "system", language: "zh", textSize: "standard", groupBots: true, notifyReplies: false, activityWindow: false };
+type Preferences = { appearance: "system" | "light" | "dark"; language: "zh" | "en"; textSize: "standard" | "large"; groupBots: boolean; notifyReplies: boolean; activityWindow: boolean; foldedThreadSections: string[] };
+const defaults: Preferences = { appearance: "system", language: "zh", textSize: "standard", groupBots: true, notifyReplies: false, activityWindow: false, foldedThreadSections: [] };
 
 export type PreferencesStorage = Pick<typeof Storage, "getItem" | "setItem">;
 
@@ -13,11 +13,15 @@ function restorePreferences(saved: string | null): Preferences {
   const allowed: Record<keyof Preferences, readonly unknown[]> = {
     appearance: ["system", "light", "dark"], language: ["zh", "en"], textSize: ["standard", "large"],
     groupBots: [true, false], notifyReplies: [true, false], activityWindow: [true, false],
+    foldedThreadSections: [],
   };
   const restored: Record<string, unknown> = {};
   for (const key of Object.keys(defaults) as (keyof Preferences)[]) {
     if (row[key] === undefined) continue;
-    if (!allowed[key].includes(row[key])) throw new Error("已保存偏好的字段无效。");
+    const valid = key === "foldedThreadSections"
+      ? Array.isArray(row[key]) && row[key].length <= 500 && row[key].every(section => typeof section === "string" && section.length <= 512)
+      : allowed[key].includes(row[key]);
+    if (!valid) throw new Error("已保存偏好的字段无效。");
     restored[key] = row[key];
   }
   return { ...defaults, ...restored };

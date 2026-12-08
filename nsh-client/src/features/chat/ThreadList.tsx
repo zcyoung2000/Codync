@@ -1,5 +1,6 @@
-import { computed, List, signal, Text, View, type JSX } from "nsh";
+import { computed, effect, List, signal, Text, View, type JSX } from "nsh";
 import { Button as BaseButton } from "nsh/base";
+import type { AppPreferences } from "../../app/preferences";
 import { string, type JsonObject } from "../contracts";
 import { Button } from "../../ui/Button";
 import { Empty } from "../../ui/Content";
@@ -12,6 +13,7 @@ export function ThreadList(props: {
   bots: JsonObject[];
   older: JsonObject[];
   query: string;
+  preferences: AppPreferences;
   opening?: boolean;
   selected?: { botId: string; taskId: string };
   onOpen: (row: ThreadRow) => void;
@@ -20,7 +22,8 @@ export function ThreadList(props: {
   const filter = signal<ThreadFilter>("all");
   const grouping = signal<ThreadGrouping>("bot");
   const order = signal<ThreadOrder>("status");
-  const folded = signal<string[]>([]);
+  const folded = signal<string[]>(props.preferences.value().foldedThreadSections);
+  effect(() => folded.set(props.preferences.value().foldedThreadSections));
   const rows = computed(() => collectThreads(props.bots, props.older));
   const sections = computed(() => threadSections(rows(), { query: props.query, filter: filter(), grouping: grouping(), order: order() }));
   const items = computed<ListItem[]>(() => sections().flatMap(section => [
@@ -28,7 +31,11 @@ export function ThreadList(props: {
     ...folded().includes(section.key) ? [] : section.rows.map(row => ({ key: row.key, section: section.key, title: section.title, count: 0, row })),
   ]));
   const labels: Record<ThreadFilter, string> = { all: "全部", active: "进行中", needsYou: "需处理", ended: "已结束" };
-  const toggle = (key: string) => folded.update(current => current.includes(key) ? current.filter(value => value !== key) : [...current, key]);
+  const toggle = (key: string) => {
+    const next = folded().includes(key) ? folded().filter(value => value !== key) : [...folded(), key];
+    folded.set(next);
+    props.preferences.update({ foldedThreadSections: next });
+  };
   return <View class="flex-1 min-h-0" testID="thread-list">
     <View class="flex-row items-center justify-between border-b border-border px-2 pb-2">
       <Menu label={`状态：${labels[filter()]}`} items={[

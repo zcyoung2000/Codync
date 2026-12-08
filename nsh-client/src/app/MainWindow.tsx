@@ -98,7 +98,7 @@ export function MainWindow(props: { store: AppStore; preferences: AppPreferences
             </If>}
           </List>
         </If>
-        <If when={page() === "threads"}><ThreadList bots={props.store.bots()} older={archive.rows()} query={search()} opening={props.store.threadOpenState()?.pending === true}
+        <If when={page() === "threads"}><ThreadList bots={props.store.bots()} older={archive.rows()} query={search()} preferences={props.preferences} opening={props.store.threadOpenState()?.pending === true}
           selected={{ botId: string(object(props.store.snapshot().selectedThread).botId), taskId: string(object(props.store.snapshot().selectedThread).taskId) }}
           onOpen={row => { void props.store.openThread({ botId: string(row.owner.id), taskId: string(row.task.id), threadId: string(row.task.thread) }); }}
           actions={row => <ThreadActions store={props.store} botId={string(row.owner.id)} task={row.task} />} /></If>
