@@ -1,5 +1,7 @@
 # Codync NSH UI 对照与全功能迁移工作单
 
+> 2026-12-08：当前执行顺序以 [统一 TSX 计划 U10](nsh-tsx-unified-development-plan-20261208.md#u10--ui-parity可访问性与完整表面审核) 为准；本页 UI ID 保留为范围索引，下方旧 Rust UI 状态/截图/操作命令均不是当前 TSX 验收。尤其 UI-31 的批量检查不得执行来绕过既有熔断；没有新的运行授权或通过结论。
+
 > 2026-12-07：本页旧 Rust UI 接线/截图是历史对照，其源码和专属驱动已移除；当前 TSX 覆盖及真实验收见 [TSX 状态矩阵](nsh-tsx-status.md)。旧通过项不验证新 UI，原停止条件继续生效。清理范围见 [清理记录](nsh-tsx-cleanup-20261207.md)。
 
 最新增量：[远程回复、反应、Agent 文件与队列](nsh-remote-conversation-validation.md)。原生菜单/输入/文件卡/队列已接真实隔离 Host 加密协议，保留真实状态和防重复门控；fixture 不是 Clerk/iPhone 或真实模型。截图是进程内 native render，宽留白、简化 roster/气泡与部分原生系统交互仍有缺口；不把全绿测试当完整 UI 验收，不报相似度。

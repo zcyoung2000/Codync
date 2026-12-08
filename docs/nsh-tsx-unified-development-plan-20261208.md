@@ -22,7 +22,7 @@
 
 ### U0 — 基线、矩阵与状态一致性
 
-- **状态**：进行中；当前集成 HEAD/远端已核对，统一计划已建立。历史状态文件的矛盾尚未逐项归并。
+- **状态**：进行中；追踪基线 `aa07388` 已提交/推送。U0a 已校正当前 native/TSX 集成摘要和旧文档入口；U0b 全量逐文件/路由核对仍未完成。后续节点可在其具体依赖已核实后执行，不把 U0a 外推为全项目审计完成。
 - **范围**：锁定官方 Electron/NSH 版本、当前分支与 native 集成提交；逐项交叉核验 `nsh-migration-inventory.md`、`nsh-migration-plan.md`、`nsh-ui-parity.md`、`nsh-tsx-status.md` 和阶段 HANDOFF/日志。纠正“未接入/待 native”与已提交代码不符的陈述，不删除历史证据。
 - **前置**：无。每次续作确认 branch/HEAD/upstream 与 untracked 用户交付物。
 - **完成定义**：功能 ID、UI 路由和阶段日志均指向同一状态；所有新增 native commit 有 parent、manifest、路径及内容 hash 的独立审查记录；未执行、失败、部分通过、视觉/Host 未验收分别列明。
@@ -148,11 +148,22 @@
 - 路由/视觉矩阵：[`nsh-ui-parity.md`](nsh-ui-parity.md)，UI-01…UI-24；有无 screenshot 需结合 runner 真实记录，不用旧截图覆盖新要求。
 - 当前 TSX/native 阶段摘要：[`nsh-tsx-status.md`](nsh-tsx-status.md)；架构/owner/熔断边界：[`nsh-tsx-architecture.md`](nsh-tsx-architecture.md)。若与源码冲突，U0 负责逐 commit 修订。
 - 最近相关实现：[`nsh-tsx-main-history-20261208.md`](nsh-tsx-main-history-20261208.md)、[`nsh-tsx-work-queue-20261208.md`](nsh-tsx-work-queue-20261208.md)；工作流各阶段、Connector/Webhook、Library、Remote 等详见同目录专项报告。
-- **已知状态文档不一致**：`nsh-tsx-status.md` 中较早段落仍把 main-history 最终 native seam、threadHistory、个别 UI/queue integration 写为待接入，但后续段落与当前 HEAD 已含其 native contract/TSX 接线；由 U0 顺时间/commit 校正为“source integrated, validation unaccepted”，不删原始失败次数与证据。线程分页末轮失败且修正后未复跑，须保留。
+- **已校正的状态冲突（U0a）**：`nsh-tsx-status.md` 新增当前集成表，并将先前段落明确标为历史阶段报告；Threads 覆盖行已改为源码接入、运行未验收。原迁移计划/UI 矩阵/inventory 的入口均指向本统一计划，旧 Remote P0、先 UI 后功能、批量重跑命令不再作为当前调度指令。原始失败次数与证据未改；线程分页末轮失败且修正后未复跑，继续保留。
+
+## 执行记录与当前门禁
+
+| 子节点 | 状态与实际产出 | 证据 / 下一动作 |
+| --- | --- | --- |
+| 计划追踪基线 | 已提交并推送 `aa07388`；仅计划文件 | 基于 `95b99b7`，未带入 Remote 审计目录 |
+| U0a 当前集成摘要 | 静态修订完成；原失败日志和历史验收保留 | `nsh-tsx-status.md` 当前表；核 `reads.rs` main/thread 分派、Store scope、Conversation page 消费、lead 投影和 queue action 分派；不产生运行通过结论 |
+| U0b 全文件/路由映射 | 进行中，未宣称 inventory 已验收 | 按后续节点关联原文件核对；尚未完成项保留 checkbox |
+| U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
+| U4a 分组投影候选 | 依赖阻断，未实施 | 等 native owner 对当前基线交冻结契约/manifest；不使用 `bbac8b4` 候选父基线强套补丁 |
+| U2a Bot 用量保护设置 | 已定位、待实现 | 官方 `BotEditorView.tsx` 的 Slow down near usage limit；TSX 已有 `slowNearLimit` 白名单与 native bool 投影/写入支持，但没有对应设置控件。仅在已保存 Bot 的当前投影有 bool 时接既有 updateBot；不新增协议、不运行 UI/Host/旧测试 |
 
 ## 当前下一步顺序
 
-1. U0：按当前 HEAD 重整 status/matrix 的冲突（只改状态描述，不改历史日志或新建产品行为），列出 exact blocker/validation owner。
+1. U0a 已收束当前状态冲突；U0b 随节点继续核全量官方文件，未审项目不宣称完成。下一项执行上表 U2a，在已核实合同内补官方设置入口。
 2. U4：等待/接收 native owner 的精确 Threads grouping/sorting projection contract；按 U4a 核字段来源、缺省/removed/live 语义、Session host-name 更新、截断/排序稳定性和准确基线，再决定最小安全分组适配。当前创建时间/状态排序与 Host 顺序平局规则已有 TSX；不实现依赖缺字段的 folder/last-active/computer parity。
 3. 在不触发熔断目标且不依赖未冻结契约的前提下，从 U2/U3/U6 选择一个有官方行为证据的独立基础 gap；如果均被 native/验收门槛阻断，推进 U0/U10 可支持的静态和矩阵修正，不制造功能。
 4. 仅在协调者提供新且非等价的验收条件后，逐阶段重评 U1…U11 的运行验证；不是本计划的默认立即动作。
