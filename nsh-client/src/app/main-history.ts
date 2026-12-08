@@ -161,7 +161,13 @@ export class MainHistoryPages {
       state.context = { ...source.context };
     }
     if ((!source.online || source.initialLoading || !source.mainChat) && state.loading) this.cancel(state);
-    if (source.initialLoading || !source.mainChat) return state;
+    if (source.initialLoading || !source.mainChat) {
+      if (source.mainChat && !state.stale && state.watermark !== null) {
+        try { this.consume(state, source); }
+        catch (error) { this.invalidate(state, error); }
+      }
+      return state;
+    }
 
     if (!usable(source) && (state.windowId !== source.window?.windowId || source.journalError || state.stale)) {
       this.invalidate(state, source.journalError || source.unavailableReason || "主聊天窗口不可用；保留历史，等待重基。");
