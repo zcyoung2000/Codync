@@ -99,7 +99,10 @@ export function createConversation(store: AppStore): Conversation {
     if (valid) submission.nonce = string(row.nonce);
     if (classified !== "unknown") {
       lanes.delete(laneKey(submission.target));
-      acknowledgements.set(`send:${submission.runtimeId}`, { command: "ackSend", id: submission.runtimeId, source: submission.source, recorded: () => !store.chatSession.sendState(submission.target).pending && !store.chatSession.sendState(submission.target).unknown });
+      acknowledgements.set(`send:${submission.runtimeId}`, { command: "ackSend", id: submission.runtimeId, source: submission.source, recorded: () => {
+        const state = store.chatSession.sendState(submission.target);
+        return !state.pending && !state.unknown && !state.failed;
+      } });
     }
     return { id: submission.runtimeId, ...(submission.commandId ? { commandId: submission.commandId } : {}), target: { ...submission.target }, outcome: classified, message: classified === "sent" ? "Host 已确认原消息送达。" : classified === "unknown" ? "原请求结果未确认，保留草稿且不会重发。" : "Host 未接受原消息，草稿保留。", ...(submission.nonce ? { nonce: submission.nonce } : {}) };
   };
@@ -223,7 +226,7 @@ export function createConversation(store: AppStore): Conversation {
       if ((files.length || reply) && !store.preparedChat) return notSent(wanted, "当前原生模块尚未接通带附件或引用的发送，原草稿保留。");
       if (wanted.threadId && reply) return notSent(wanted, "Host 工作线程不支持引用回复，原草稿保留。");
       if (files.length && port.activity().talkFiles !== true) return notSent(wanted, "当前线程没有附件权限，原草稿保留。");
-      if (store.chatSession.sendState(wanted).unknown || lanes.has(laneKey(wanted)) || sends.size + pendingSendCommands.size >= 64) return notSent(wanted, "此聊天有发送尚待确认，或保留的发送已达上限；本次未提交。");
+      if (store.chatSession.sendState(wanted).unknown || store.chatSession.sendState(wanted).failed || lanes.has(laneKey(wanted)) || sends.size + pendingSendCommands.size >= 64) return notSent(wanted, "此聊天有发送尚待确认、未处理的失败草稿，或保留的发送已达上限；本次未提交。");
       if (port.activity().talk === false) return notSent(wanted, "当前线程没有回复权限，本次未提交。");
       let ticket: CommandTicket;
       try { ticket = store.submit("send", { ...scoped(wanted), text, ...(files.length ? { files: files.map(file => file.id) } : {}), ...(reply ? { reply: { ...reply } } : {}) }); }

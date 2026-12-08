@@ -281,6 +281,17 @@ function Composer(props: PaneProps) {
       </View>
     </If>
     <If when={draft().reply && (target.taskId || target.threadId)}><Text testID="chat-thread-quote-unavailable" role="summary" class="text-sm text-muted-foreground">工作线程不支持引用回复；引用与正文已保留，请取消引用后发送。</Text></If>
+    <If when={session().failedDraft(target)}>{failed => <View testID="chat-failed-draft" class="gap-2 rounded-md border border-border bg-muted px-3 py-2">
+      <Text role="summary" class="text-sm text-foreground">原消息未发送成功。原提交内容仅保留在本次应用会话，请在关闭应用前处理。</Text>
+      <If when={failed().text}><View selectable><Text class="line-clamp-3 text-sm text-foreground">{failed().text}</Text></View></If>
+      <If when={failed().reply}><Text class="line-clamp-2 text-xs text-muted-foreground">原引用：{failed().reply?.text}</Text></If>
+      <If when={failed().files.length}><Text class="text-xs text-muted-foreground">原附件：{failed().files.map(file => file.name).join("、")}；恢复后需重新添加。</Text></If>
+      <Text class="text-xs text-muted-foreground">请先处理当前输入，再清空输入框恢复原稿；或明确放弃原失败草稿后继续发送当前输入。</Text>
+      <View class="flex-row flex-wrap gap-2">
+        <Button label="恢复未发送草稿" testID="chat-restore-failed" disabled={!session().canRestoreFailedDraft(port, target)} onPress={() => session().restoreFailedDraft(port, target)} />
+        <Button label="放弃原失败草稿" testID="chat-discard-failed" variant="ghost" onPress={() => session().discardFailedDraft(port, target)} />
+      </View>
+    </View>}</If>
     <Each of={draft().files} key={file => file.id}>{file => <View class="flex-row items-center gap-2 rounded-md bg-muted px-2 py-1">
       <Icon name="attach" /><Text class="min-w-0 flex-1 text-xs text-foreground">{file().name} · {formatSize(file().size)}</Text>
       <Button label={`移除附件 ${file().name}`} variant="ghost" onPress={() => run(props.client, () => session().editCurrent(port, target, { files: draft().files.filter(item => item.id !== file().id) }))} />

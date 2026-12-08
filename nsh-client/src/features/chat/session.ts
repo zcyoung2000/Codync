@@ -300,15 +300,54 @@ export class ChatSession {
       pending.receipt = receipt;
       lane.notice = `结果未确认，草稿和原请求已保留；不会自动重发。${receipt.message}`;
     } else {
-      lane.send = undefined;
-      lane.notice = `消息未发送，原草稿已保留。${receipt.message}`;
+      const changedDraft = JSON.stringify([lane.draft.text, lane.draft.files, lane.draft.reply])
+        !== JSON.stringify([pending.draft.text, pending.draft.files, pending.draft.reply]);
+      if (!pending.answer && !pending.restored && changedDraft) {
+        pending.receipt = receipt;
+        lane.notice = `消息未发送；原提交内容已单独保留，当前输入未改动。请先处理未发送草稿，再提交新消息。${receipt.message}`;
+      } else {
+        lane.send = undefined;
+        lane.notice = `消息未发送，原草稿已保留。${receipt.message}`;
+      }
     }
     this.changed();
   }
 
-  sendState(target: ChatTarget): { pending: boolean; unknown: boolean; reviewing: boolean; canReview: boolean } {
+  failedDraft(target: ChatTarget): ChatDraft | null {
     const sending = this.lanes.get(laneKey(target))?.send;
-    return { pending: !!sending && !sending.receipt, unknown: sending?.receipt?.outcome === "unknown" || sending?.restored === true, reviewing: !!sending?.reviewing, canReview: !!sending?.receipt?.id && !sending.reviewing };
+    return sending && !sending.answer && !sending.restored && ["notSent", "rejected"].includes(sending.receipt?.outcome ?? "") ? cloneDraft(sending.draft) : null;
+  }
+
+  canRestoreFailedDraft(port: Conversation, target: ChatTarget): boolean {
+    const lane = this.lanes.get(laneKey(target));
+    return sameTarget(port.target(), target) && !!this.failedDraft(target) && !!lane && !lane.staging
+      && !lane.draft.text && !lane.draft.files.length && !lane.draft.reply;
+  }
+
+  restoreFailedDraft(port: Conversation, target: ChatTarget): boolean {
+    if (!this.canRestoreFailedDraft(port, target)) return false;
+    const lane = this.lanes.get(laneKey(target))!;
+    const draft = this.failedDraft(target)!;
+    lane.draft = { ...draft, version: ++this.generation, files: [] };
+    lane.send = undefined;
+    lane.notice = draft.files.length ? "未发送文字与引用已恢复，尚未发送；原附件暂存不可复用，请重新添加附件。" : "未发送草稿已恢复，尚未发送。";
+    this.changed();
+    return true;
+  }
+
+  discardFailedDraft(port: Conversation, target: ChatTarget): boolean {
+    if (!sameTarget(port.target(), target) || !this.failedDraft(target)) return false;
+    const lane = this.lanes.get(laneKey(target))!;
+    lane.send = undefined;
+    lane.notice = "已放弃原失败草稿；当前输入已保留，未提交新消息。";
+    this.changed();
+    return true;
+  }
+
+  sendState(target: ChatTarget): { pending: boolean; unknown: boolean; failed: boolean; reviewing: boolean; canReview: boolean } {
+    const sending = this.lanes.get(laneKey(target))?.send;
+    return { pending: !!sending && !sending.receipt, unknown: sending?.receipt?.outcome === "unknown" || sending?.restored === true,
+      failed: !!this.failedDraft(target), reviewing: !!sending?.reviewing, canReview: !!sending?.receipt?.id && !sending.reviewing };
   }
 
   async reviewSend(port: Conversation, target: ChatTarget): Promise<void> {
