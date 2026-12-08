@@ -27,6 +27,7 @@ export function createStore(native: NativeSession) {
   const notice = signal("");
   const fault = signal("");
   const connectionAction = signal<"connect" | "refresh" | null>(null);
+  const selectionAction = signal<string | null>(null);
   const mutationReceipts = signal<MutationResult[]>([]);
   const page = signal<AppPage>("bots");
   const chatSession = new ChatSession();
@@ -289,13 +290,20 @@ export function createStore(native: NativeSession) {
     catch (error) { notify(String(error)); }
     finally { connectionAction.set(null); }
   };
+  const selectBot = async (selected: string) => {
+    if (!selected || selectionAction() !== null || selected === botId()) return;
+    selectionAction.set(selected);
+    try { await command("select", { botId: selected }); }
+    catch (error) { notify(String(error)); }
+    finally { selectionAction.set(null); }
+  };
   return {
-    state: () => state(), snapshot, bots, bot, botId, generation, identity, online, notice: () => notice(), notify, fault: () => fault(), connectionAction: () => connectionAction(), mutationReceipts: () => mutationReceipts(),
+    state: () => state(), snapshot, bots, bot, botId, generation, identity, online, notice: () => notice(), notify, fault: () => fault(), connectionAction: () => connectionAction(), selectionAction: () => selectionAction(), mutationReceipts: () => mutationReceipts(),
     feature, command, submit, complete, acknowledge, wait, tick, close, page, chatSession, startThread,
     preparedChat: typeof native.uploadChunk === "function", uploadChunk,
     connect: () => runConnectionAction("connect"),
     refresh: () => runConnectionAction("refresh"),
-    select: (selected: string) => command("select", { botId: selected }).catch(error => { notify(String(error)); }),
+    select: selectBot,
     bindMutations: (adapter: DomainMutation) => { domainMutation = adapter; },
   };
 }

@@ -44,7 +44,7 @@ export function MainWindow(props: { store: AppStore; preferences: AppPreferences
   const newThread = signal<{ key: number; botId: string } | null>(null);
   const archive = createArchive(props.store, () => page() === "threads");
   const fullBot = (row: JsonObject) => ({ ...object(row.config), id: row.id ?? null, name: row.name ?? null, backend: row.backend ?? null });
-  const choose = (id: string) => { page.set("bots"); void props.store.select(id); };
+  const choose = (id: string) => { if (props.store.selectionAction()) return; page.set("bots"); void props.store.select(id); };
   const openEditor = (bot: JsonObject | null, group = false) => { editorSequence.update(value => value + 1); edit.set({ key: editorSequence(), bot, group }); };
   const rows = computed<RosterRow[]>(() => {
     const query = search().trim().toLowerCase();
@@ -94,7 +94,7 @@ export function MainWindow(props: { store: AppStore; preferences: AppPreferences
           <WorkflowPins client={props.store.feature} onOpen={id => { workflowFocus.set(id); page.set("workflows"); }} />
           <List each={rows()} keyExtractor={row => row.key} class="flex-1 min-h-0" estimatedItemSize={64} empty={<Empty title={props.store.online() ? "没有匹配的 Bot" : "尚未连接"} description={props.store.online() ? "从右上角新建 Bot。" : "前往 Computers 连接本机 Host。"} />}>
             {row => <If when={row().bot} else={<Button label={row().section} variant="ghost" selected={!folded().includes(row().section)} onPress={() => folded.update(current => current.includes(row().section) ? current.filter(section => section !== row().section) : [...current, row().section])}><Icon name={folded().includes(row().section) ? "folder" : "down"} /></Button>}>
-              <View class="px-2 py-0.5"><Button label={string(row().bot?.name)} variant="ghost" selected={props.store.botId() === row().bot?.id} onPress={() => choose(string(row().bot?.id))} testID={`bot-${string(row().bot?.id)}`} /><View class="flex-row gap-2 px-3 pb-2"><Text class="flex-1 truncate text-xs text-muted-foreground">{string(row().bot?.activity) || string(row().bot?.status)}</Text><If when={Number(row().bot?.unread) > 0}><Text class="text-xs text-primary">{String(row().bot?.unread)}</Text></If></View></View>
+              <View class="px-2 py-0.5"><Button label={props.store.selectionAction() === row().bot?.id ? "正在切换…" : string(row().bot?.name)} variant="ghost" busy={props.store.selectionAction() === row().bot?.id} disabled={!!props.store.selectionAction()} selected={props.store.botId() === row().bot?.id} onPress={() => choose(string(row().bot?.id))} testID={`bot-${string(row().bot?.id)}`} /><View class="flex-row gap-2 px-3 pb-2"><Text class="flex-1 truncate text-xs text-muted-foreground">{string(row().bot?.activity) || string(row().bot?.status)}</Text><If when={Number(row().bot?.unread) > 0}><Text class="text-xs text-primary">{String(row().bot?.unread)}</Text></If></View></View>
             </If>}
           </List>
         </If>
