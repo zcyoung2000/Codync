@@ -389,6 +389,7 @@ pub(super) fn bot_scoped(method: &str, body: &Value) -> bool {
             | "readFile"
             | "readArtifact"
             | "readUpload"
+            | "mainHistory"
             | "threadHistory"
             | "routines"
             | "updateBot"
@@ -427,6 +428,7 @@ pub(super) fn validate_read(method: &str, body: &Value) -> Result<(), String> {
         "workflowRuns" => (&["id", "limit", "before"], &["id"]),
         "workflowRun" => (&["runId"], &["runId"]),
         "olderThreads" => (&["botId", "before"], &[]),
+        "mainHistory" => (&["botId", "cursor", "limit"], &["botId", "cursor", "limit"]),
         "threadHistory" => (
             &["botId", "taskId", "threadId", "cursor", "limit"],
             &["botId", "taskId", "threadId", "cursor", "limit"],
@@ -469,6 +471,34 @@ pub(super) fn validate_read(method: &str, body: &Value) -> Result<(), String> {
             if string(&body["cursor"], key)? != string(body, key)? {
                 return Err("thread history cursor target mismatch".into());
             }
+        }
+        for key in ["historyGeneration", "beforeSeq"] {
+            let value = string(&body["cursor"], key)?;
+            if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(format!("{key} must be a decimal string"));
+            }
+            if key == "historyGeneration" {
+                value
+                    .parse::<u64>()
+                    .map_err(|_| "historyGeneration is outside its valid range")?;
+            } else {
+                value
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|number| *number > 0)
+                    .ok_or("beforeSeq is outside its valid range")?;
+            }
+        }
+        integer(&body["limit"], 1, 100)?;
+    }
+    if method == "mainHistory" {
+        shape(
+            &body["cursor"],
+            &["botId", "historyGeneration", "beforeSeq"],
+            &["botId", "historyGeneration", "beforeSeq"],
+        )?;
+        if string(&body["cursor"], "botId")? != string(body, "botId")? {
+            return Err("main history cursor Bot mismatch".into());
         }
         for key in ["historyGeneration", "beforeSeq"] {
             let value = string(&body["cursor"], key)?;

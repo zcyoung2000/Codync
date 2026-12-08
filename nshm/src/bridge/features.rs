@@ -28,6 +28,8 @@ pub(super) fn read_scope(method: &str, body: &Value) -> Value {
     if method == "threadHistory" {
         json!({"kind":"thread","botId":body["botId"],"taskId":body["taskId"],
             "threadId":body["threadId"],"cursor":body["cursor"]})
+    } else if method == "mainHistory" {
+        json!({"kind":"mainHistory","botId":body["botId"],"cursor":body["cursor"]})
     } else if bot_scoped(method, body) {
         json!({"kind":"bot","botId":body["botId"]})
     } else if workflow_method(method) && method != "workflows" {
