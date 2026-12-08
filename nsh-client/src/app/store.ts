@@ -1,6 +1,6 @@
 import { computed, signal } from "nsh";
 import { array, object, string, type FeatureClient, type FeatureIdentity, type JsonObject, type MutationResult } from "../features/contracts";
-import { acceptedThreadModel, botScoped, mutationScope, mutationTarget, readContext, sameValue } from "./protocol";
+import { acceptedThreadModel, botScoped, isWorkQueueMethod, mutationScope, mutationTarget, readContext, sameValue, type WorkQueueMethod } from "./protocol";
 import { ChatSession } from "../features/chat/session";
 import { canonicalConnectorEdit, connectorOauthValue } from "../features/extensions/source";
 import { createThreadNavigation } from "./thread-navigation";
@@ -21,6 +21,8 @@ export type AppPage = "bots" | "threads" | "workflows" | "computers" | "remote" 
 type Waiter = { timer: ReturnType<typeof setTimeout>; test: (state: JsonObject) => JsonObject | null; resolve: (result: JsonObject) => void; reject: (error: Error) => void };
 
 export type CommandTicket = { id: string; sessionId: string; generation: string; name: string; context: JsonObject | null };
+type SubmissionFence = { sessionId: string; generation: string; context: JsonObject };
+class UncertainAdmission extends Error {}
 
 export function createStore(native: NativeSession) {
   const state = signal<JsonObject>({}, { equals: (left, right) => JSON.stringify(left) === JSON.stringify(right) });
@@ -107,17 +109,24 @@ export function createStore(native: NativeSession) {
       waiters.add(waiter);
     });
   };
-  const submit = (name: string, payload: JsonObject = {}): CommandTicket => {
+  const submit = (name: string, payload: JsonObject = {}, fence?: SubmissionFence): CommandTicket => {
     tick();
     if (closed) throw new Error("会话已关闭，本次未提交。");
     if (!sessionId || fault() && name !== "connect" && name !== "refresh") throw new Error(fault() || "原生会话尚未就绪。");
     const capturedSession = sessionId;
     const capturedContext = payload.generation === undefined ? null : readContext(snapshot(), name !== "api" || botScoped(string(payload.method), object(payload.body)));
-    const admitted = object(native.command(name, payload));
+    const capturedGeneration = generation();
+    if (fence && (capturedSession !== fence.sessionId || capturedGeneration !== fence.generation || !sameValue(capturedContext, fence.context))) {
+      throw new Error("目标选择在发送前已变化；本次未提交。");
+    }
+    let admitted: JsonObject;
+    try { admitted = object(native.command(name, payload)); }
+    catch (error) { if (fence) throw new UncertainAdmission(String(error)); throw error; }
     const requestId = string(admitted.requestId);
+    if (fence && (admitted.ok !== true && admitted.ok !== false || admitted.ok === true && !requestId)) throw new UncertainAdmission("原请求的受理编号未确认。");
     if (admitted.ok !== true || !requestId) throw new Error(string(object(admitted.error).message, "原生层未接受请求。"));
     tick();
-    return { id: requestId, sessionId: capturedSession, generation: generation(), name, context: capturedContext };
+    return { id: requestId, sessionId: capturedSession, generation: fence ? capturedGeneration : generation(), name, context: capturedContext };
   };
   const complete = (ticket: CommandTicket, timeout = 30_000) => wait(current => {
       if (current.sessionId !== ticket.sessionId) return null;
@@ -139,17 +148,28 @@ export function createStore(native: NativeSession) {
     if (result.ok !== true) throw new Error(string(object(result.error).message, "请求未提交。"));
     return { ...result, requestId: ticket.id };
   };
-  const mutate = async (method: string, body: JsonObject, label: string): Promise<MutationResult> => {
+  const mutate = async (method: string, body: JsonObject, label: string, expected?: SubmissionFence): Promise<MutationResult> => {
     tick();
     const scope = mutationScope(method, body);
     const target = mutationTarget(body, method);
     if (!online()) return { id: "", outcome: "notSent", message: "Host 未连接，本次未提交。" };
+    const queueAction = isWorkQueueMethod(method);
+    if (expected && (sessionId !== expected.sessionId || generation() !== expected.generation || !sameValue(readContext(snapshot(), true), expected.context))) return { id: "", outcome: "notSent", message: "原任务选择代次已变化；本次未提交。" };
+    if (queueAction && (!string(body.botId) || !string(body.taskId) || body.botId !== botId())) return { id: "", outcome: "notSent", message: "任务或 Bot 目标已变化；本次未提交。" };
+    const fence: SubmissionFence | undefined = queueAction ? { sessionId, generation: generation(), context: readContext(snapshot(), true) } : undefined;
     if (pendingScopes.has(scope)) return { id: "", outcome: "notSent", message: "该目标有操作仍在等待回执，本次未提交。" };
     const retained = mutationReceipts().find(receipt => receipt.scope === scope && receipt.outcome === "unknown");
     if (retained) return { ...retained, message: "该目标有结果未确认的操作；原请求保留，未重发。" };
     let ticket: CommandTicket;
-    try { ticket = submit("api", { generation: generation(), method, body, label }); }
-    catch (error) { return { id: "", outcome: "notSent", message: String(error) }; }
+    try { ticket = submit("api", { generation: fence?.generation ?? generation(), method, body, label }, fence); }
+    catch (error) {
+      if (queueAction && error instanceof UncertainAdmission) {
+        const receipt: MutationResult = { id: "", method, scope, target, outcome: "unknown", message: `原任务请求受理情况未知；已锁定原 Bot，不会重放。${String(error)}` };
+        mutationReceipts.update(current => [...current.filter(previous => previous.outcome === "unknown"), receipt]);
+        return receipt;
+      }
+      return { id: "", method, scope, target, outcome: "notSent", message: String(error) };
+    }
     pendingScopes.add(scope);
     let receipt: MutationResult;
     try {
@@ -158,17 +178,24 @@ export function createStore(native: NativeSession) {
         || result.generation !== ticket.generation || !sameValue(result.context, ticket.context) || !sameValue(result.target, target)
         || !["succeeded", "failed", "notSent", "unknown"].includes(string(result.outcome))) throw new Error("操作回执身份不匹配。");
       const outcome = result.outcome as MutationResult["outcome"];
+      if (queueAction
+        && (result.sessionId !== ticket.sessionId || result.requestId !== ticket.id)) throw new Error("任务操作原请求身份不匹配。");
+      if (queueAction
+        && outcome === "succeeded" && (!sameValue(result.value, {}) || object(result.evidence).kind !== "accepted"
+          || object(result.evidence).method !== method || object(result.evidence).scope !== scope)) {
+        throw new Error("任务操作没有明确的受理回执；实际状态未确认。");
+      }
       if (method === "updateConnector" && (result.sessionId !== ticket.sessionId || result.requestId !== ticket.id || outcome === "succeeded" && (!canonicalConnectorEdit(result.value, result.evidence, string(body.id)) || object(result.evidence).method !== method || object(result.evidence).scope !== scope))) throw new Error("配置编辑的原目标或 canonical 回执未确认。");
       if (method === "setThreadModel" && outcome === "succeeded" && !acceptedThreadModel(result.value, result.evidence)) throw new Error("线程模型回执未确认原请求仅修改模型与选项。");
       receipt = { id: ticket.id, method, scope, target, outcome, message: object(result.evidence).kind === "accepted" && outcome === "succeeded" ? `${label}请求已受理；执行结果以 Host 后续状态为准。` : string(result.message, "原请求结果未确认。"),
         ...(result.value !== undefined ? { value: result.value } : {}), ...(result.evidence !== undefined ? { evidence: result.evidence } : {}) };
     } catch (error) { receipt = { id: ticket.id, method, scope, target, outcome: "unknown", message: `原请求结果未确认，未自动重发。${String(error)}` }; }
-    mutationReceipts.update(current => [...current.filter(previous => previous.id !== receipt.id && previous.outcome === "unknown"), receipt]);
+    mutationReceipts.update(current => [...current.filter(previous => previous.outcome === "unknown" && !(receipt.id && previous.id === receipt.id && previous.scope === receipt.scope)), receipt]);
     pendingScopes.delete(scope);
     if (receipt.outcome !== "unknown") {
-      if (method === "updateConnector") {
+      if (method === "updateConnector" || queueAction) {
         try { if (object(native.command("ackCommand", { id: ticket.id })).ok !== true) throw new Error("ACK refused"); }
-        catch { receipt = { ...receipt, outcome: "unknown", message: "原配置回执已读取，但终态清理未确认；已封锁后续扩展操作。" }; mutationReceipts.update(current => [...current.filter(previous => previous.id !== receipt.id), receipt]); }
+        catch { receipt = { ...receipt, outcome: "unknown", message: queueAction ? "原任务回执已读取，但终态清理未确认；已封锁原 Bot 的后续操作。" : "原配置回执已读取，但终态清理未确认；已封锁后续扩展操作。" }; mutationReceipts.update(current => [...current.filter(previous => previous.id !== receipt.id), receipt]); }
       } else acknowledge("ackCommand", ticket.id);
     }
     return receipt;
@@ -330,6 +357,7 @@ export function createStore(native: NativeSession) {
   return {
     state: () => state(), snapshot, bots, bot, botId, generation, identity, online, notice: () => notice(), notify, fault: () => fault(), connectionAction: () => connectionAction(), selectionAction: () => selectionAction(), mutationReceipts: () => mutationReceipts(),
     feature, command, submit, complete, acknowledge, wait, tick, close, page, chatSession, startThread,
+    mutateWorkQueue: (method: WorkQueueMethod, body: JsonObject, label: string, expected: SubmissionFence) => mutate(method, body, label, expected),
     subscribePoll: (listener: () => void) => { pollListeners.add(listener); return () => { pollListeners.delete(listener); }; },
     openThread, retryThreadOpen, threadOpenState: threadNavigation.state,
     preparedChat: typeof native.uploadChunk === "function", uploadChunk,

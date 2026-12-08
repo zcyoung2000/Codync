@@ -1,6 +1,10 @@
 import type { JsonObject } from "../features/contracts";
 
-const botMethods = new Set(["memory", "memoryFile", "library", "readFile", "readArtifact", "readUpload", "threadHistory", "mainHistory", "routines", "updateBot", "deleteBot", "stop", "renameWork", "dropWork", "startWork", "saveRoutine", "setRoutineEnabled", "deleteRoutine", "runRoutine", "cancelFollowUp", "respondPermission", "respondDecision", "steer", "unqueue", "renameArtifact", "setThreadModel"]);
+export const workQueueMethods = ["stopWork", "workFirst", "workStartAnyway", "workCutIn", "retryWork"] as const;
+export type WorkQueueMethod = typeof workQueueMethods[number];
+export const isWorkQueueMethod = (method: string): method is WorkQueueMethod => workQueueMethods.some(value => value === method);
+
+const botMethods = new Set(["memory", "memoryFile", "library", "readFile", "readArtifact", "readUpload", "threadHistory", "mainHistory", "routines", "updateBot", "deleteBot", "stop", "stopWork", "workFirst", "workStartAnyway", "workCutIn", "retryWork", "renameWork", "dropWork", "startWork", "saveRoutine", "setRoutineEnabled", "deleteRoutine", "runRoutine", "cancelFollowUp", "respondPermission", "respondDecision", "steer", "unqueue", "renameArtifact", "setThreadModel"]);
 
 export function botScoped(method: string, body: JsonObject): boolean {
   return botMethods.has(method) || method === "olderThreads" && body.botId !== undefined;
@@ -33,7 +37,7 @@ export function mutationScope(method: string, body: JsonObject): string {
 }
 
 export function mutationTarget(body: JsonObject, method = ""): JsonObject {
-  const target = Object.fromEntries(["botId", "id", "taskId", "entryId", "seq", "expectedRev", "artifactId", "versionId", "requestId", "nodeId", "runId", "stepId", "baseRevision", "backend", "loginProfile", "network"]
+  const target = Object.fromEntries(["botId", "id", "taskId", "insteadOf", "entryId", "seq", "expectedRev", "artifactId", "versionId", "requestId", "nodeId", "runId", "stepId", "baseRevision", "backend", "loginProfile", "network"]
     .filter(key => body[key] !== undefined).map(key => [key, body[key]]));
   if (method === "setThreadModel") target.model = body.model;
   return JSON.parse(JSON.stringify(target)) as JsonObject;
