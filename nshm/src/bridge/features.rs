@@ -2,8 +2,11 @@ use super::*;
 use std::io::Read as _;
 
 mod schema;
+mod work_queue;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod work_queue_tests;
 
 pub(super) fn bot_scoped(method: &str, body: &Value) -> bool {
     schema::bot_scoped(method, body)
@@ -61,7 +64,8 @@ pub(super) fn scope(method: &str, body: &Value) -> String {
         "updateBot" | "deleteBot" | "stop" | "renameWork" | "dropWork" | "startWork"
         | "saveRoutine" | "setRoutineEnabled" | "deleteRoutine" | "runRoutine"
         | "cancelFollowUp" | "renameArtifact" | "respondPermission" | "respondDecision"
-        | "steer" | "unqueue" | "setThreadModel" => "bot",
+        | "steer" | "unqueue" | "setThreadModel" | "stopWork" | "workFirst"
+        | "workStartAnyway" | "workCutIn" | "retryWork" => "bot",
         "createWorkflow" => "workflowList",
         "renameWorkflow"
         | "deleteWorkflow"
@@ -93,6 +97,7 @@ pub(super) fn action_identity(job: &Job) -> Value {
         "botId",
         "id",
         "taskId",
+        "insteadOf",
         "entryId",
         "seq",
         "expectedRev",
@@ -205,6 +210,13 @@ fn check(shared: &Shared, job: &Job, runtime: &Runtime) -> Result<(), String> {
     }
     if scoped {
         let body = &job.payload["body"];
+        let method = job.payload["method"].as_str().unwrap_or_default();
+        if work_queue::is_action(method) {
+            if shared.selecting.load(Ordering::Acquire) {
+                return Err("selection is changing before the work action".into());
+            }
+            return work_queue::check(&snapshot, method, body);
+        }
         let owner = body
             .get("botId")
             .or_else(|| body.get("id"))
@@ -375,6 +387,12 @@ pub(super) fn call(
         return Err((
             "unknown",
             "Connector edit may have been saved before verification failed; no automatic retry".into(),
+        ));
+    }
+    if work_queue::uncertain_http_error(method, status.as_u16()) {
+        return Err((
+            "unknown",
+            "Work action may have changed task or thread state before failing; no automatic retry".into(),
         ));
     }
     if status.is_client_error() {
