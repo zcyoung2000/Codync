@@ -1,39 +1,82 @@
 import { cleanup, Storage } from "nsh";
 import type { Conversation, ChatTarget, SendReceipt } from "../features/chat/contracts";
 import { laneKey } from "../features/chat/session";
-import { bindLibrarySend } from "../features/library/ports";
+import { bindLibrarySend, mutationChanged } from "../features/library/ports";
 import { string, type FeatureClient, type MutationResult } from "../features/contracts";
 
-export function installLibraryComposer(client: FeatureClient, conversation: Conversation): void {
+export type LibraryDraftStorage = Pick<typeof Storage, "getItem" | "setItem">;
+const DRAFT_BYTES = 2 * 1024 * 1024;
+
+function serializeDrafts(drafts: Map<string, string>): string {
+  const value = JSON.stringify([...drafts]);
+  if (drafts.size > 128 || new TextEncoder().encode(value).length > DRAFT_BYTES) throw new Error("产物草稿超过本机保存预算。");
+  return value;
+}
+
+function restoreDrafts(value: string | null): Map<string, string> {
+  const restored = new Map<string, string>();
+  if (value === null) return restored;
+  if (new TextEncoder().encode(value).length > DRAFT_BYTES) throw new Error("产物草稿超过本机读取预算。");
+  const rows: unknown = JSON.parse(value);
+  if (!Array.isArray(rows) || rows.length > 128) throw new Error("产物草稿格式无效。");
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== "string" || !row[0].length || row[0].length > 1024
+      || typeof row[1] !== "string" || row[1].length > 32 * 1024 || restored.has(row[0])) throw new Error("产物草稿记录无效或身份重复。");
+    restored.set(row[0], row[1]);
+  }
+  return restored;
+}
+
+export function installLibraryComposer(client: FeatureClient, conversation: Conversation, storage: LibraryDraftStorage = Storage): () => void {
   const drafts = new Map<string, string>();
-  const changed = new Set<string>();
   const requests = new Map<string, ChatTarget>();
   let alive = true;
+  let restored = false;
   let writing = false;
-  let desired = "";
+  let pending = false;
+  let revision = 0;
   const save = () => {
-    desired = JSON.stringify([...drafts]);
-    if (writing || new TextEncoder().encode(desired).length > 2 * 1024 * 1024) return;
+    pending = true;
+    if (!alive || !restored || writing) return;
     writing = true;
     void (async () => {
-      try { while (desired) { const value = desired; desired = ""; await Storage.setItem("codync.library-drafts.v1", value); if (alive && value === JSON.stringify([...drafts])) conversation.acknowledgeSavedDrafts?.("library"); } }
-      catch { desired = ""; if (alive) client.notify("产物草稿尚未保存到本机。"); }
+      try {
+        while (alive && pending) {
+          const value = serializeDrafts(drafts);
+          const captured = revision;
+          pending = false;
+          await storage.setItem("codync.library-drafts.v1", value);
+          if (alive && captured === revision && !pending) conversation.acknowledgeSavedDrafts?.("library");
+        }
+      } catch {
+        pending = true;
+        if (alive) client.notify("产物草稿保存结果未确认；输入保留在本窗口，没有自动重试，请保留窗口。");
+      }
       finally { writing = false; }
     })();
   };
-  void Storage.getItem("codync.library-drafts.v1").then(value => {
-    if (!alive || !value || value.length > 2 * 1024 * 1024) return;
-    const rows: unknown = JSON.parse(value);
-    if (!Array.isArray(rows) || rows.length > 128) return;
-    for (const row of rows) if (Array.isArray(row) && row.length === 2 && typeof row[0] === "string" && row[0].length <= 1024 && typeof row[1] === "string" && row[1].length <= 32 * 1024 && !changed.has(row[0])) drafts.set(row[0], row[1]);
-  }).catch(() => { if (alive) client.notify("本机产物草稿无法读取。"); });
+  void (async () => {
+    const value = await storage.getItem("codync.library-drafts.v1");
+    if (!alive) return;
+    const original = restoreDrafts(value);
+    for (const [key, text] of drafts) original.set(key, text);
+    serializeDrafts(original);
+    drafts.clear();
+    for (const [key, text] of original) drafts.set(key, text);
+    restored = true;
+    mutationChanged(client);
+    if (pending) save();
+  })().catch(() => {
+    if (alive) client.notify("本机产物草稿无法完整读取，已暂停写入以保留原记录；当前输入仅保留在本窗口。请保留窗口并在解决存储问题后重新打开应用。");
+  });
   const receipt = (result: SendReceipt, id = result.id): MutationResult => ({ id, outcome: result.outcome === "sent" ? "succeeded" : result.outcome === "rejected" ? "failed" : result.outcome, message: result.message });
   const stop = bindLibrarySend(client, {
-    recorded: () => save(),
+    recorded: () => { revision++; save(); },
     draft: key => drafts.get(key) ?? "",
     setDraft(key, text) {
-      if (text.length > 32 * 1024 || drafts.size >= 128 && !drafts.has(key)) { client.notify("产物草稿超过本机保存预算，原草稿保留。"); return; }
-      changed.add(key); drafts.set(key, text); save();
+      if (!alive) throw new Error("产物草稿会话已关闭。");
+      if (!key.length || key.length > 1024 || text.length > 32 * 1024 || drafts.size >= 128 && !drafts.has(key)) throw new Error("产物草稿超过本机保存预算，原草稿保留。");
+      revision++; drafts.set(key, text); save();
     },
     async send(input) {
       const target = conversation.target();
@@ -52,5 +95,7 @@ export function installLibraryComposer(client: FeatureClient, conversation: Conv
       return receipt(result, id);
     },
   });
-  cleanup(() => { alive = false; stop(); });
+  const close = () => { alive = false; stop(); };
+  cleanup(close);
+  return close;
 }
