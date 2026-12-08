@@ -126,6 +126,8 @@ Classify global versus Bot reads before adding the envelope. For `mutate`, await
 
 The public projection retains the BotEditor editable fields listed in `BOT_FIELDS`, plus explicit presentation flags. It never returns a raw config object, environment variables, token, arbitrary extra properties or routine webhook keys. `id` remains the outer roster row identity, not a caller-editable config field.
 
+The read-only task fields projected inside `config.work[]` are defined in [`work-projection-contract.md`](work-projection-contract.md). They do not extend `BOT_FIELDS`, action admission or any writable Host body.
+
 | Field | Actual official representation / absence |
 | --- | --- |
 | backend | string; empty string is valid for a group; no synthetic backend default |
