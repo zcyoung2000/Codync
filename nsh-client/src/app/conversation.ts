@@ -1,6 +1,6 @@
 import { Buffer } from "buffer";
 import { createHash } from "crypto";
-import { cleanup, effect, untracked } from "nsh";
+import { cleanup, effect, signal, untracked } from "nsh";
 import { array, number, object, string, type JsonObject, type MutationResult } from "../features/contracts";
 import type { ActionReceipt, Attachment, ChatEntry, ChatTarget, Conversation, EntryTarget, FilePreview, ReactionObservation, ReactionResult, SendReceipt } from "../features/chat/contracts";
 import { actionAllowed, currentEntry, entryTarget, laneKey, replyable, sameTarget } from "../features/chat/session";
@@ -10,6 +10,7 @@ import { openLibraryArtifact } from "../features/library/ports";
 import type { AppStore, CommandTicket } from "./store";
 import { sameValue } from "./protocol";
 import { stageChatUpload } from "./uploads";
+import { ThreadHistoryPages } from "./thread-history";
 
 type SubmittedSend = { target: ChatTarget; sessionId: string; runtimeId: string; nonce?: string; source: "chat" | "library"; captured: boolean };
 const CHUNK = 384 * 1024;
@@ -21,6 +22,8 @@ class NativeRefusal extends Error {}
 
 export function createConversation(store: AppStore): Conversation {
   const sends = new Map<string, SubmittedSend>();
+  const threadHistoryRevision = signal(0);
+  const threadHistory = new ThreadHistoryPages(() => threadHistoryRevision.update(value => value + 1));
   const acknowledged = new Set<string>();
   const lanes = new Map<string, string>();
   const acknowledgements = new Map<string, { command: string; id: string; source?: "chat" | "library"; recorded: () => boolean }>();
@@ -45,7 +48,7 @@ export function createConversation(store: AppStore): Conversation {
     const thread = object(store.snapshot().selectedThread);
     return { botId, epoch, ...(thread.botId === botId && string(thread.taskId) && string(thread.threadId) ? { taskId: string(thread.taskId), threadId: string(thread.threadId) } : {}) };
   };
-  const messages = (): ChatEntry[] => {
+  const liveMessages = (): ChatEntry[] => {
     const selected = target();
     if (!selected) return [];
     const owner = selected.threadId ?? selected.botId;
@@ -56,6 +59,13 @@ export function createConversation(store: AppStore): Conversation {
         data: { ...data, ...(data.status === undefined && row.status !== undefined ? { status: row.status } : {}) },
         ...(typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0 ? { rev: revision } : {}), local: string(row.id).startsWith("local-") };
     });
+  };
+  const messages = (): ChatEntry[] => {
+    threadHistoryRevision();
+    const selected = target();
+    const live = liveMessages();
+    if (!selected?.threadId) return live;
+    return threadHistory.messages(selected, string(store.snapshot().historyGeneration), live);
   };
   const check = (wanted: ChatTarget) => {
     store.tick();
@@ -159,12 +169,18 @@ export function createConversation(store: AppStore): Conversation {
     threads: () => store.bots().flatMap(bot => array(object(bot.config).work).map(object).filter(task => string(task.id) && string(task.thread)).map(task => ({ botId: string(bot.id), taskId: string(task.id), threadId: string(task.thread), title: string(task.title), status: string(task.status) }))),
     history: () => {
       const history = object(store.snapshot().history);
-      const thread = !!target()?.threadId;
+      const selected = target();
+      const thread = !!selected?.threadId;
+      if (selected) threadHistoryRevision();
+      const historyGeneration = string(store.snapshot().historyGeneration);
+      const threadPage = thread && selected ? threadHistory.status(selected, historyGeneration, liveMessages()) : null;
+      const usableThreadGeneration = /^[0-9]{1,20}$/.test(historyGeneration);
       return { loading: store.state().selecting === true || !thread && history.initialLoading === true,
-        loadingOlder: !thread && history.loading === true && history.initialLoading !== true,
-        hasOlder: !thread && history.exhausted === false, error: (!thread ? string(history.error) : "") || store.fault(),
-        ...(thread ? { olderUnavailableReason: "工作线程的更早历史分页尚未接入；此处仅显示 Host 当前提供的已载入记录。",
-          refreshUnavailableReason: "当前线程不能直接重新读取；可切回主聊天后重新打开此线程。" } : {}) };
+        loadingOlder: thread ? threadPage?.loading === true : history.loading === true && history.initialLoading !== true,
+        hasOlder: thread ? usableThreadGeneration && threadPage?.hasOlder === true : history.exhausted === false,
+        error: (thread ? threadPage?.error ?? "" : string(history.error)) || store.fault(),
+        ...(thread ? { ...(!usableThreadGeneration ? { olderUnavailableReason: "Runtime 历史代次不可用，无法安全读取更早消息。" } : {}),
+          refreshUnavailableReason: "当前线程不支持全量重新读取；可使用“加载更早消息”继续翻页。" } : {}) };
     },
     activity: () => {
       const selected = target();
@@ -224,7 +240,15 @@ export function createConversation(store: AppStore): Conversation {
         return { id: runtimeId, target: { ...wanted }, outcome: classified, message: string(receipt.message) };
       } catch (error) { return { id: runtimeId, target: wanted, outcome: error instanceof NativeRefusal ? "notSent" : "unknown", message: String(error) }; }
     },
-    async loadOlder(wanted) { check(wanted); if (wanted.threadId) throw new Error("当前桥尚未提供线程历史分页。"); await store.command("loadOlder", scoped(wanted)); },
+    async loadOlder(wanted) {
+      check(wanted);
+      if (!wanted.threadId) { await store.command("loadOlder", scoped(wanted)); return; }
+      const historyGeneration = string(store.snapshot().historyGeneration);
+      if (!/^[0-9]{1,20}$/.test(historyGeneration)) throw new Error("Runtime 历史代次不可用，未读取线程历史。");
+      await threadHistory.load(wanted, historyGeneration, liveMessages(),
+        (method, body) => store.feature.read(method, body),
+        () => store.online() && sameTarget(target(), wanted) && string(store.snapshot().historyGeneration) === historyGeneration);
+    },
     async refresh(wanted) {
       check(wanted);
       if (wanted.threadId) throw new Error("当前线程不能直接重新读取；可切回主聊天后重新打开此线程。");

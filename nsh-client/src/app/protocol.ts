@@ -1,6 +1,6 @@
 import type { JsonObject } from "../features/contracts";
 
-const botMethods = new Set(["memory", "memoryFile", "library", "readFile", "readArtifact", "readUpload", "routines", "updateBot", "deleteBot", "stop", "renameWork", "dropWork", "startWork", "saveRoutine", "setRoutineEnabled", "deleteRoutine", "runRoutine", "cancelFollowUp", "respondPermission", "respondDecision", "steer", "unqueue", "renameArtifact", "setThreadModel"]);
+const botMethods = new Set(["memory", "memoryFile", "library", "readFile", "readArtifact", "readUpload", "threadHistory", "routines", "updateBot", "deleteBot", "stop", "renameWork", "dropWork", "startWork", "saveRoutine", "setRoutineEnabled", "deleteRoutine", "runRoutine", "cancelFollowUp", "respondPermission", "respondDecision", "steer", "unqueue", "renameArtifact", "setThreadModel"]);
 
 export function botScoped(method: string, body: JsonObject): boolean {
   return botMethods.has(method) || method === "olderThreads" && body.botId !== undefined;

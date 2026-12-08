@@ -205,6 +205,7 @@ export function createStore(native: NativeSession) {
       if (answer.sessionId !== sessionId || answer.botId !== (scoped ? selected : null) || answer.generation !== epoch || answer.method !== method
         || !/^[0-9]{1,20}$/.test(string(answer.requestId)) || !sameValue(answer.context, context) || !sameValue(answer.request, request)) throw new Error("读取结果身份不匹配。");
       if (answer.ok !== true) throw new Error(string(object(answer.error).message, "Host 读取失败。"));
+      if (method === "threadHistory" && !sameValue(answer.scope, { kind: "thread", botId: request.botId, taskId: body.taskId, threadId: body.threadId, cursor: body.cursor })) throw new Error("线程历史读取范围不匹配。");
       if ((method === "readArtifact" || method === "readUpload") && !sameValue(object(answer.value).target, request)) throw new Error("文件返回目标不匹配。");
       return answer.value ?? null;
     },
