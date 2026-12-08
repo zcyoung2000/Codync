@@ -11,6 +11,8 @@ import type { AppStore, CommandTicket } from "./store";
 import { sameValue } from "./protocol";
 import { discardChatUpload, stageChatUpload } from "./uploads";
 import { ThreadHistoryPages } from "./thread-history";
+import { MainHistoryPages } from "./main-history";
+import { mainHistorySource, readMainHistoryPage } from "./main-history-adapter";
 
 type SubmittedSend = { target: ChatTarget; sessionId: string; runtimeId: string; commandId?: string; nonce?: string; source: "chat" | "library"; captured: boolean };
 type PendingSendCommand = { target: ChatTarget; ticket: CommandTicket; source: "chat" | "library" };
@@ -30,6 +32,8 @@ export function createConversation(store: AppStore): Conversation {
   const stops = new Map<string, SubmittedStop>();
   const threadHistoryRevision = signal(0);
   const threadHistory = new ThreadHistoryPages(() => threadHistoryRevision.update(value => value + 1));
+  const mainHistoryRevision = signal(0);
+  const mainHistory = new MainHistoryPages(() => mainHistoryRevision.update(value => value + 1));
   const acknowledged = new Set<string>();
   const lanes = new Map<string, string>();
   const acknowledgements = new Map<string, { command: string; id: string; source?: "chat" | "library"; recorded: () => boolean }>();
@@ -72,9 +76,11 @@ export function createConversation(store: AppStore): Conversation {
   };
   const messages = (): ChatEntry[] => {
     threadHistoryRevision();
+    mainHistoryRevision();
     const selected = target();
     const live = liveMessages();
-    if (!selected?.threadId) return live;
+    if (!selected) return [];
+    if (!selected.threadId) return mainHistory.messages(mainHistorySource(store.state(), live));
     return threadHistory.messages(selected, string(store.snapshot().historyGeneration), live);
   };
   const check = (wanted: ChatTarget) => {
@@ -195,19 +201,23 @@ export function createConversation(store: AppStore): Conversation {
     bot: () => port.bots().find(bot => bot.id === target()?.botId) ?? null,
     threads: () => store.bots().flatMap(bot => array(object(bot.config).work).map(object).filter(task => string(task.id) && string(task.thread)).map(task => ({ botId: string(bot.id), taskId: string(task.id), threadId: string(task.thread), title: string(task.title), status: string(task.status) }))),
     history: () => {
-      const history = object(store.snapshot().history);
       const selected = target();
       const thread = !!selected?.threadId;
       if (selected) threadHistoryRevision();
       const historyGeneration = string(store.snapshot().historyGeneration);
       const threadPage = thread && selected ? threadHistory.status(selected, historyGeneration, liveMessages()) : null;
       const usableThreadGeneration = /^[0-9]{1,20}$/.test(historyGeneration);
-      return { loading: store.state().selecting === true || !thread && history.initialLoading === true,
-        loadingOlder: thread ? threadPage?.loading === true : history.loading === true && history.initialLoading !== true,
-        hasOlder: thread ? usableThreadGeneration && threadPage?.hasOlder === true : history.exhausted === false,
-        error: (thread ? threadPage?.error ?? "" : string(history.error)) || store.fault(),
-        ...(thread ? { ...(!usableThreadGeneration ? { olderUnavailableReason: "Runtime 历史代次不可用，无法安全读取更早消息。" } : {}),
-          refreshUnavailableReason: "当前线程不支持全量重新读取；可使用“加载更早消息”继续翻页。" } : {}) };
+      if (!thread) {
+        mainHistoryRevision();
+        const status = mainHistory.status(mainHistorySource(store.state(), liveMessages()));
+        return { ...status, error: status.error || store.fault() };
+      }
+      return { loading: store.state().selecting === true,
+        loadingOlder: threadPage?.loading === true,
+        hasOlder: usableThreadGeneration && threadPage?.hasOlder === true,
+        error: (threadPage?.error ?? "") || store.fault(),
+        ...(!usableThreadGeneration ? { olderUnavailableReason: "Runtime 历史代次不可用，无法安全读取更早消息。" } : {}),
+        refreshUnavailableReason: "当前线程不支持全量重新读取；可使用“加载更早消息”继续翻页。" };
     },
     activity: () => {
       const selected = target();
@@ -310,7 +320,12 @@ export function createConversation(store: AppStore): Conversation {
     },
     async loadOlder(wanted) {
       check(wanted);
-      if (!wanted.threadId) { await store.command("loadOlder", scoped(wanted)); return; }
+      if (!wanted.threadId) {
+        const source = mainHistorySource(store.state(), liveMessages());
+        await mainHistory.load(source, (context, beforeSeq) => readMainHistoryPage((method, body) => store.feature.read(method, body), context, beforeSeq),
+          () => store.online() && sameTarget(target(), wanted) && string(store.state().sessionId) === source.context.sessionId && string(store.snapshot().historyGeneration) === source.context.historyGeneration);
+        return;
+      }
       const historyGeneration = string(store.snapshot().historyGeneration);
       if (!/^[0-9]{1,20}$/.test(historyGeneration)) throw new Error("Runtime 历史代次不可用，未读取线程历史。");
       await threadHistory.load(wanted, historyGeneration, liveMessages(),

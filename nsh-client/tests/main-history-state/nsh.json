@@ -1,0 +1,8 @@
+{
+  "name": "Codync Main History State Fixture",
+  "id": "dev.codync.nsh.main-history-state-fixture",
+  "version": "0.1.0",
+  "nsh": "=0.8.0",
+  "entry": "App.tsx",
+  "dependencies": {}
+}

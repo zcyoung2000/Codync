@@ -162,9 +162,9 @@ function ConversationPane(props: PaneProps) {
     <If when={!!error() || !!port.history().error}>
       <View role="alert" class="flex-row flex-wrap items-center gap-2 border-b border-border px-4 py-2">
         <Text class="min-w-0 flex-1 text-sm text-destructive">{error() || port.history().error}</Text>
-        <Button label={target.threadId ? "重试加载更早消息" : "重试读取"}
-          disabled={!props.client.online() || (target.threadId ? paging() || !port.history().hasOlder : refreshing() || !!port.history().refreshUnavailableReason)}
-          onPress={() => { if (target.threadId) void loadOlder(true); else void refresh(); }} />
+        <Button label={target.threadId || port.history().olderError ? "重试加载更早消息" : "重试读取"}
+          disabled={!props.client.online() || (target.threadId || port.history().olderError ? paging() || !port.history().hasOlder : refreshing() || !!port.history().refreshUnavailableReason)}
+          onPress={() => { if (target.threadId || port.history().olderError) void loadOlder(true); else void refresh(); }} />
       </View>
     </If>
     <If when={port.history().loading}><Text testID="chat-history-loading" class="px-4 py-2 text-sm text-muted-foreground">正在加载聊天记录…</Text></If>

@@ -142,7 +142,7 @@ export interface Conversation {
   bot(): ChatBot | null;
   messages(): readonly ChatEntry[];
   threads(): readonly ChatThread[];
-  history(): { loading: boolean; loadingOlder: boolean; hasOlder: boolean; error: string; olderUnavailableReason?: string; refreshUnavailableReason?: string };
+  history(): { loading: boolean; loadingOlder: boolean; hasOlder: boolean; error: string; olderError?: boolean; olderUnavailableReason?: string; refreshUnavailableReason?: string };
   activity(): {
     working: boolean;
     canStop: boolean;
