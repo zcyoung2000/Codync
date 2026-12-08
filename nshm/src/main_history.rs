@@ -1,8 +1,103 @@
 use super::*;
+use std::collections::VecDeque;
+
+const UPDATE_JOURNAL_CAPACITY: usize = 32;
+const UPDATE_ENTRY_LIMIT: usize = 16 * 1024;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UpdateJournal {
+    through: u64,
+    dropped_through: u64,
+    records: VecDeque<Value>,
+    overflowed: bool,
+}
+
+impl Default for UpdateJournal {
+    fn default() -> Self {
+        Self {
+            through: 0,
+            dropped_through: 0,
+            records: VecDeque::new(),
+            overflowed: false,
+        }
+    }
+}
+
+impl UpdateJournal {
+    pub fn through(&self) -> u64 {
+        self.through
+    }
+
+    pub fn observe_entry(&mut self, entry: &Value) {
+        let bot_id = entry["botId"].as_str().filter(|id| !id.is_empty());
+        let Some(bot_id) = bot_id else {
+            self.push(json!({"botId":null,"kind":"invalidate"}));
+            return;
+        };
+        let Some(id) = entry["id"].as_str().filter(|id| !id.is_empty()) else {
+            self.push(json!({"botId":bot_id,"kind":"invalidate"}));
+            return;
+        };
+        let Some(seq) = entry["seq"].as_i64().filter(|seq| *seq > 0) else {
+            self.push(json!({"botId":bot_id,"kind":"invalidate"}));
+            return;
+        };
+
+        let change = if entry["data"]["removed"] == true {
+            Some(json!({"botId":bot_id,"kind":"remove","id":id,"seq":seq,
+                "rev":entry["rev"].as_i64().filter(|rev| *rev >= 0)}))
+        } else if let Some(message) = crate::message_from_entry(entry) {
+            let value = json!({"id":message.id,"botId":message.bot_id,"seq":message.seq,
+                "rev":message.rev,"kind":message.kind,"text":message.text,
+                "status":message.status,"data":message.data});
+            if serde_json::to_vec(&value).is_ok_and(|bytes| bytes.len() <= UPDATE_ENTRY_LIMIT) {
+                Some(json!({"botId":bot_id,"kind":"upsert","entry":value}))
+            } else {
+                Some(json!({"botId":bot_id,"kind":"invalidate"}))
+            }
+        } else if matches!(entry["kind"].as_str(), Some("user" | "agent" | "permission" | "notice")) {
+            Some(json!({"botId":bot_id,"kind":"remove","id":id,"seq":seq,
+                "rev":entry["rev"].as_i64().filter(|rev| *rev >= 0)}))
+        } else {
+            None
+        };
+
+        if let Some(change) = change {
+            self.push(change);
+        }
+    }
+
+    pub fn project(&self) -> Value {
+        json!({"through":self.through.to_string(),
+            "droppedThrough":self.dropped_through.to_string(),
+            "overflowed":self.overflowed,"records":self.records})
+    }
+
+    fn push(&mut self, mut record: Value) {
+        let Some(sequence) = self.through.checked_add(1) else {
+            self.overflowed = true;
+            self.records.clear();
+            self.dropped_through = u64::MAX;
+            return;
+        };
+        self.through = sequence;
+        record["sequence"] = sequence.to_string().into();
+        if self.records.len() == UPDATE_JOURNAL_CAPACITY
+            && let Some(dropped) = self.records.pop_front()
+        {
+            self.dropped_through = dropped["sequence"]
+                .as_str()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(sequence);
+        }
+        self.records.push_back(record);
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MainHistory {
     pub bot_id: Option<String>,
+    pub window_id: Option<u64>,
     pub before_seq: i64,
     pub initial_loading: bool,
     pub loading: bool,
@@ -18,6 +113,7 @@ impl Default for MainHistory {
     fn default() -> Self {
         Self {
             bot_id: None,
+            window_id: None,
             before_seq: i64::MAX,
             initial_loading: false,
             loading: false,
@@ -59,6 +155,7 @@ impl MainHistory {
         self.initial_loading = false;
         match page_boundary(answer, self.bot_id.as_deref().unwrap_or_default(), i64::MAX) {
             Ok((before, exhausted)) => {
+                self.window_id = Some(self.generation);
                 self.before_seq = before;
                 self.exhausted = exhausted;
                 self.error = None;

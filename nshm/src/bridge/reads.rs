@@ -325,6 +325,7 @@ fn execute(shared: &Shared, job: &Job) -> Result<Value, String> {
 fn main_history_context(snapshot: &Snapshot, body: &Value) -> Result<(), String> {
     if snapshot.selected_thread.is_some()
         || snapshot.main_history.initial_loading
+        || snapshot.main_history.window_id.is_none()
         || !snapshot.main_history.belongs_to_main_chat(snapshot)
         || snapshot.selected_bot.as_deref() != body["botId"].as_str()
         || numeric(&body["cursor"], "historyGeneration")? != snapshot.history_request_generation
@@ -395,11 +396,13 @@ fn main_history_page(
         }
     }).collect();
     let result = json!({
-        "target":{"botId":bot_id,"historyGeneration":body["cursor"]["historyGeneration"]},
+        "target":{"botId":bot_id,"historyGeneration":body["cursor"]["historyGeneration"],
+            "windowId":snapshot.main_history.window_id.expect("validated loaded window").to_string()},
         "entries":super::projection::messages(&messages),
         "removedIds":removed_ids,
         "nextCursor":next_cursor,
-        "exhausted":entries.len() < limit as usize
+        "exhausted":entries.len() < limit as usize,
+        "updatesThrough":snapshot.main_history_updates.through().to_string()
     });
     if serde_json::to_vec(&result)
         .map_err(|_| "invalid main history page JSON")?

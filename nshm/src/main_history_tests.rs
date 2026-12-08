@@ -82,6 +82,53 @@ fn entry(id: &str, seq: i64, text: &str) -> Value {
     json!({"id":id,"botId":"a","seq":seq,"kind":"user","data":{"text":text}})
 }
 
+#[test]
+fn main_history_update_journal_is_bounded_and_reports_evicted_sequence() {
+    let mut updates = main_history::UpdateJournal::default();
+    for seq in 1..=40 {
+        updates.observe_entry(&entry(&format!("entry-{seq}"), seq, "message"));
+    }
+    let projected = updates.project();
+    assert_eq!(projected["through"], "40");
+    assert_eq!(projected["droppedThrough"], "8");
+    assert_eq!(projected["records"].as_array().unwrap().len(), 32);
+    assert_eq!(projected["records"][0]["sequence"], "9");
+    assert_eq!(projected["records"][0]["kind"], "upsert");
+}
+
+#[test]
+fn main_history_update_journal_sends_removals_and_invalidation_instead_of_stale_rows() {
+    let mut updates = main_history::UpdateJournal::default();
+    updates.observe_entry(&json!({"id":"removed","botId":"a","seq":3,"rev":2,
+        "kind":"user","data":{"removed":true}}));
+    updates.observe_entry(&json!({"id":"oversized","botId":"a","seq":4,"kind":"user",
+        "data":{"text":"x".repeat(17 * 1024)}}));
+    updates.observe_entry(&json!({"type":"malformed"}));
+    let projected = updates.project();
+    assert_eq!(projected["records"][0]["kind"], "remove");
+    assert_eq!(projected["records"][0]["rev"], 2);
+    assert_eq!(projected["records"][1]["kind"], "invalidate");
+    assert_eq!(projected["records"][1]["botId"], "a");
+    assert_eq!(projected["records"][2]["kind"], "invalidate");
+    assert_eq!(projected["records"][2]["botId"], Value::Null);
+}
+
+#[test]
+fn failed_same_bot_reload_preserves_window_identity_but_successful_reload_replaces_it() {
+    let mut retained = main_history::MainHistory::initial("a".into(), 1);
+    retained.finish_initial(&json!({"entries":[entry("first",10,"first")]}));
+    let mut failed_attempt = main_history::MainHistory::initial("a".into(), 2);
+    retained.restore_after_selection(&failed_attempt, true, 2);
+    assert_eq!(retained.window_id, Some(1));
+    assert!(retained.belongs_to_main_chat(&Snapshot {
+        selected_bot: Some("a".into()), history_request_generation: 2,
+        ..Snapshot::default()
+    }));
+    failed_attempt.finish_initial(&json!({"entries":[entry("replacement",20,"replacement")]}));
+    assert_eq!(failed_attempt.window_id, Some(2));
+    assert_ne!(failed_attempt.window_id, retained.window_id);
+}
+
 fn state() -> Arc<Mutex<Snapshot>> {
     let mut history = main_history::MainHistory::initial("a".into(), 0);
     history.finish_initial(&json!({"entries":[entry("existing",20,"existing")]}));

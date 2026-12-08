@@ -16,6 +16,57 @@ pub(super) fn messages(rows: &[crate::Message]) -> Value {
     }).collect()
 }
 
+fn main_history_window(snapshot: &Snapshot, messages: &Value) -> Value {
+    let history = &snapshot.main_history;
+    let Some(bot_id) = history.bot_id.as_deref().filter(|_| {
+        history.window_id.is_some()
+            && history.belongs_to_main_chat(snapshot)
+            && snapshot.selected_thread.is_none()
+    }) else {
+        return Value::Null;
+    };
+    let window_id = history.window_id.expect("loaded main history window");
+    let Some(rows) = messages.as_array() else {
+        return json!({"botId":bot_id,"historyGeneration":snapshot.history_request_generation.to_string(),
+            "windowId":window_id.to_string(),"beforeSeq":null});
+    };
+    let mut first_delivered = None;
+    let mut first_hidden = None;
+    let mut has_persisted = false;
+    let mut unlocated_row = false;
+    for row in rows {
+        let id = row["id"].as_str();
+        if id.is_some_and(|id| id.starts_with("local-")) {
+            continue;
+        }
+        has_persisted = true;
+        if row["botId"].as_str() != Some(bot_id) || id.is_none_or(str::is_empty) {
+            unlocated_row = true;
+            continue;
+        }
+        let Some(seq) = row["seq"].as_i64().filter(|seq| *seq > 0 && *seq <= 9_007_199_254_740_991) else {
+            unlocated_row = true;
+            continue;
+        };
+        if row["truncated"] == true {
+            first_hidden = Some(first_hidden.map_or(seq, |hidden: i64| hidden.min(seq)));
+        } else {
+            first_delivered = Some(first_delivered.map_or(seq, |first: i64| first.min(seq)));
+        }
+    }
+    let before_seq = if unlocated_row {
+        None
+    } else if let Some(first) = first_delivered {
+        (first_hidden.is_none_or(|hidden| hidden >= first)).then(|| first.to_string())
+    } else if !has_persisted {
+        Some(i64::MAX.to_string())
+    } else {
+        None
+    };
+    json!({"botId":bot_id,"historyGeneration":snapshot.history_request_generation.to_string(),
+        "windowId":window_id.to_string(),"beforeSeq":before_seq})
+}
+
 fn public_config(config: &Value) -> Value {
     let mut result = super::features::public_config(config)
         .as_object()
@@ -80,6 +131,7 @@ pub(super) fn project(shared: &Shared, snapshot: Option<&Snapshot>) -> Value {
         "connected":snapshot.is_some(),"generation":shared.generation.load(Ordering::Acquire).to_string(),
         "selecting":shared.selecting.load(Ordering::Acquire),"commands":commands,"snapshot":null});
     if let Some(snapshot) = snapshot {
+        let projected_messages = messages(&snapshot.messages);
         let bots: Vec<_> = snapshot.bots.iter().take(200).map(|bot| {
             bounded(json!({"id":bot.id,"name":bot.name,"backend":bot.backend,"status":bot.status,
                 "activity":bot.activity,"unread":bot.unread,"config":public_config(&bot.config)}),16*1024,
@@ -109,12 +161,13 @@ pub(super) fn project(shared: &Shared, snapshot: Option<&Snapshot>) -> Value {
             "historyGeneration":snapshot.history_request_generation.to_string(),"responseState":snapshot.response_state,
             "responseBotId":snapshot.response_bot_id,"responseAfterSeq":snapshot.response_after_seq,
             "notice":snapshot.notice.chars().take(2048).collect::<String>(),"bots":bots,
-            "messages":messages(&snapshot.messages),"threadMessages":messages(&snapshot.thread_messages),
+            "messages":projected_messages,"threadMessages":messages(&snapshot.thread_messages),
             "traceMessages":messages(&snapshot.trace_messages),"threadTitle":snapshot.thread_title.chars().take(512).collect::<String>(),
             "threadStatus":snapshot.thread_status.chars().take(512).collect::<String>(),
             "history":{"beforeSeq":snapshot.main_history.before_seq.to_string(),"loading":snapshot.main_history.loading,
                 "initialLoading":snapshot.main_history.initial_loading,"exhausted":snapshot.main_history.exhausted,
-                "error":snapshot.main_history.error},
+                "error":snapshot.main_history.error,"window":main_history_window(snapshot,&projected_messages),
+                "updates":snapshot.main_history_updates.project()},
             "sendReceipts":sends,"apiReceipts":apis,"apiPending":snapshot.api_action_reservations.iter().map(|id|id.to_string()).collect::<Vec<_>>(),
             "reactions":reactions,"reactionObservations":observations,"libraryUpdates":bounded(snapshot.library_updates.clone(),128*1024,json!({"resync":true})),
             "truncated":{"bots":snapshot.bots.len()>200,"messages":snapshot.messages.len()>200,"threadMessages":snapshot.thread_messages.len()>200,"traceMessages":snapshot.trace_messages.len()>200}});
@@ -130,6 +183,7 @@ pub(super) fn project(shared: &Shared, snapshot: Option<&Snapshot>) -> Value {
                 value["snapshot"][key] = Value::Null;
             }
             value["snapshot"]["truncated"]["budget"] = true.into();
+            value["snapshot"]["history"]["window"]["beforeSeq"] = Value::Null;
         }
     }
     if serde_json::to_vec(&value).is_ok_and(|bytes| bytes.len() > POLL_LIMIT) {
