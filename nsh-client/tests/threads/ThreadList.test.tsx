@@ -37,6 +37,23 @@ test("needsYou stays separate, owner groups keep roster order and ungrouped crea
   expect(threadSections(rows, { ...options(), query: " WRITING " }).flatMap(section => section.rows).length).toBe(1);
 });
 
+test("equal status and creation times preserve roster and Host work order", () => {
+  const ordered: JsonObject[] = [
+    { id: "z-owner", name: "Later alphabetically", config: { work: [
+      { id: "z-task", title: "First from Host", status: "working", createdAt: 10 },
+      { id: "a-task", title: "Second from Host", status: "working", createdAt: 10 },
+    ] } },
+    { id: "a-owner", name: "Earlier alphabetically", config: { work: [
+      { id: "first-owner-task", title: "Next roster row", status: "working", createdAt: 10 },
+    ] } },
+  ];
+  const rows = collectThreads(ordered, []);
+  expect(threadSections(rows, options("all", "none", "created")).flatMap(section => section.rows.map(row => row.task.id)))
+    .toEqual(["z-task", "a-task", "first-owner-task"]);
+  expect(threadSections(rows, options("all", "none", "status")).flatMap(section => section.rows.map(row => row.task.id)))
+    .toEqual(["z-task", "a-task", "first-owner-task"]);
+});
+
 test("thread filters, grouping and folds change the real Shell list", async () => {
   const app = await open("./ThreadListFixture.tsx", { width: 1200, height: 900, colorScheme: "light" });
   await app.waitFor("text:7 项工作", { timeout: 30_000 });

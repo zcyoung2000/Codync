@@ -34,13 +34,14 @@ export function collectThreads(bots: JsonObject[], older: JsonObject[]): ThreadR
 export function threadSections(rows: ThreadRow[], options: { query: string; filter: ThreadFilter; grouping: ThreadGrouping; order: ThreadOrder }): ThreadSection[] {
   const query = options.query.trim().toLocaleLowerCase();
   const rank = (task: JsonObject) => task.status === "needsYou" ? 0 : task.status === "working" ? 1 : task.status === "waiting" ? 2 : 3;
-  const visible = rows.filter(({ task, owner }) => {
+  const visible = rows.map((row, sourceOrder) => ({ row, sourceOrder })).filter(({ row: { task, owner } }) => {
     const status = string(task.status);
     return (options.filter === "all" || options.filter === "active" && activeStatuses.has(status)
       || options.filter === "needsYou" && status === "needsYou" || options.filter === "ended" && endedStatuses.has(status))
       && `${string(task.title)} ${string(owner.name)}`.toLocaleLowerCase().includes(query);
-  }).sort((left, right) => (options.order === "status" ? rank(left.task) - rank(right.task) : 0)
-    || number(right.task.createdAt) - number(left.task.createdAt) || left.key.localeCompare(right.key));
+  }).sort((left, right) => (options.order === "status" ? rank(left.row.task) - rank(right.row.task) : 0)
+    || number(right.row.task.createdAt) - number(left.row.task.createdAt) || left.sourceOrder - right.sourceOrder)
+    .map(({ row }) => row);
   const groups = new Map<string, ThreadSection>();
   for (const row of visible) {
     const urgent = row.task.status === "needsYou";
