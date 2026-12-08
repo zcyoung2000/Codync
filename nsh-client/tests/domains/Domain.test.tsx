@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { usageOutOfDate, usageWindowTitle } from "../../src/features/settings/usage-model";
+import { createUsageProviderList, usageOutOfDate, usageWindowTitle } from "../../src/features/settings/usage-model";
 import { followUpLine } from "../../src/features/routines/follow-up";
 
 test("Routine follow-ups distinguish due, same-day, and another-day times", () => {
@@ -27,6 +27,28 @@ test("Usage marks failed checks only when a login has retained readings", () => 
   expect(usageOutOfDate({ windows })).toBe(false);
   expect(usageOutOfDate({ windows: [], failedAt: 123 })).toBe(false);
   expect(usageOutOfDate({ windows, failedAt: "invalid" })).toBe(false);
+});
+
+test("Usage readings follow services order without inventing or hiding provider membership", () => {
+  const providers = createUsageProviderList();
+  expect(providers({ providers: [{ id: "alpha" }, { id: "beta" }, { id: "legacy" }], services: [{ id: "beta", shown: false }, { id: "unread", shown: true }, { id: "alpha", shown: true }] }).map(provider => provider.id)).toEqual(["beta", "alpha", "legacy"]);
+  expect(providers({ providers: [{ id: "beta" }, { id: "alpha" }], services: [{ id: "alpha" }, { id: "beta" }] }).map(provider => provider.id)).toEqual(["alpha", "beta"]);
+});
+
+test("Usage retains first-seen order for unlisted providers and replaces their readings", () => {
+  const providers = createUsageProviderList();
+  providers({ providers: [{ id: "alpha", windows: [{ percent: 10 }] }, { id: "beta" }] });
+  expect(providers({ providers: [{ id: "beta" }, { id: "alpha", windows: [{ percent: 20 }] }, { id: "gamma" }] })).toEqual([{ id: "alpha", windows: [{ percent: 20 }] }, { id: "beta" }, { id: "gamma" }]);
+  expect(providers({ providers: [{ id: "beta" }] }).map(provider => provider.id)).toEqual(["beta"]);
+  expect(providers({ providers: [{ id: "beta" }, { id: "alpha" }] }).map(provider => provider.id)).toEqual(["alpha", "beta"]);
+});
+
+test("Usage clears first-seen ordering when the read state is cleared", () => {
+  const providers = createUsageProviderList();
+  providers({ providers: [{ id: "alpha" }, { id: "beta" }] });
+  expect(providers({ providers: [] })).toEqual([]);
+  expect(providers(null)).toEqual([]);
+  expect(providers({ providers: [{ id: "beta" }, { id: "alpha" }] }).map(provider => provider.id)).toEqual(["beta", "alpha"]);
 });
 
 test("Routine editor submits previewed triggers and a numeric bounded timeout", async () => {
