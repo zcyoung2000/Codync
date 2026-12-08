@@ -228,6 +228,17 @@
 
 **节点判断：**Settings General 与侧栏入口的静态映射完成；本轮仅修复已确认平台来源的两个本机标签。偏好缺失项没有完整效果消费链或需要 Remote/native 能力，不伪造控件。未运行测试、构建、check、Host、Remote 或 UI；UI 及真实平台标签仍未验收。
 
+### U0b 增量源码映射：Routines 列表状态摘要
+
+本轮只读对照官方 `renderer/views/routines/RoutinesView.tsx`、`routines/routine.ts` 与 TSX `features/routines/RoutinesPage.tsx`、冻结 `feature-contract.md` 的 `routines` read 条目；不重复 U6a Follow-up 时间 formatter 的实现审查。
+
+| 官方行为 | 当前 TSX 行为 | 结果与依赖 |
+| --- | --- | --- |
+| Routine 列表第二行优先显示 active run 状态；否则显示 schedule error、最近 failed/interrupted run 状态，最后退回排程描述（`summary`/`runLabel`/`scheduleLine`） | 卡片显示 `triggerDescriptions`、`instruction` 和 `lastError`；列表代码未读取 `listing.value().runs` 或构造运行摘要 | 是可见行为差异。官方 `RoutineListing` 包含 `runs`，但当前冻结 native read 表只说明 `{botId}` 的公开 listing，未冻结 TSX 可依赖的 runs 字段/状态集合及顺序语义；不能从运行事件或其它页面拼造。先要精确读取字段契约，再单独静态适配 |
+| 官方在 Routine 区域提供 Follow-up 列表与取消、Routine 开关、点行编辑/新建，并以同一 listing 载入 Runs | TSX 提供 Follow-up、enable、新建/编辑/运行/删除/Webhook 操作及显式刷新；Follow-up 文案已由 U6a 对照 | 列表与编辑的入口已有实现；其正确性、更新频率/事件行为和真实 Host 结果未在本轮验收。保留单独的运行验证门禁 |
+
+**节点判断：**Routine 列表入口静态对照已补充，但状态摘要依赖精确 `runs` 投影契约，属于明确 native contract 阻断；本轮不改产品代码、不新增接口、不运行测试/build/check/Host/UI。完整 Routines route 仍未审完，尤其编辑器各触发方式与空/加载/错误/离线状态尚未逐项映射。
+
 ### U0b 路由覆盖清单（当前源码映射范围）
 
 该表追踪路由/入口级源码对照，不代表对应产品功能已验收；“已审”只覆盖备注中列出的行为范围。官方入口以 `official-electron/apps/desktop/src/renderer/` 为准，TSX 以 `nsh-client/src/app/MainWindow.tsx` 与页面实现为准。
@@ -242,7 +253,7 @@
 | `settings/UsageLimits` / `UsageChooser` | `UsagePage` | 已审 read/order/shown 与 label/旧读数；拖动交互未审/未接 |
 | `settings/SettingsView` | `SettingsPage` | General/侧栏路由映射本轮完成；Account、Language、text size、System/Privacy 与 Support 的缺项及条件见上表；Access/Voice/Updates 子页行为仍未审 |
 | `bots/MemoryView` / `MemoryFiles` / `MemoryInfoSheet` | `MemoryPage`/model/controller | 已审只读职责与入口映射；运行/视觉未验收 |
-| `routines/RoutinesView` | `RoutinesPage` | 只审 Follow-up 文案/时间映射；完整列表、编辑、日程、Webhook 等路由行为未审 |
+| `routines/RoutinesView` | `RoutinesPage` | Follow-up 时间已审；本轮补审列表入口与状态摘要，发现 runs 字段/顺序契约缺口；编辑器各触发类型、错误/加载/离线及 Host 更新语义仍未审 |
 | `marketplace/MarketplaceView` 及子页 | `ExtensionsPage` | 未审 U0b 路由映射；Connector/Webhook 有独立阶段记录和验证熔断 |
 | `library/LibraryView` | `MainWindow` 的可选 `props.library` | 未审完整路由映射；Library 页面由外部 adapter 注入，不能仅按占位或组件存在推导完整 |
 
@@ -275,6 +286,7 @@
 | U0b Network/Usage 源码映射 | 本轮静态对照完成，全量节点仍进行中 | Network 高级管理依赖原生精确动作和多 Session roster；Usage 读写接线与原版交互差异见执行记录；无实现/测试 |
 | U0b Computers 路由源码映射 | 本轮静态对照完成，全量节点仍进行中 | 本机 Host 状态与 connect/refresh 已接线；SSH/账户/Cloud/配对/其他账户电脑依赖未启用的 Remote session 和可信 native 投影/回执；无安全独立差异，本轮无代码实现或运行验收 |
 | U0b Settings 主路由映射 | 静态对照完成；两处平台标签已修复，待验收 | 官方 `window.codync.platform === 'darwin'` 与生成声明 `process.platform === 'macos'` 已按各自平台枚举映射；本轮改 Computers 标题和 Settings 分组文案。其余 General 缺项按消费链/Remote/native 依赖记录，未造空控件；测试/build/UI 未运行 |
+| U0b Routines 列表状态摘要 | 静态对照完成；runs 显示依赖阻断 | 官方摘要优先级已逐项核源码；TSX 未消费 runs，冻结 read 表未定义准确 runs 字段/状态/顺序。未臆造接口或运行状态，编辑器其余行为待审；未运行验证 |
 | U8a Usage label/旧读数状态 | 已静态接线待验收 | 按官方 windowTitle/isOutOfDate 消费 label/failedAt，缺 label 兼容旧别名；新增2项模型用例及既有 UI fixture 修订执行0；无原生修改或真实服务请求 |
 | U6a Routine Follow-up 时间 | 已静态接线待验收 | 对照官方 `followUpLine` 实现到期/同日/跨日显示，使用所选语言和系统时区；新增 formatter 回归源码及隔离 Routine fixture/UI 断言，执行0；无原生改动 |
 | U2b 并行线程能力门控 | 本轮实现完成，静态审查后提交 | 官方 BotEditor 仅在 saved.maxThreads 可用时显示；TSX 使用同 ID 的当前 `botConfig()` 字段存在性区分缺省（不支持）与 null（Unlimited），新 Bot/不支持 Host 不显示控件。沿现有 draft/updateBot，无 native 扩展；熔断测试/build/UI 未运行 |
