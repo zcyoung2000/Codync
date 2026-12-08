@@ -117,22 +117,41 @@ export class ChatSession {
   restoreDrafts(value: unknown): void {
     const saved = object(value);
     if (saved.version !== 1 || !Array.isArray(saved.lanes) || saved.lanes.length > MAX_LANES) throw new Error("保存的聊天草稿格式无效。");
-    for (const raw of saved.lanes) {
+    const keys = new Set<string>();
+    const restored = saved.lanes.map(raw => {
       const row = object(raw);
       const key = string(row.key);
       let identity: unknown;
-      try { identity = JSON.parse(key); } catch { continue; }
+      try { identity = JSON.parse(key); } catch { throw new Error("保存的聊天草稿身份无效。"); }
       if (!Array.isArray(identity) || identity.length !== 3 || typeof identity[0] !== "string" || !identity[0] || identity.some(part => part !== null && (typeof part !== "string" || part.length > 512))
-        || (identity[1] === null) !== (identity[2] === null) || typeof row.text !== "string" || row.text.length > 32 * 1024 || !Array.isArray(row.files) || row.files.length > MAX_FILES) continue;
+        || (identity[1] === null) !== (identity[2] === null) || identity[1] === "" || identity[2] === ""
+        || typeof row.text !== "string" || row.text.length > 32 * 1024 || !Array.isArray(row.files) || row.files.length > MAX_FILES) throw new Error("保存的聊天草稿条目无效。");
       const target: ChatTarget = { botId: identity[0], epoch: 0, ...(identity[1] === null ? {} : { taskId: identity[1], threadId: identity[2] }) };
-      const existing = this.lanes.get(laneKey(target));
-      if (existing && existing.draft.version !== 0) continue;
-      const abandonedUploads = row.files.length;
+      const normalized = laneKey(target);
+      if (keys.has(normalized)) throw new Error("保存的聊天草稿包含重复目标。");
+      keys.add(normalized);
       const quote = object(row.reply);
-      const reply: ReplyQuote | null = typeof quote.id === "string" && typeof quote.author === "string" && typeof quote.text === "string" && quote.id.length <= 512 && quote.author.length <= 512 && quote.text.length <= 500 ? { id: quote.id, author: quote.author, text: quote.text, ...(typeof quote.artifact === "string" ? { artifact: quote.artifact } : {}), ...(quote.part === true ? { part: true } : {}) } : null;
-      const lane = this.lane(target);
-      lane.draft = { version: ++this.generation, text: row.text, files: [], reply };
-      if (abandonedUploads) lane.notice = `${abandonedUploads} 个附件暂存不会跨应用会话恢复；文字草稿和引用已恢复，请重新添加附件。`;
+      let reply: ReplyQuote | null = null;
+      if (row.reply !== null) {
+        if (typeof quote.id !== "string" || !quote.id || quote.id.length > 512 || typeof quote.author !== "string" || quote.author.length > 512
+          || typeof quote.text !== "string" || quote.text.length > 500 || quote.artifact !== undefined && typeof quote.artifact !== "string"
+          || quote.part !== undefined && typeof quote.part !== "boolean") throw new Error("保存的聊天引用无效。");
+        reply = { id: quote.id, author: quote.author, text: quote.text, ...(typeof quote.artifact === "string" ? { artifact: quote.artifact } : {}), ...(quote.part === true ? { part: true } : {}) };
+      }
+      return { key: normalized, target, text: row.text, reply, abandonedUploads: row.files.length };
+    });
+    const missing = restored.filter(row => !this.lanes.has(row.key)).length;
+    const overflow = Math.max(0, this.lanes.size + missing - MAX_LANES);
+    const disposable = [...this.lanes].filter(([key, lane]) => !keys.has(key) && !lane.send && !lane.staging
+      && !lane.draft.text && !lane.draft.files.length && !lane.draft.reply).slice(0, overflow);
+    if (disposable.length < overflow) throw new Error("原有与当前草稿超过本机容量；没有覆盖已有输入。");
+    for (const [key] of disposable) this.lanes.delete(key);
+    for (const row of restored) {
+      const existing = this.lanes.get(row.key);
+      if (existing && (existing.draft.version !== 0 || existing.staging)) continue;
+      const lane = this.lane(row.target);
+      lane.draft = { version: ++this.generation, text: row.text, files: [], reply: row.reply };
+      if (row.abandonedUploads) lane.notice = `${row.abandonedUploads} 个附件暂存不会跨应用会话恢复；文字草稿和引用已恢复，请重新添加附件。`;
     }
     this.changed();
   }
