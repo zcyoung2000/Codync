@@ -33,6 +33,7 @@ export function createStore(native: NativeSession) {
   const page = signal<AppPage>("bots");
   const chatSession = new ChatSession();
   const waiters = new Set<Waiter>();
+  const pollListeners = new Set<() => void>();
   const pendingScopes = new Set<string>();
   let closed = false;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -78,6 +79,7 @@ export function createStore(native: NativeSession) {
       fault.set("");
       state.set(next);
       roster.set(array(object(next.snapshot).bots).map(object));
+      for (const listener of pollListeners) listener();
       for (const waiter of [...waiters]) {
         const result = waiter.test(next);
         if (result) { clearTimeout(waiter.timer); waiters.delete(waiter); waiter.resolve(result); }
@@ -299,6 +301,8 @@ export function createStore(native: NativeSession) {
     if (closed) return;
     closed = true;
     state.set({ ...state(), closed: true });
+    for (const listener of pollListeners) listener();
+    pollListeners.clear();
     if (timer) clearInterval(timer);
     for (const waiter of waiters) { clearTimeout(waiter.timer); waiter.reject(new Error("会话已关闭；未自动重发请求。")); }
     waiters.clear();
@@ -326,6 +330,7 @@ export function createStore(native: NativeSession) {
   return {
     state: () => state(), snapshot, bots, bot, botId, generation, identity, online, notice: () => notice(), notify, fault: () => fault(), connectionAction: () => connectionAction(), selectionAction: () => selectionAction(), mutationReceipts: () => mutationReceipts(),
     feature, command, submit, complete, acknowledge, wait, tick, close, page, chatSession, startThread,
+    subscribePoll: (listener: () => void) => { pollListeners.add(listener); return () => { pollListeners.delete(listener); }; },
     openThread, retryThreadOpen, threadOpenState: threadNavigation.state,
     preparedChat: typeof native.uploadChunk === "function", uploadChunk,
     connect: () => runConnectionAction("connect"),

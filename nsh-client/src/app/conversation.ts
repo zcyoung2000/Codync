@@ -62,11 +62,11 @@ export function createConversation(store: AppStore): Conversation {
     const thread = object(store.snapshot().selectedThread);
     return { botId, epoch, ...(thread.botId === botId && string(thread.taskId) && string(thread.threadId) ? { taskId: string(thread.taskId), threadId: string(thread.threadId) } : {}) };
   };
-  const liveMessages = (): ChatEntry[] => {
+  const liveMessages = (main = false): ChatEntry[] => {
     const selected = target();
     if (!selected) return [];
-    const owner = selected.threadId ?? selected.botId;
-    return array(store.snapshot()[selected.threadId ? "threadMessages" : "messages"]).map(object).filter(row => row.botId === owner && row.truncated !== true).map(row => {
+    const owner = main ? selected.botId : selected.threadId ?? selected.botId;
+    return array(store.snapshot()[!main && selected.threadId ? "threadMessages" : "messages"]).map(object).filter(row => row.botId === owner && row.truncated !== true).map(row => {
       const data = object(row.data);
       const revision = row.rev;
       return { id: string(row.id), botId: owner, seq: number(row.seq, -1), kind: string(row.kind), text: string(row.text),
@@ -74,6 +74,9 @@ export function createConversation(store: AppStore): Conversation {
         ...(typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0 ? { rev: revision } : {}), local: string(row.id).startsWith("local-") };
     });
   };
+  const observeMainHistory = () => untracked(() => mainHistory.observe(mainHistorySource(store.state(), liveMessages(true))));
+  cleanup(store.subscribePoll(observeMainHistory));
+  observeMainHistory();
   const messages = (): ChatEntry[] => {
     threadHistoryRevision();
     mainHistoryRevision();
@@ -323,7 +326,9 @@ export function createConversation(store: AppStore): Conversation {
       if (!wanted.threadId) {
         const source = mainHistorySource(store.state(), liveMessages());
         await mainHistory.load(source, (context, beforeSeq) => readMainHistoryPage((method, body) => store.feature.read(method, body), context, beforeSeq),
-          () => store.online() && sameTarget(target(), wanted) && string(store.state().sessionId) === source.context.sessionId && string(store.snapshot().historyGeneration) === source.context.historyGeneration);
+          () => store.online() && sameTarget(target(), wanted) && string(store.state().sessionId) === source.context.sessionId
+            && string(store.snapshot().historyGeneration) === source.context.historyGeneration
+            && string(object(object(store.snapshot().history).window).windowId) === source.context.windowId);
         return;
       }
       const historyGeneration = string(store.snapshot().historyGeneration);

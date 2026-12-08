@@ -1,6 +1,21 @@
 # 主聊天分页 TSX 状态层
 
-本阶段完成独立页状态及 Store/Conversation 接线，尚未完成真实主聊天分页。`mainHistory` 的请求和返回映射是集中封装的候选，当前集成 native 尚未导出它；不能把 mock 通过当作冻结契约或 Host 可用证据。工作线程的 `threadHistory` 不参与本实现。
+最终 native 交付与 TSX 窗口/journal 接线已进入集成分支，运行验收尚未完成。下文“初始阶段”保留旧候选与历史测试事实，不能据此宣称最终接线已运行通过。工作线程的 `threadHistory` 不参与本实现。
+
+## 最终冻结契约接线（静态实现，运行 0）
+
+交付 `main-history-window-final-delivery/main-history-window.final.increment.patch` SHA-256 为 `5d17c1d9e01013defadcd908a8f4848dc131c56337b9f5ccae239f9b39eae7bd`。独立检查 Git 实际父链：`0471473` 的直接父是 `247b2c1`，`de6c87c` 是累计增量基线，不是最终提交的直接父。集成原 HEAD `27198a4` 没有 typed-read 前置；按最终 HANDOFF 的精确链 cherry-pick `de6c87c,d1571c5,467ad39,247b2c1,0471473`，未混用中间材料或重复应用累计 patch。对应集成提交 `ed4e871,6a3557f,c64c0b3,b9ac22d,3b61461`，已普通 push；原生 owner 树未编辑。最终 8 个变更文件与 63 个其余输入共 71 hash 全匹配 manifest；typed-read 前置路径与集成祖先一致。该审计不等同编译或行为验证。
+
+- 请求仍是 `read('mainHistory',{generation,botId,cursor:{botId,historyGeneration,beforeSeq},limit:100})`；Store 注入并核对 Session/bridge generation/request/context，scope 为 `{kind:'mainHistory',botId,cursor}`。
+- value 精确消费 `target:{botId,historyGeneration}`、顶层 `windowId/updatesThrough`、`entries/removedIds/exhausted/nextCursor`。起始游标只取同一 poll 的 `history.window`，不取 raw beforeSeq、raw exhausted、trace 或 TSX min。200 行集合截断不再封锁分页。
+- `windowId` 标识成功装载窗口，成功 refetch 即使漏看 loading 也替换旧页；失败重载保留窗口与 cursor，更新请求代次并取消旧 pending。静态实核 `projection.rs:main_history_window`：window.historyGeneration 为当前请求代次，失败重载并不冻结该字段，只有 windowId 保留。
+- Store 每次有效 poll 通知长寿命 Conversation，消费各 Bot 的连续 journal；无需页面渲染驱动同步。其他 Bot 记录推进水位，不跨 Bot 合并；新增窗口外旧行不形成断开的历史。按 ID/seq/rev 保留旧页更新和撤回墓碑；缺 rev 的撤回直到成功新窗口才可解除。
+- 页领先 poll 时暂存，等待连续更新达到 updatesThrough，在同一 20 秒 read 预算内完成；超时保留当前历史和 cursor，可显式重试。合并回放读取期间事件，并保留更晚版本及墓碑。
+- droppedThrough 越过已消费水位、overflow、sequence 缺口、invalidate 或 ID/seq 冲突取消旧 pending 并递增本地 serial；有可信窗口则重基，无可信窗口保留旧展示并标记 stale。重基前迟到页不能应用。没有自动重新请求页或 action ACK。
+
+本次更新 `tests/main-history-state` 的状态与实际 Store/Conversation 夹具，覆盖上述路径；**执行 0**，没有换名、filter 或入口重新运行该已达三轮的目标。最终 native 新增 7 回归函数也执行 0；typed-read 前置测试同样未由本线程运行。仅做源码/内容 hash/提交范围和 `git diff --check` 审查。未运行 build/check/fmt/Host/Remote/视觉 runner，既有 rustfmt 未通过及全部熔断仍保留。真实生成绑定、跨页 SSE、实际 Host 和视觉/E2E 仍未验收。
+
+## 初始阶段依据与历史记录（以下不代表最终运行验收）
 
 ## 原版行为与对应实现
 

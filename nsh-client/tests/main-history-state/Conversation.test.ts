@@ -2,15 +2,14 @@ import { expect, test } from "nsh/test";
 import { createConversation } from "../../src/app/conversation";
 import { createStore, type NativeSession } from "../../src/app/store";
 import { readContext } from "../../src/app/protocol";
-import type { ChatEntry } from "../../src/features/chat/contracts";
-import { object, type Json, type JsonObject } from "../../src/features/contracts";
+import { object, type JsonObject } from "../../src/features/contracts";
 
 function entry(botId: string, seq: number): JsonObject {
   return { id: `${botId}-${seq}`, botId, seq, rev: 1, kind: "user", text: `message-${seq}`, data: { text: `message-${seq}` } };
 }
 
 function page(botId: string, rows: JsonObject[], beforeSeq: string | null): JsonObject {
-  return { target: { botId }, entries: rows, exhausted: beforeSeq === null,
+  return { target: { botId, historyGeneration: "7" }, windowId: "10", updatesThrough: "0", entries: rows, removedIds: [], exhausted: beforeSeq === null,
     nextCursor: beforeSeq === null ? null : { botId, historyGeneration: "7", beforeSeq } };
 }
 
@@ -19,6 +18,9 @@ class MainHistorySession implements NativeSession {
   generation = "1";
   botId = "bot-a";
   historyGeneration = "7";
+  windowId = "10";
+  updates: JsonObject = { through: "0", droppedThrough: "0", overflowed: false, records: [] };
+  pageThrough = "0";
   beforeSeq = "201";
   live = Array.from({ length: 200 }, (_, index) => entry(this.botId, 201 + index));
   reads: JsonObject[] = [];
@@ -30,7 +32,8 @@ class MainHistorySession implements NativeSession {
   snapshot(): JsonObject {
     return { online: true, selectedBot: this.botId, selectedThread: null, historyGeneration: this.historyGeneration,
       bots: [{ id: this.botId, name: this.botId, status: "idle", config: {} }], messages: this.live,
-      traceMessages: [], history: { beforeSeq: this.beforeSeq, loading: false, initialLoading: false, exhausted: false, error: "" },
+      traceMessages: [], history: { window: { botId: this.botId, historyGeneration: this.historyGeneration, windowId: this.windowId, beforeSeq: this.beforeSeq },
+        updates: this.updates, loading: false, initialLoading: false, exhausted: false, error: "" },
       truncated: { messages: false, traceMessages: false } };
   }
 
@@ -55,13 +58,14 @@ class MainHistorySession implements NativeSession {
       this.holdNext = false;
       return new Promise(resolve => { this.pending = { body, context, resolve }; });
     }
-    return this.answer(body, context, page(this.botId, Array.from({ length: 100 }, (_, index) => entry(this.botId, 101 + index)), "101"));
+    return this.answer(body, context, { ...page(this.botId, Array.from({ length: 100 }, (_, index) => entry(this.botId, 101 + index)), "101"), updatesThrough: this.pageThrough });
   }
 
   selectBot(botId: string): void {
     this.generation = String(Number(this.generation) + 1);
     this.botId = botId;
     this.historyGeneration = String(Number(this.historyGeneration) + 1);
+    this.windowId = String(Number(this.windowId) + 1);
     this.beforeSeq = "901";
     this.live = Array.from({ length: 100 }, (_, index) => entry(botId, 901 + index));
   }
@@ -124,5 +128,22 @@ test("switching Bot fences an outstanding page and never merges it into the next
     expect(conversation.target()?.botId).toBe("bot-b");
     expect(conversation.messages().map(row => row.botId)).toEqual(Array(100).fill("bot-b"));
     expect(native.commands).toEqual([]);
+  } finally { store.close(); }
+});
+
+test("Store polls release a staged page and consume removals without a transcript render", async () => {
+  const { native, store, conversation } = fixture();
+  try {
+    native.pageThrough = "1";
+    const pending = conversation.loadOlder(conversation.target()!);
+    await Promise.resolve();
+    await Promise.resolve();
+    native.updates = { through: "1", droppedThrough: "0", overflowed: false,
+      records: [{ sequence: "1", botId: "bot-a", kind: "remove", id: "bot-a-101", seq: 101, rev: 2 }] };
+    store.tick();
+    await pending;
+    expect(conversation.messages().some(row => row.id === "bot-a-101")).toBe(false);
+    expect(conversation.messages().length).toBe(299);
+    expect(conversation.history().loadingOlder).toBe(false);
   } finally { store.close(); }
 });
