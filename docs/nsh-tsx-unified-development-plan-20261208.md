@@ -165,11 +165,28 @@
 
 ## 执行记录与当前门禁
 
+### U0b 增量源码映射：Memory（只读职责核对）
+
+本轮在 U4a.2 等待期间只核源码职责与入口，不重复既有 Memory fixture/截图审查，不勾选全量 inventory，不把文件对应关系当行为验收。对应 BOT-03 / UI-04，现有 `nsh-tsx-status.md` 的 Memory 局部证据保持原范围。
+
+| 官方源文件 | 当前 TSX 接线点 | 已证源码职责 / 仍待验收 |
+| --- | --- | --- |
+| `renderer/views/bots/MemoryView.tsx` | `features/memory/MemoryPage.tsx`、`model.ts` | 官方 MemoryCard 为只读事实/笔记、Dreams、Harness 记忆展示；TSX 有分层页面与设置控件。`app/MainWindow.tsx` Memory 菜单在无 Bot 时禁用，memory 路由挂载页面并提供返回聊天入口。入口存在不代表初载/跨 Bot/Host 状态已验收 |
+| `renderer/views/bots/MemoryFiles.tsx` | `MemoryPage.tsx` 的笔记行/详情，`controller.ts::openNote` | TSX 通过 `memoryFile` 读取当前笔记；没有从此映射推导文件写入能力。官方笔记内容只读，用户通过告诉 Bot 修改；不可将缺直接编辑器误列为官方基础功能缺口 |
+| `renderer/views/bots/MemoryInfoSheet.tsx` | `features/memory/info.ts` 与页面说明弹层 | Harness readable/hidden/shared 说明及 Dreams 信息已有独立文本来源；未做逐字国际化/视觉 parity 验收 |
+| `renderer/store/memory-store.ts` | `features/memory/controller.ts` | 官方 read methods `memory`/`memoryFile` 与 TSX 调用点对应；TSX 配置切换走既有 `updateBot`，该写操作是设置而非编辑笔记内容。Session identity、真实 Host 回执及磁盘内容仍须合法运行证据 |
+| `renderer/views/bots/memory.css` | NSH 页面样式/共享组件 | 只登记样式职责迁移位置；本轮不运行 UI 或截图，不将 CSS 文件存在/缺失视作视觉通过或失败 |
+
+尚未关闭的 U0b 工作：其它 renderer 文件/路由全量映射；Memory 原版逐状态行为和全部视觉差异未在本次审查。当前无新增 Memory 产品实现授权或 native 依赖变更。
+
+### 节点状态
+
 | 子节点 | 状态与实际产出 | 证据 / 下一动作 |
 | --- | --- | --- |
 | 计划追踪基线 | 已提交并推送 `aa07388`；仅计划文件 | 基于 `95b99b7`，未带入 Remote 审计目录 |
 | U0a 当前集成摘要 | 静态修订完成；原失败日志和历史验收保留 | `nsh-tsx-status.md` 当前表；核 `reads.rs` main/thread 分派、Store scope、Conversation page 消费、lead 投影和 queue action 分派；不产生运行通过结论 |
 | U0b 全文件/路由映射 | 进行中，未宣称 inventory 已验收 | 增量映射已纳入 U4a.1：official `ThreadsPage.tsx`/`shared/work.ts` 对照 TSX `ThreadList.tsx`/`thread-list.ts`/`preferences.ts`；全量 renderer 文件和路由交叉核验仍未完成，保留原 inventory checkbox |
+| U0b Memory 源码职责映射 | 本轮窄范围静态映射完成，全量节点仍进行中 | 见本节五项原文件对应关系；确认官方文件内容为只读，设置写入不等于笔记编辑；无代码扩展、测试或视觉结论 |
 | U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
 | U4a 分组投影候选 | 依赖阻断，未实施 | 等 native owner 对当前基线交冻结契约/manifest；不使用 `bbac8b4` 候选父基线强套补丁 |
 | U2a Bot 用量保护设置 | 已接线待验收；入口提交 `ecd5c96` 已推送 | `BotEditor.tsx` 对已保存且当前投影 `slowNearLimit` 为 boolean 的 Bot 显示原版开关与说明；静态续审将能力门控绑定 `client.botConfig()` 的当前相同 ID，不使用打开编辑器时的旧快照。复用 draft 与既有 `updateBot` 提交，未新增 native 协议。类型/构建/Host/UI/截图和既有测试均未运行；真实保存行为待合法验收 |
