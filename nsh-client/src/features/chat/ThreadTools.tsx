@@ -37,6 +37,10 @@ export function ThreadActions(props: { store: AppStore; botId: string; task: Jso
   const title = signal("");
   const mutation = createMutation(props.store.feature);
   const current = () => props.store.botId() === props.botId;
+  const openChat = () => {
+    props.store.page.set("bots");
+    void props.store.select(props.botId);
+  };
   const remove = async () => {
     const id = string(props.task.id);
     const owner = props.botId;
@@ -49,6 +53,7 @@ export function ThreadActions(props: { store: AppStore; botId: string; task: Jso
       { label: "打开线程", disabled: !current() || !props.store.online() || !!props.store.threadOpenState()?.pending || !string(props.task.thread), onSelect: () => {
         void props.store.openThread({ botId: props.botId, taskId: string(props.task.id), threadId: string(props.task.thread) });
       } },
+      { label: "打开 Bot 聊天", disabled: !!props.store.selectionAction() || !!props.store.threadOpenState()?.pending, onSelect: openChat },
       { label: "线程模型与选项…", disabled: !selectedThreadModel(props.store, props.botId, string(props.task.id)), onSelect: () => modelEditing.set(true) },
       { label: "删除工作…", disabled: !current() || mutation.blocked(), onSelect: () => void remove() },
     ]} />
