@@ -222,11 +222,11 @@
 
 | 官方 Settings 页面/行为 | TSX 入口/状态 | 对照结果与依赖 |
 | --- | --- | --- |
-| General：Account、Appearance、Language、Chat、System、Privacy、Hidden Bots、Support | `SettingsPage` 的 `general` section | Appearance、Bot 分组偏好、回复通知/活动浮窗、登录启动与 Hidden Bots 已有接线；Account/sign-in 依赖禁用的 Remote；Language 只有 `zh/en` 本地偏好且当前仅传给 Routines，不足以承诺全 App 切换；文本大小字段仅存在于偏好类型、无应用消费；usage icons/agent logos/thinking details 未在本客户端形成完整偏好+消费路径；System/Privacy 中的 Dock、analytics、语音快捷键等依赖尚无当前 TSX 调用能力。Support 链接未接。以上均留后续节点，避免露出只保存却不生效的设置 |
+| General：Account、Appearance、Language、Chat、System、Privacy、Hidden Bots、Support | `SettingsPage` 的 `general` section | Appearance、Bot 分组偏好、回复通知/活动浮窗、登录启动与 Hidden Bots 已有接线；Support 的官方帮助/问题反馈/移动版 HTTPS 链接本阶段已接 `openUrl` 并展示打开结果。Account/sign-in 依赖禁用的 Remote；Language 只有 `zh/en` 本地偏好且当前仅传给 Routines，不足以承诺全 App 切换；文本大小字段仅存在于偏好类型、无应用消费；usage icons/agent logos/thinking details 未在本客户端形成完整偏好+消费路径；System/Privacy 中的 Dock、analytics、语音快捷键等依赖尚无当前 TSX 调用能力。 |
 | Computer access、Voice chat、Updates 子页 | Settings 左侧 `access`/`voice`/`updates` | Access/Voice 当前为明确缺失说明；Updates 接 `UpdatesPanel`。尚未逐项对照官方授权规则、语音引擎和更新生命周期，不能把这些子页计入本次完整审查 |
 | Computers & devices、Network、Usage 原为独立 rail entry | `ComputersPage`、`NetworkPage`、`UsagePage`，不在 Settings 子侧栏 | 本计划已有各自 Computers、Network/Usage crosswalk；不重复审查 |
 
-**节点判断：**Settings General 与侧栏入口的静态映射完成；本轮仅修复已确认平台来源的两个本机标签。偏好缺失项没有完整效果消费链或需要 Remote/native 能力，不伪造控件。未运行测试、构建、check、Host、Remote 或 UI；UI 及真实平台标签仍未验收。
+**节点判断：**Settings General 与侧栏入口的静态映射完成；此前修复了有来源的平台标签，本阶段补入现有 NSH `openUrl` 支持的官方 Support 链接。偏好缺失项没有完整效果消费链或需要 Remote/native 能力，不伪造控件。未运行测试、构建、check、Host、Remote 或 UI；UI、链接外部打开状态和真实平台标签仍未验收。
 
 ### U0b 增量源码映射：Routines 列表状态摘要
 
@@ -272,6 +272,8 @@
 | Routine editor：字段、触发器保留/替换、计划校验、预览、folder、timeout、保存/删除/试运行 | `RoutinesPage` 内 `RoutineEditor`；`routineSchedule` read、`saveRoutine` mutate，`routineWebhook` 单独一次性 seam | TSX 具备异步读取原 triggers、Host schedule preview/校验、cron/interval/once/webhook/保留原排程、name/instruction/timeout/folder 文本编辑及身份 fenced 保存；官方编辑器提供 OS FolderPicker、规范时区选择/区域化字段、⌘S/Ctrl+S、busy/offline/retry、试运行/删除和 webhook URL/key 生命周期。列表层另有 run/delete，不能据此说编辑器完整等价。Folder 字段合同允许传路径，但这不等于系统目录选择能力；不把自由文本说成 Picker。Webhook secret 只在专用结果显示、不能进入一般 read/poll。 |
 
 **本轮实现复核：**`a39a13f` 初次接线的 `curated` 分支并无生效契约：native hello sanitizer 在 `nshm/src/bridge/features/schema.rs` 只白名单输出 `available`/`installed`，故该属性到不了 TSX。现已收窄实现为 `available === true || installed === true`，搜索条件不变；对官方的 curated-only Agent 保留明确依赖阻断。这个结论来自官方谓词与 native 字段白名单静态对照，不需要也没有运行测试；不能把静态证据说成运行验收。
+
+**本阶段实际补齐：**Settings General 的 Support 区按官方 `SettingsView.tsx` 三个 URL（Help & documentation、Report an issue、Get Codync for mobile）接 `nsh.openUrl`；逐个显示 `opened` 成功/未处理或 capability 拒绝，不伪称浏览器一定打开。URL 固定为官方 HTTPS 地址，不接收任意输入，无 Host/native 操作。只做静态调用/声明核对及 `git diff --check`，链接和 UI 未运行。
 
 **U0b 逐项状态：**本轮五组 renderer 路由源码 crosswalk 已完成（仅审计交付）；这不代表对应产品路由验收完成。Extensions curated-only Agent、跨 computer catalog、Workflows 伴随聊天/实时状态、ChatWindow desktop commands、Settings access/voice/自动更新、Routine 系统 FolderPicker 均为具体依赖阻断；其余列明的 NSH 接线只标“已接线待验收”。U0b 全 renderer 文件清单仍进行中；既往已审 Library、Routine Follow-up/summary、Computers、Network/Usage 等不重复计算。
 
@@ -331,6 +333,7 @@
 | U0b Settings 主路由映射 | 静态对照完成；两处平台标签已修复，待验收 | 官方 `window.codync.platform === 'darwin'` 与生成声明 `process.platform === 'macos'` 已按各自平台枚举映射；本轮改 Computers 标题和 Settings 分组文案。其余 General 缺项按消费链/Remote/native 依赖记录，未造空控件；测试/build/UI 未运行 |
 | U0b 五组路由源码 crosswalk | **完成（仅映射节点）** | 官方/TSX/桥三方静态映射已形成；未把映射本身计作产品功能验收。保留下列实现与依赖状态 |
 | U0b Extensions Agent filtering | **部分接线待验收；curated-only 依赖阻断** | TSX 使用 sanitizer 可提供的 `available/installed`；official `curated` 没有投影，不可支持该分支。过滤条件静态对照充分，不需要运行测试确认来源；运行验收仍未做 |
+| U0b Settings Support links | **静态接线待验收** | 三个官方固定 HTTPS 链接用 NSH `openUrl` 打开，并把 `{opened}`/异常呈现给用户；不需 Host/native 接口。测试、真实外部打开和 UI 均未运行 |
 | U0b Workflows / ChatWindow / Settings / Routine editor parity | **接线待验收 + 子能力依赖阻断** | Workflows 已有的 graph/run 接线不覆盖 side chat/持续状态；ChatWindow desktop commands、Settings access/voice/自动更新、Routine OS FolderPicker 缺精确 NSH capability/接入。逐项见本轮矩阵 |
 | U6c Routine 保存快捷键 | **静态接线待验收** | `mod+s` 调用现有 guarded save；官方与 NSH keymap 声明对照完成；测试/UI/跨平台焦点未运行 |
 | U0b Routines 列表状态摘要 | 静态对照完成；U6b 已静态接线 | 已集成 schema 保留 runs，官方摘要优先级/字段已核；纠正此前仅根据文档表格判定 native 缺口。编辑器其余行为待审；未运行验证 |
@@ -349,7 +352,7 @@
 
 1. U0a 已收束当前状态冲突；U0b 仍按官方 renderer 文件与现有路由逐步交叉核验，已完成的 Threads/Memory/Network/Usage/Routine Follow-up/Computers 映射不得重复；全量 inventory 未审部分保留原状态。U2a 源码入口已接线，需在合法验证条件改变后验收。
 2. U4a.3 审入已推送，U4a.4 静态接线交付；U4a.5 等精确 Session 元数据契约，当前不扩 native；不声称 name-event、真实分组/排序或完整 parity 已验收。
-3. U8a Usage 显示差异、U6a Routine Follow-up 时间文案、U6b 列表运行摘要与 U6c Routine `mod+s` 已静态接线。U0b 本轮完成五组源码 crosswalk，Extensions 的 curated-only 仍因 native projection 白名单缺字段而阻断。继续从剩余未审 renderer 路由选可独立实现项，不重复已审范围；desktop commands、updater 自动偏好、OS FolderPicker 与跨电脑扩展仍须精确 capability/授权后再决定。运行验收仍需合法解除门禁。
+3. U8a Usage 显示差异、U6a Routine Follow-up 时间文案、U6b 列表运行摘要与 U6c Routine `mod+s` 已静态接线。U0b 五组源码 crosswalk 完成，Settings Support HTTPS 链接现已静态接线；Extensions curated-only 仍因 native projection 白名单缺字段而阻断。继续从其余未审 renderer 或已接线能力中选可独立实现项，不重复已审范围；desktop commands、updater 自动偏好、OS FolderPicker 与跨电脑扩展仍须精确 capability/授权后再决定。运行验收仍需合法解除门禁。
 4. 仅在协调者提供新且非等价的验收条件后，逐阶段重评 U1…U11 的运行验证；不是本计划的默认立即动作。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。

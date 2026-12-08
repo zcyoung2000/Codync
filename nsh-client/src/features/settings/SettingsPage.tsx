@@ -1,4 +1,4 @@
-import { cleanup, Notifications, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Notifications, openUrl, Scroll, signal, Text, View } from "nsh";
 import { Application } from "nsh/desktop";
 import type { AppPreferences } from "../../app/preferences";
 import type { AppStore } from "../../app/store";
@@ -21,6 +21,7 @@ const errorMessage = (error: unknown) => error instanceof Error ? error.message 
 export function SettingsPage(props: { store: AppStore; preferences: AppPreferences; loginItemSettings?: LoginItemSettings }) {
   const section = signal("general");
   const permission = signal("");
+  const supportNotice = signal("");
   const launchAtLogin = signal(false);
   const loginItemState = signal<LoginItemState>("loading");
   const loginItemError = signal("");
@@ -72,6 +73,13 @@ export function SettingsPage(props: { store: AppStore; preferences: AppPreferenc
     try { const result = await Notifications.requestPermission(); permission.set(result === "granted" ? "通知已启用。" : `系统通知状态：${result}`); props.preferences.update({ notifyReplies: result === "granted" }); }
     catch (error) { permission.set(String(error)); }
   };
+  const openSupport = async (url: string) => {
+    supportNotice.set("");
+    try {
+      const result = await openUrl(url);
+      supportNotice.set(result.opened ? "已在外部打开链接。" : "系统未能打开此链接。");
+    } catch (error) { supportNotice.set(`无法打开链接：${errorMessage(error)}`); }
+  };
   return <View class="flex-1 min-w-0 flex-row">
     <View class="w-48 gap-2 border-r border-border bg-card px-3 pt-5">
       <Text role="header" class="px-3 pb-4 text-base font-semibold text-foreground">Settings</Text>
@@ -104,6 +112,12 @@ export function SettingsPage(props: { store: AppStore; preferences: AppPreferenc
             </View>
           </If>
           <Text class="text-sm text-muted-foreground">登录启动仅在已安装的应用中可用。</Text>
+        </Card>
+        <Card title="支持">
+          <Button label="帮助与文档" variant="ghost" onPress={() => { void openSupport("https://github.com/leepokai/codync#readme"); }} />
+          <Button label="报告问题" variant="ghost" onPress={() => { void openSupport("https://github.com/leepokai/codync/issues"); }} />
+          <Button label="获取移动版" variant="ghost" onPress={() => { void openSupport("https://apps.apple.com/app/id6760984418"); }} />
+          <If when={supportNotice()}><Text role={supportNotice().startsWith("无法") || supportNotice().startsWith("系统未能") ? "alert" : "summary"} class={`text-sm ${supportNotice().startsWith("无法") || supportNotice().startsWith("系统未能") ? "text-destructive" : "text-muted-foreground"}`}>{supportNotice()}</Text></If>
         </Card>
         <If when={props.preferences.error()}><Text role="alert" class="text-sm text-destructive">{props.preferences.error()}</Text></If>
       </If>
