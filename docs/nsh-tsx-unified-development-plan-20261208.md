@@ -63,7 +63,7 @@
 #### U4a — 线程列表分组/排序兼容与投影
 
 - **状态**：U4a.1 官方语义与当前 TSX 兼容审查已完成，仅计划更新；native 投影实现 **依赖阻断/未获批准**，TSX 新分组/排序未开始。审查依据为 official Electron desktop `2.56.0` 的 `shared/work.ts::threadSections/normalizeWork`、`renderer/views/ThreadsPage.tsx`，以及 owner 提供的 `CONTRACT-REVIEW.md` 字段事实；owner 报告的 `codync/native-work-queue-20261208` `366a220851f2cc6c317ef931f9226b596f569709` 仅含既有 queue/source.id/startedAt 能力，不含本节点新增字段。
-- **基线/owner 门禁**：`bbac8b4af3fcf81ca12f6964cef4184640d8b4e2` 只是未批准候选 parent，禁止据此开工或套 patch；此前集成 HEAD `95b99b7…` 也不是当前 HEAD 的推定 parent。native `codync/nsh` owner 树有 18 个未提交路径，不触碰、不复制。native owner 必须先给出当前 HEAD、干净隔离实现分支、获批 parent、冻结 contract/patch/manifest 与逐路径哈希；集成主线程批准准确基线后才允许 native 投影阶段开始。
+- **基线/owner 门禁**：e5 已交只读方案，唯一建议 parent 为 `3fb761ae9193e84c7655ababad3c3cfed531a4d0`；仍待主线程批准，不能据收到方案自行开工。`bbac8b4af3fcf81ca12f6964cef4184640d8b4e2` 不作为父基线。native `codync/nsh` owner 树的 18 个既存未提交路径不触碰、不重置、不复制；实现只能在获批的新隔离树进行。计划更新提交不会自动更改建议 parent；后续集成时重新核对实际 HEAD 与三文件差异。
 - **字段兼容矩阵（审查输入，非冻结 native 实现）**：
   - `Bot.config.cwd`：已存在的公开 config 字段；官方展示值遇 `managedWorkspace` 为空。不可用它填充 `work.folder`，不得把托管路径泄漏为 Bot 的展示工作目录。
   - `work.ownFolder`：候选新投影仅 Host 真值发 `true`；缺失按官方 normalize 为 `false`。只能据显式标记分类，不能按路径/ cwd 推断。
@@ -78,10 +78,19 @@
 - **当前 TSX 兼容面（HEAD `e16314296b0963203a33c55162493a4f0cae0a82`）**：`thread-list.ts` 仅有 `ThreadGrouping = bot | none`、`ThreadOrder = status | created`；`threadSections` 先按现有 filter/query 过滤，再以 status + createdAt + sourceOrder 排序，分出 needsYou，bot groups 从 roster source order 产出。`ThreadRow.task/owner` 是 `JsonObject`；`collectThreads` 合并当前 Bot work 与 older entries 并按 owner/task 去重。`preferences.ts` 当前只接受旧 enum，非法值使偏好恢复报错；扩展时必须保留 `bot/none` 与 `status/created` 旧值映射/兼容，不能使旧保存值失效。当前无 folder/computer/active UI 控件及字段专用 normalizer。新实现应先集中把公开投影字段归一为 typed row/context，并保留 source order 作为同排序键稳定平局，不把不可信/截断条目升级为精确分类。
 - **依赖节点与顺序**：
   1. **U4a.1（完成）**：只读核对官方排序/分组与当前 TSX 类型/偏好；产出本节矩阵，不改 TSX/native 代码。
-  2. **U4a.2（依赖阻断）**：主线程批准准确 native parent 后，owner 在隔离干净分支仅扩既有 snapshot projection allowlist/schema；不新增 API/Runtime 行为，不做 raw object passthrough；维持每 Bot 16 KiB、work 最多 200、poll 2 MiB 与所有截断标记；提交 frozen contract、patch/hash、manifest、final commit 和未运行测试清单。候选 `bbac8b4…` 不可直接作为批准。
+  2. **U4a.2（方案已收到，待批准）**：主线程批准下述准确 parent、隔离路径和三文件权限后，owner 仅扩只读 projection 白名单及合同文档；不改 schema/命令/Runtime/Snapshot/native 导出/TSX，不做 raw object passthrough；维持每 Bot 16 KiB、work 最多 200、poll 2 MiB 与所有截断标记。纯投影 `cfg(test)` 测试源码可随获批阶段提交，执行仍为 0；交付 frozen contract、patch/hash、manifest、final commit 和未运行测试清单。
   3. **U4a.3（未开始）**：独立审 native parent/patch/manifest/hashes 与当前集成 HEAD 的真实 ancestry/逐路径冲突；准确适用才单独审入，不 merge owner 分支，不改 owner 工作树。
   4. **U4a.4（未开始，依赖 U4a.2/3）**：TSX 增加 typed normalization、组合排序、分组控件/持久化及 computer Session context；兼容旧偏好、null/missing、managedWorkspace、live worktree pairing、request/routine、截断/partial 与 roster order。未满足时保持现有 bot/none、status/created，不回退猜测值。
 - **完成门槛**：contract 精确冻结字段来源、缺省/null/removed、worktree pairing、Session name 更新、partial/截断预算和稳定组序；native patch 经获批基线与逐文件哈希审计；TSX mapping 与官方语义逐项对应；合法验证目标、依赖闭包和副作用在执行前审核并获得授权。当前所有 build/check/test/fmt/Host/Remote/UI 均禁止，不以本计划更新重置预算；阶段如无法合法验证须标“静态接线待验收”，不可宣称列表完整或 parity 完成。
+
+##### U4a.2 待批准的唯一 owner 方案
+
+- **建议 parent**：`3fb761ae9193e84c7655ababad3c3cfed531a4d0`。本集成任务只读核对了本地精确父链 `0da30679038a9457f1abebc72fbe99f00c8cf3ff` → `7aaa034ab63b82bdf366e5e0e0c9a51e58f73e07` → `3fb761ae9193e84c7655ababad3c3cfed531a4d0`；核对时 HEAD 与本地 origin tracking ref 一致，本轮未查询远端。
+- **隔离位置（未创建）**：branch `codync/native-work-projection-u4a2-20261208`；worktree `/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/e5edd147-6819-4388-bfcd-748106e69d6c/.nsh/worktrees/native-work-projection-u4a2-20261208`。owner 报告查无占用；这不是已经存在且 clean 的实现树，获批后创建时仍须核查。
+- **建议仅三文件**：`nshm/src/bridge/projection.rs` 增加 `ownFolder/folder/worktree.branch+path/endedAt` 只读白名单与文件内纯投影 `cfg(test)` 源码；新增 native ext 的 `work-projection-contract.md`；`nsh-client/ext/codync-native/feature-contract.md` 仅最小链接说明。权限不含其它代码、TSX 或既有协议改写。
+- **已有依赖（owner 审计报告，非本轮重审）**：queue `366a220851f2cc6c317ef931f9226b596f569709` 本身非集成祖先，等效 `a99c237` 已在祖先链，owner 报告二者 patch-id 相同；`nshm/**` 与 native ext 共 72 路径树完全一致。queue/Session/history/lead 不重放。本次转交的 patch-id 只有缩写 `602b…`，不补造完整值；未来冻结 manifest 必须携完整哈希供独立审入。
+- **旧树保护（owner 审计报告）**：旧 `codync/nsh` HEAD `e8d854a…`，12 modified + 6 untracked，无 staged；17/18 blob 与其保留基线一致，`lib.rs` 保留之后两个历史修复。转交的 baseline patch SHA 仅 `887…`，完整 blob/SHA 以 owner 原报告为准；本集成任务没有访问或修改该旧树，不把旧树作为实现输入拷贝。
+- **批准与验证**：需主线程明确批准上述 parent、worktree/branch 和三文件权限才可开始；owner 审计只读源码/Git/hash，不构成编译、测试、格式或 Host 验收。name-event 实时更新不在三文件权限内，computer context 的剩余依赖不可借本阶段宣称解决。批准前只更新计划，所有冻结验证继续禁止。
 
 ### U5 — Workflows 列表、编辑、画布与运行记录
 
@@ -191,12 +200,12 @@
 | U4a 分组投影候选 | 依赖阻断，未实施 | 等 native owner 对当前基线交冻结契约/manifest；不使用 `bbac8b4` 候选父基线强套补丁 |
 | U2a Bot 用量保护设置 | 已接线待验收；入口提交 `ecd5c96` 已推送 | `BotEditor.tsx` 对已保存且当前投影 `slowNearLimit` 为 boolean 的 Bot 显示原版开关与说明；静态续审将能力门控绑定 `client.botConfig()` 的当前相同 ID，不使用打开编辑器时的旧快照。复用 draft 与既有 `updateBot` 提交，未新增 native 协议。类型/构建/Host/UI/截图和既有测试均未运行；真实保存行为待合法验收 |
 | U4a.1 官方语义/TSX 兼容矩阵 | 静态审查完成；仅计划更新 | 基于当前 HEAD `e16314296b0963203a33c55162493a4f0cae0a82`、official `shared/work.ts` 与 `ThreadsPage.tsx`、owner `CONTRACT-REVIEW` 输入；见 U4a 字段矩阵。未改 TSX/native 实现，未运行验证 |
-| U4a.2 native 分组/排序投影 | 等待 owner 只读核对答复；依赖阻断、未批准、未开工 | 已请求 e5 提供最新 native HEAD、精确 parent、隔离 worktree/branch、clean 状态及 ancestry/路径清单方案；答复尚未到。`bbac8b4af3fcf81ca12f6964cef4184640d8b4e2` 仍仅候选 parent；需主线程批准准确基线。`codync/nsh` 18 个既存未提交路径保持不动 |
+| U4a.2 native 分组/排序投影 | owner 只读方案已收到；待主线程批准、未开工 | 唯一建议 parent `3fb761ae9193e84c7655ababad3c3cfed531a4d0`，隔离树尚未创建，三文件范围见 U4a.2 方案。`bbac8b4…` 不作为父；旧树 18 个未提交路径保持不动 |
 
 ## 当前下一步顺序
 
 1. U0a 已收束当前状态冲突；U0b 仍按官方 renderer 文件与现有路由逐步交叉核验，已完成的 U4a.1 映射不得重复；全量 inventory 未审部分保留原状态。U2a 源码入口已接线，需在合法验证条件改变后验收。
-2. U4a.2 等待 e5 对最新 HEAD/parent/隔离树/ancestry 的只读答复；收到后只整理方案并交主线程批准，不据其答复自行开工。未批准前不改 native projection；获批并冻结交付后按 U4a.3、U4a.4 顺序审入与适配。当前保留 `bot/none` + status/created 与已有 filter，不声称 folder/computer/active parity。
+2. U4a.2 方案已记录，等待主线程批准精确 parent `3fb761ae9193e84c7655ababad3c3cfed531a4d0`、隔离路径与三文件权限，不据 owner 答复自行开工。获批并冻结交付后按 U4a.3、U4a.4 顺序审入与适配。当前保留 `bot/none` + status/created 与已有 filter，不声称 folder/computer/active parity。
 3. 在不触发熔断目标且不依赖未冻结契约的前提下，从 U2/U3/U6 选择一个有官方行为证据的独立基础 gap；如果均被 native/验收门槛阻断，推进 U0/U10 可支持的静态和矩阵修正，不制造功能。
 4. 仅在协调者提供新且非等价的验收条件后，逐阶段重评 U1…U11 的运行验证；不是本计划的默认立即动作。
 
