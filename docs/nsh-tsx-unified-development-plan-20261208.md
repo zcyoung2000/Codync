@@ -234,10 +234,10 @@
 
 | 官方行为 | 当前 TSX 行为 | 结果与依赖 |
 | --- | --- | --- |
-| Routine 列表第二行优先显示 active run 状态；否则显示 schedule error、最近 failed/interrupted run 状态，最后退回排程描述（`summary`/`runLabel`/`scheduleLine`） | 卡片显示 `triggerDescriptions`、`instruction` 和 `lastError`；列表代码未读取 `listing.value().runs` 或构造运行摘要 | 是可见行为差异。官方 `RoutineListing` 包含 `runs`，但当前冻结 native read 表只说明 `{botId}` 的公开 listing，未冻结 TSX 可依赖的 runs 字段/状态集合及顺序语义；不能从运行事件或其它页面拼造。先要精确读取字段契约，再单独静态适配 |
+| Routine 列表第二行优先显示 active run 状态；否则显示 schedule error、最近 failed/interrupted run 状态，最后退回排程描述（`summary`/`runLabel`/`scheduleLine`） | 卡片显示 `triggerDescriptions`、`instruction` 和 `lastError`；列表代码未读取 `listing.value().runs` 或构造运行摘要 | 是可见行为差异。补查已集成 `nshm/src/bridge/features/schema.rs::read_value` 确认 `routines/runs/followUps` 原样保留，`reads.rs` 交付该 value；官方 `RoutineListing/Run` 与列表按原顺序 find 提供语义依据。此前仅依据文档表格简略就标 native 阻断不准确；此项可通过现有读取实现纯 TSX 摘要，不需新增原生接口 |
 | 官方在 Routine 区域提供 Follow-up 列表与取消、Routine 开关、点行编辑/新建，并以同一 listing 载入 Runs | TSX 提供 Follow-up、enable、新建/编辑/运行/删除/Webhook 操作及显式刷新；Follow-up 文案已由 U6a 对照 | 列表与编辑的入口已有实现；其正确性、更新频率/事件行为和真实 Host 结果未在本轮验收。保留单独的运行验证门禁 |
 
-**节点判断：**Routine 列表入口静态对照已补充，但状态摘要依赖精确 `runs` 投影契约，属于明确 native contract 阻断；本轮不改产品代码、不新增接口、不运行测试/build/check/Host/UI。完整 Routines route 仍未审完，尤其编辑器各触发方式与空/加载/错误/离线状态尚未逐项映射。
+**节点判断：**Routine 列表入口静态对照已补充，状态摘要列为待实现的纯 TSX 差异（纠正 `4a0a4e1` 的 native 阻断判断）；本次源码核对没有新增接口或运行测试/build/check/Host/UI。完整 Routines route 仍未审完，尤其编辑器各触发方式与空/加载/错误/离线状态尚未逐项映射。
 
 ### U0b 路由覆盖清单（当前源码映射范围）
 
@@ -253,11 +253,23 @@
 | `settings/UsageLimits` / `UsageChooser` | `UsagePage` | 已审 read/order/shown 与 label/旧读数；拖动交互未审/未接 |
 | `settings/SettingsView` | `SettingsPage` | General/侧栏路由映射本轮完成；Account、Language、text size、System/Privacy 与 Support 的缺项及条件见上表；Access/Voice/Updates 子页行为仍未审 |
 | `bots/MemoryView` / `MemoryFiles` / `MemoryInfoSheet` | `MemoryPage`/model/controller | 已审只读职责与入口映射；运行/视觉未验收 |
-| `routines/RoutinesView` | `RoutinesPage` | Follow-up 时间已审；本轮补审列表入口与状态摘要，发现 runs 字段/顺序契约缺口；编辑器各触发类型、错误/加载/离线及 Host 更新语义仍未审 |
+| `routines/RoutinesView` | `RoutinesPage` | Follow-up 时间已审；列表入口与状态摘要已审，原生保留 runs，摘要为待实现 TSX 差异；编辑器各触发类型、错误/加载/离线及 Host 更新语义仍未审 |
 | `marketplace/MarketplaceView` 及子页 | `ExtensionsPage` | 未审 U0b 路由映射；Connector/Webhook 有独立阶段记录和验证熔断 |
-| `library/LibraryView` | `MainWindow` 的可选 `props.library` | 未审完整路由映射；Library 页面由外部 adapter 注入，不能仅按占位或组件存在推导完整 |
+| `chat/DetailsPanel` 的 `LibraryView` / `ArtifactView` | `App.tsx` 注入的 `LibraryPage`，Bot 菜单及 `conversation.openArtifact` 可达 | 已审数据/操作映射与入口差异：详情 pane 映射为 TSX 顶层 page；contract 约束存在。真实 Host/文件/UI 未验收 |
 
 **未覆盖的非页面入口：**`ChatWindow` 的顶栏/菜单、搜索、独立窗口、Sheets/Dialogs、权限/更新/账户提示和全局快捷键仍未形成完整入口清单；后续按原版 source entry 逐项映射，不重复已标记的局部对照，也不以页面列表代替文件级 inventory。
+
+### U0b 增量源码映射：Library 入口
+
+本轮只读核对官方 `chat/DetailsPanel.tsx`/`library/LibraryView.tsx`/`ArtifactView.tsx`，TSX `App.tsx`/`MainWindow.tsx`/`conversation.ts`/`features/library/LibraryPage.tsx`，以及 frozen native `contract.md`/`chat-contract.md`。确认正式 `App.tsx` 始终把 `LibraryPage` 传入 `MainWindow.library`；`props.library` 可选仅是可复用 shell 的 prop 型态，正常产品入口不是 placeholder。
+
+| 官方原版入口/行为 | TSX 映射 | 结果与边界 |
+| --- | --- | --- |
+| DetailsPanel 的 `library` pane（Host 有 Library 能力时出现）；列当前 Bot 的 artifacts/shared files/user attachments，并按日分组；`ArtifactView` 覆盖聊天显示最新版本，支持安全 rename/share、artifact reply | Bot 操作菜单进入 `MainWindow` 顶层 `library` page；聊天 artifact card 通过 `conversation.openArtifact` 设置目标并切页；`LibraryPage` 展示 artifacts/files/attachments、日期分组、筛选、预览/打开、标题编辑与产物消息 | 核心数据与操作路径已有 TSX 映射，入口布局不同（详情面板 pane → 顶层 page），不构成缺实现证据。正式 `App.tsx` 已接入；不以 `MainWindow` 的可选回退 Empty 推导产品不可用 |
+| 官方 Library 读列表与版本/文件内容、rename | `contract.md` 的 `{botId}` `library` 与受限 `readArtifact/readUpload/readFile`；`chat-contract.md` 的 `renameArtifact`；TSX `LibraryStore`/`io.ts` 校验身份、版本与内容完整性 | contract 对具体操作和大小/Hash边界有约束，TSX 映射已存在；真实绑定与 Host 行为仍未运行验收 |
+| `ArtifactParts.artifactShareItems` 的 Save as HTML/Open in browser；`LibraryView.FileRow` 的 save/cancel 下载 | 当前 Library 项目菜单只有查看/编辑标题，产物工作区无保存 HTML/浏览器打开动作，文件预览不是系统保存 | 属于未接入功能，不能仅标为未验收；需要真实系统保存/受控浏览器导出 seam 与生命周期，已有读取内容接口不等于保存成功。本轮不重启曾停止的系统 Picker/保存 API 搜索，不用路径输入冒充系统保存 |
+
+**节点判断：**Library 路由入口与已接线范围完成静态 crosswalk；导出/系统保存属于未接入功能，其余 focus/Escape、版本刷新与视觉细节未逐项验收。本轮只记录，未改产品文件、未运行测试/build/check/Host/Remote/UI。详情面板布局差异仅登记，不宣称 UI parity。
 
 ### U8a — Usage 窗口名称与旧读数状态
 
@@ -281,12 +293,13 @@
 | --- | --- | --- |
 | 计划追踪基线 | 已提交并推送 `aa07388`；仅计划文件 | 基于 `95b99b7`，未带入 Remote 审计目录 |
 | U0a 当前集成摘要 | 静态修订完成；原失败日志和历史验收保留 | `nsh-tsx-status.md` 当前表；核 `reads.rs` main/thread 分派、Store scope、Conversation page 消费、lead 投影和 queue action 分派；不产生运行通过结论 |
-| U0b 全文件/路由映射 | 进行中，未宣称 inventory 已验收 | 已完成 Threads、Memory、Network/Usage、Routine Follow-up、Computers 的增量 crosswalk；全量 renderer 文件和路由交叉核验仍未完成，保留原 inventory checkbox |
+| U0b 全文件/路由映射 | 进行中，未宣称 inventory 已验收 | 已完成 Threads、Memory、Network/Usage、Routine Follow-up、Computers、Settings General、Library 入口的增量 crosswalk；全量 renderer 文件和路由交叉核验仍未完成，保留原 inventory checkbox |
 | U0b Memory 源码职责映射 | 本轮窄范围静态映射完成，全量节点仍进行中 | 见本节五项原文件对应关系；确认官方文件内容为只读，设置写入不等于笔记编辑；无代码扩展、测试或视觉结论 |
 | U0b Network/Usage 源码映射 | 本轮静态对照完成，全量节点仍进行中 | Network 高级管理依赖原生精确动作和多 Session roster；Usage 读写接线与原版交互差异见执行记录；无实现/测试 |
 | U0b Computers 路由源码映射 | 本轮静态对照完成，全量节点仍进行中 | 本机 Host 状态与 connect/refresh 已接线；SSH/账户/Cloud/配对/其他账户电脑依赖未启用的 Remote session 和可信 native 投影/回执；无安全独立差异，本轮无代码实现或运行验收 |
 | U0b Settings 主路由映射 | 静态对照完成；两处平台标签已修复，待验收 | 官方 `window.codync.platform === 'darwin'` 与生成声明 `process.platform === 'macos'` 已按各自平台枚举映射；本轮改 Computers 标题和 Settings 分组文案。其余 General 缺项按消费链/Remote/native 依赖记录，未造空控件；测试/build/UI 未运行 |
-| U0b Routines 列表状态摘要 | 静态对照完成；runs 显示依赖阻断 | 官方摘要优先级已逐项核源码；TSX 未消费 runs，冻结 read 表未定义准确 runs 字段/状态/顺序。未臆造接口或运行状态，编辑器其余行为待审；未运行验证 |
+| U0b Routines 列表状态摘要 | 静态对照完成；待纯 TSX 实现 | 已集成 schema 保留 runs，官方摘要优先级/字段已核；纠正此前仅根据文档表格判定 native 缺口。编辑器其余行为待审；未运行验证 |
+| U0b Library 路由映射 | 静态对照完成；系统保存/导出未接入 | 官方 DetailsPanel pane 对应正式注入的 TSX `LibraryPage` 主路由/产物卡入口；读取和 rename 已接线，系统保存/浏览器导出未接入。仅静态映射；真实 Host/UI 未验收 |
 | U8a Usage label/旧读数状态 | 已静态接线待验收 | 按官方 windowTitle/isOutOfDate 消费 label/failedAt，缺 label 兼容旧别名；新增2项模型用例及既有 UI fixture 修订执行0；无原生修改或真实服务请求 |
 | U6a Routine Follow-up 时间 | 已静态接线待验收 | 对照官方 `followUpLine` 实现到期/同日/跨日显示，使用所选语言和系统时区；新增 formatter 回归源码及隔离 Routine fixture/UI 断言，执行0；无原生改动 |
 | U2b 并行线程能力门控 | 本轮实现完成，静态审查后提交 | 官方 BotEditor 仅在 saved.maxThreads 可用时显示；TSX 使用同 ID 的当前 `botConfig()` 字段存在性区分缺省（不支持）与 null（Unlimited），新 Bot/不支持 Host 不显示控件。沿现有 draft/updateBot，无 native 扩展；熔断测试/build/UI 未运行 |
@@ -300,7 +313,7 @@
 
 1. U0a 已收束当前状态冲突；U0b 仍按官方 renderer 文件与现有路由逐步交叉核验，已完成的 Threads/Memory/Network/Usage/Routine Follow-up/Computers 映射不得重复；全量 inventory 未审部分保留原状态。U2a 源码入口已接线，需在合法验证条件改变后验收。
 2. U4a.3 审入已推送，U4a.4 静态接线交付；U4a.5 等精确 Session 元数据契约，当前不扩 native；不声称 name-event、真实分组/排序或完整 parity 已验收。
-3. U8a Usage 显示差异与 U6a Routine Follow-up 时间文案已静态接线。继续在 U0b 选择未审过的 renderer 路由，不重查 U4a.1/Memory/Network/Usage/Routine follow-up/Computers/Settings。Network 高级管理/U4a.5 缺精确原生接口，不提前实现；Usage 拖动等候选另设窄节点后推进，运行验收仍需合法解除门禁。
+3. U8a Usage 显示差异与 U6a Routine Follow-up 时间文案已静态接线。继续在 U0b 选择未审过的 renderer 路由，不重查 U4a.1/Memory/Network/Usage/Routine follow-up/Routine list summary/Computers/Settings General/Library 入口。Network 高级管理/U4a.5 缺精确原生接口，不提前实现；Routine runs 摘要与 Usage 拖动等候选另设窄节点后推进，运行验收仍需合法解除门禁。
 4. 仅在协调者提供新且非等价的验收条件后，逐阶段重评 U1…U11 的运行验证；不是本计划的默认立即动作。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。
