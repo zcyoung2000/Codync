@@ -193,8 +193,11 @@ export function createConversation(store: AppStore): Conversation {
     activity: () => {
       const selected = target();
       const task = selected?.taskId ? array(object(store.bot().config).work).map(object).find(row => row.id === selected.taskId && row.thread === selected.threadId) : null;
-      const status = task ? string(task.status) : string(store.bot().status);
-      const working = ["working", "running", "responding"].includes(status) || store.snapshot().responseState === "streaming";
+      const status = selected?.threadId ? string(task?.status) : string(store.bot().status);
+      const liveStatus = selected?.threadId ? ["working", "needsYou"] : ["working", "needsInput", "running", "responding"];
+      const ownStream = !!selected && (!selected.threadId || !!task) && store.snapshot().responseBotId === (selected.threadId ?? selected.botId)
+        && store.snapshot().responseState === "streaming";
+      const working = !!selected && (liveStatus.includes(status) || ownStream);
       const talk = selected?.threadId ? task?.talk === true : null;
       const talkFiles = store.preparedChat && (!selected?.threadId || task?.talk === true && task.talkFiles === true);
       return { working, canStop: store.online() && working, talk, talkFiles, canQueueActions: store.preparedChat && talk !== false, ...(talk === false ? { readOnlyReason: task?.talk === false ? "此工作线程只读；Host 不允许回复。" : "尚无线程回复权限证据；草稿保留，等待当前线程权限。" } : {}) };
