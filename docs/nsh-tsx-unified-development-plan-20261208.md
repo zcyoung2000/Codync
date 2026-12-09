@@ -5,7 +5,7 @@
 客户端框架基线：仓库锁定的 NSH `0.8.0`。
 续作核对起点（2026-12-09）：`codync/nsh-tsx`，当时 HEAD 与 `origin/codync/nsh-tsx` 均为 `40ca293bfa1ec3dfeb59f77acd698e6ec06166bd`（`feat(usage): add native drag ordering`）；之后实际推进提交见执行记录。工作树只保留未跟踪的 `docs/nsh-tsx-remote/` 交付审计材料，不读取或改动该目录。
 当前续作核对点（2026-12-09）：本阶段起始 HEAD 与 upstream 为 `142141624617b11927f9d0085e94b5f532da1d12`；计划登记提交为 `ed1295c3fd879da345d3b3f9c2304a43ae64daaf`，之后精确审入提交 `7ad3d075cf574050406393c1913dde4e5491b490`，推送后分支与 upstream 一致。工作树仅有未跟踪 `docs/nsh-tsx-remote/`，保持不读取、不暂存、不修改。前述 `40ca293` 保留为历史起点，不再代表当前基线。
-本续作（2026-12-09）起始 `codync/nsh-tsx` HEAD/upstream 为 `da35057a1d9ad846ea3002c07ebb73bd1146a542`；唯一既存未跟踪目录仍为 `docs/nsh-tsx-remote/`，不得读取、暂存或修改。U7 Artifact 保存已推送，本轮另推进 U6 Extensions 已安装汇总；U7 Bot FileRow 仍等待 e5 冻结 read/资格契约后接线。
+本续作阶段起始 `codync/nsh-tsx` HEAD/upstream 为 `d2b28ef64e110a2694f6855ce410c106d3d1d9d5`；唯一既存未跟踪目录仍为 `docs/nsh-tsx-remote/`，不得读取、暂存或修改。U7 Artifact 保存和 U6 Extensions 已安装汇总已推送；本续作后续推进记录在文末，包括 TSX 类型/夹具修复、精确审入 native Bot-file read、当前分支验证与 macOS 构建/打包。
 
 本文件是当前实施的统一调度与状态索引，不替代官方逐文件索引、功能 ID 矩阵、阶段证据和 frozen native contract。旧文档如有进度冲突，先以当前集成分支源码/提交、对应冻结交付物及原始验证日志核实，再更新状态；不得从 checkbox、页面存在或静态 patch 推导完成率。本计划不估算百分比或工期。
 
@@ -113,7 +113,7 @@
 
 ### U7 — Library、Artifacts 与本地内容
 
-- **状态**：进行中；Library 主 UI/Artifact 读取、分块校验、rename/reply 与 Artifact「Save as HTML」已接线。native save seam `1dbd4d85a4e728b474bd4c42825b6bc4f995b50e` 位于当前集成历史；TSX 保存适配提交 `a41f10a`、回执修正 `da35057a1d9ad846ea3002c07ebb73bd1146a542` 已推送，保存/取消/身份回执层有 12 项专项用例通过。Bot FileRow 正由 e5 独立推进新 `readFile`/资格契约；TSX 等待其冻结签名、错误与身份回执后接线，不与其修改 native seam。Open in browser 仍需独立受手势约束的系统 API；真实 picker/文件系统/UI/整包尚未验收。
+- **状态**：进行中；Library 主 UI/Artifact 读取、分块校验、rename/reply 与 Artifact「Save as HTML」已接线。Bot FileRow `readFile` 资格扩展按 native commit `5b27a4f3e40a291f8c9898c3de4954ad3c8b5e75` 精确集成；TSX 接入能力标记、精确 Library 行预检、逐块目标验证与整文件 SHA。该契约只授权读取，不含 OS 保存/下载 picker，故 Bot FileRow 落盘下载仍未实现。Open in browser 仍需独立受手势约束的系统 API。当前 macOS 套件有4项 Artifact/WebKit fixture 失败；完整错误分类见 U7.2，不能据此宣称真实网页容器验收通过。
 - **范围**：`LIB-01`：列表/分组/预览/编辑标题/版本/hash/下载导出/Artifact metadata 与历史；HTML/链接/iframe 隔离和风险提示。
 - **前置**：U0；精确 `readArtifact`/`renameArtifact`/reply contract；文件输出必须有真实系统保存 seam 才能说已保存。
 - **完成定义**：正文与 metadata 一致、hash 验证；跨 Bot/entry revision 的读取和编辑保护；下载/保存只在真实 adapter 成功时报告成功；不执行或主动加载不可信 HTML/资源。
@@ -612,7 +612,7 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 | 官方 Workflows 页面集成同屏 Bot chat，并持续展示真实运行/审批步骤（`WorkflowsView.tsx`） | TSX 以 workflow route 和显式 refresh 为主；accepted 仅代表受理，不能替代运行事件/终态 | **native/runtime owner** 明确现有 workflow run/step 更新事件或冻结最小可读增量；**TSX owner** 在保持 workflow/bot/task 目标隔离的情况下接同屏布局、审批和状态；必须以真实 event/terminal evidence 验收，不能加推测性轮询 |
 | 官方 `UpdateSettings` 显示支持状态、最后检查、版本/进度/错误并写 auto-check/auto-download（`SettingsView.tsx::UpdateSettings`） | NSH `nsh/updater` 有手动 check/download/install/prompt/shellInfo，但生成声明无等价设置读写/活动状态订阅；单纯加 TSX Switch 会是假偏好 | **NSH updater/runtime owner** 提供同语义 preference/state/change stream 或明确不支持策略；**TSX owner** 只映射真实状态和 setter，保持 Unsupported/Development build 状态准确 |
 | 官方 Access/Voice Settings 管理设备访问授权与实时语音入口 | 当前 TSX 只说明实时通话未接入；已有系统听写能力不等同麦克风/屏幕授权或双向通话 | **OS/NSH capability owner** 交付平台权限查询、请求、撤销/拒绝和 call/audio session 生命周期；之后 **TSX owner** 做明确 capability gating/错误恢复，不触发真实设备验收未经授权 |
-| Library Bot file 下载 / Open-in-browser（官方 `LibraryView.FileRow` / `ArtifactParts`） | Artifact 保存 seam 已冻结并接入；Bot FileRow 仍不能只凭列表条目调用要求 loaded-entry 的 `readFile`，而 `mainHistory` 页面不会装载进 Runtime；Open-in-browser 还缺受手势限制的系统打开 seam | **Native read owner** 先给 exact entry/file 可读证明或最小 read 扩展 contract；**OS/runtime owner** 独立提供 recent-user-gesture + scheme-fenced browser API；之后 **TSX owner** 按各自收据接线。附件不增加原版没有的保存动作 |
+| Library Bot file 下载 / Open-in-browser（官方 `LibraryView.FileRow` / `ArtifactParts`） | `readFile` 已由 native commit `5b27a4f3e40a291f8c9898c3de4954ad3c8b5e75` 接入，可按当前精确 FileRow 读取与验证 SHA；20 MiB/384 KiB read 合同不提供系统写入。Bot FileRow 保存/下载需独立 OS save contract；Open-in-browser 另需 recent-user-gesture + scheme-fenced API | **Native/OS owner** 分别冻结准确保存、打开 API；**TSX owner** 以真实收据接线。不得将 read-only 算作下载完成，附件不增加原版没有的保存动作 |
 
 **执行约束与退出门槛：**每个接口交付需含准确 schema/缺省/错误/副作用/生命周期、适用 parent 与 owner 隔离路径；有原生字段时还需预算、截断和身份规则。TSX 以单独阶段适配并静态 diff-check 后 commit/push。测试、build、check、fmt、Host、Remote、UI 仍受既有熔断/禁用约束；只有新的非等价验证授权或目标本身获得合法条件变化，才逐项重新评估。未满足门槛的项留在阻断状态，不以源码静态接线替代产品验收。
 
@@ -677,3 +677,12 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **实现**：`NativeSession`/`FeatureClient` 使用已注入 `NativeSession` 实例，不假设另一个 TS import specifier；App store 只校验回显的 method/session/request/generation/Bot/Artifact ID，不要求 optional context、size/SHA/target 回显；`LibraryStore` 生成单次 UUID、呈现保存/取消/终态并按本地 Artifact 身份拒绝迟到成功回执；`LibraryPage` 提供显式 Save as HTML。只传可信完整 Artifact metadata，不传 destination/path；Bot file 与 open-in-browser 不属于本节点。
 - **验证**：`~/.local/bin/nsh test tests/library/save-bridge.test.ts --target macos` 2/2 通过，覆盖不含 size/SHA/context/target 的合法成功 receipt 与 mismatched artifactId 拒绝/取消；`~/.local/bin/nsh test tests/library/store.test.ts --target macos` 12/12 通过。首轮 store 测试夹具 `json` 未定义，修正后当前结果 12/12。`git diff --check` 无告警。`~/.local/bin/nsh check` 退出 1；本阶段 Library 文件诊断已修复，剩余诊断在既有 thread/mainHistory narrowing、BotEditor/advisor、Chat receipt types、Usage/Workflow、多项测试 fixtures 及 official-electron TS 配置兼容，不记作通过。Native owner 报告同 commit `cargo test --offline -p codync-native --lib` 8 项通过和指定 cancellable-read 测试 1 项通过。真实 NSH picker、系统文件写入/overwrite 跨平台、Host、视觉截图和打包仍未验收。
 - **剩余 U7 子节点**：Bot FileRow 需要 exact loaded-entry/read eligibility contract（`mainHistory` 不会把结果装入 native Runtime）；Open-in-browser 需要独立 OS/runtime API，严格验证 recent user gesture 和只允许 http/https/mailto；用户附件遵循官方原版仅图片查看，不新增保存。
+
+### U7.2 — Bot FileRow readFile 与交付验收
+
+- **状态**：TSX read-only 接线已随 `f1f894b9b7dd802399cfdf4344e1ee7d06093b8f` 集成，类型/fixture 修复提交 `1de2bc2a931a01c135448fb0d18c76354d5b2fdb` 已推送。readFile 不提供本地落盘能力，官方 Bot FileRow 下载仍待独立 native/OS save contract；不可标为下载完成。
+- **合同边界**：按 native `library-file-read-contract.md` 使用 `Session.read('readFile',{botId,generation,entryId,fileId,offset})`，Host wire 仍仅 `{entryId,fileId,offset}`；校验 exact entry/file、lease/generation、20 MiB 完整内容、384 KiB 分块和整文件 SHA-256。TSX 仅在当前精确 Library row 预检通过后读；内容读取/哈希正确不构成保存成功。
+- **类型/夹具阻断修复**：`nsh check` 在旧快照时存在 TSX 类型诊断；本阶段修复 TSX 泛型/JSON 类型边界、官方 Electron 类型兼容声明、Workflow/Usage/Routine fixture 错误字段及 NSH 交互选择器与 wait 条件。Routine follow-up 改为 Scroll+Each，保留原功能行为；Bot FileRow 支持正确验证零字节完整文件。
+- **验证证据**：提交 `1de2bc2a931a01c135448fb0d18c76354d5b2fdb` 的应用源码上 `nsh check` 与 `nsh build` 通过（含4个 Rust crate 构建，仅 `codync-artifact-view` 有缺 rustdoc warning）；命令输出保存在 `.nsh/validation-tsx/final-1de2-check.log` 与 `final-1de2-build.log`。`nsh test --target macos --jobs 2`：516 项中 509 通过、7 失败；其中4项为 ArtifactView/Observation/Static WebKit fixture 未获得可评估 frame/页面报告或 localhost WebView 加载超时，另3项测试明确只支持 headless 的 keyboard/touch API 在 macOS 目标下拒绝运行。后3项在 headless 目标复验：Collection 手势 8/8、Workflow Links 5/5（合计13/13通过）。完整默认 headless `nsh test --jobs 4`：528 项中481通过、47失败；失败集中于要求平台绘制的 screenshot guard 及相同 Artifact/WebKit fixture 限制，不可解释为产品级 UI 截图验收。包构建日志保存在 `.nsh/validation-tsx/final-1de2-package.log`。
+- **打包**：从应用源码提交 `1de2bc2a931a01c135448fb0d18c76354d5b2fdb` 构建 arm64 macOS `.app`，路径 `nsh-client/.nsh/out/final-macos-1de2bc2/Codync NSH.app`；包大小42 MiB，Mach-O arm64，ad-hoc 签名且 `codesign --verify --deep --strict` 通过。执行文件 SHA-256 为 `7e2381589db9f0c835392993ae450993a6d06fc103ef5d43cff0e95e0d5d283a`。随后的统一计划提交只更新文档，不改应用输入；本地 app 未启动，真实 Host/网络行为未验收。
+- **仍未验收**：4 项 WebKit fixture 与 Artifact 容器渲染/隔离报告问题待 native/runtime owner 处理；日志提示 screenshot 在进程内绘制、WindowServer 图片为空，故没有真实视觉验收。没有连接真实 Host、执行系统保存 picker、运行生产网络/凭据流程或验证下载安装/升级；不宣称完整 release 完成。
