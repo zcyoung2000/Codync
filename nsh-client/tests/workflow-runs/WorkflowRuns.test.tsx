@@ -126,9 +126,9 @@ test("actual Workflow page paginates, separates step content and retains accepte
   await app.waitFor("text:批准工作流步骤请求已受理；后续结果以 Host 实际状态为准。", { timeout: 30_000 });
   expect(app.enabled("id:workflow-reject-workflow-a-run-30-step")).toBe(false);
   expect(app.texts()).toContain('commands:[{"method":"decideWorkflowStep","body":{"stepId":"workflow-a-run-30-step","approved":true}}]');
-  await app.screenshot("/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/c39a9eff-ec08-454e-a921-789a5b444f50/.nsh/validation-tsx/workflow-runs-light.png");
+  await app.screenshot(".nsh/validation-tsx/workflow-runs-light.png");
   await app.setViewport(800, 560); await app.setColorScheme("dark");
-  await app.screenshot("/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/c39a9eff-ec08-454e-a921-789a5b444f50/.nsh/validation-tsx/workflow-runs-dark-narrow.png");
+  await app.screenshot(".nsh/validation-tsx/workflow-runs-dark-narrow.png");
   await app.press("label:Other pipeline"); await app.waitFor("id:workflow-run-workflow-b-run-30", { timeout: 30_000 });
   expect(app.count("id:workflow-run-stop")).toBe(0);
 }, 60_000);
@@ -144,5 +144,5 @@ test("actual Workflow page keeps Unknown across unmount and blocks conflicting d
   expect(app.enabled("id:workflow-approve-workflow-a-run-30-step")).toBe(false);
   expect(app.enabled("id:workflow-run-stop")).toBe(false);
   expect(app.texts()).toContain('commands:[{"method":"stopWorkflowRun","body":{"runId":"workflow-a-run-30"}}]');
-  await app.screenshot("/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/c39a9eff-ec08-454e-a921-789a5b444f50/.nsh/validation-tsx/workflow-runs-unknown.png");
+  await app.screenshot(".nsh/validation-tsx/workflow-runs-unknown.png");
 }, 60_000);
