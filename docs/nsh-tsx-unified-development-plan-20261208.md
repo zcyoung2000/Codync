@@ -4,7 +4,7 @@
 官方行为基线：`official-electron/`，desktop `2.56.0`，commit `4e24cd9faf3fdf8fffb6799e88dbc61d128b535b`。
 客户端框架基线：仓库锁定的 NSH `0.8.0`。
 续作核对起点（2026-12-09）：`codync/nsh-tsx`，当时 HEAD 与 `origin/codync/nsh-tsx` 均为 `40ca293bfa1ec3dfeb59f77acd698e6ec06166bd`（`feat(usage): add native drag ordering`）；之后实际推进提交见执行记录。工作树只保留未跟踪的 `docs/nsh-tsx-remote/` 交付审计材料，不读取或改动该目录。
-当前续作核对点（2026-12-09）：HEAD 与 upstream 为 `142141624617b11927f9d0085e94b5f532da1d12`；仅有未跟踪 `docs/nsh-tsx-remote/`，保持不读取、不暂存、不修改。前述 `40ca293` 保留为历史起点，不再代表当前基线。
+当前续作核对点（2026-12-09）：本阶段起始 HEAD 与 upstream 为 `142141624617b11927f9d0085e94b5f532da1d12`；计划登记提交为 `ed1295c3fd879da345d3b3f9c2304a43ae64daaf`，推送后分支与 upstream 一致。工作树仅有未跟踪 `docs/nsh-tsx-remote/`，保持不读取、不暂存、不修改。前述 `40ca293` 保留为历史起点，不再代表当前基线。
 
 本文件是当前实施的统一调度与状态索引，不替代官方逐文件索引、功能 ID 矩阵、阶段证据和 frozen native contract。旧文档如有进度冲突，先以当前集成分支源码/提交、对应冻结交付物及原始验证日志核实，再更新状态；不得从 checkbox、页面存在或静态 patch 推导完成率。本计划不估算百分比或工期。
 
