@@ -369,6 +369,13 @@
 - **验证/边界**：新增3项既有 Domain 回归用例源码（时间戳与时长边界、时区/跨日/跨年、文本回退），执行0；fixture 补语言 prop。只做官方与冻结 contract/NSH 0.8 文档静态核对及 `git diff --check`；测试/build/check/fmt/Host/Remote/UI 均未运行。Intl 的目标平台行为、真实读数与视觉仍未验收，不解除任何门禁。
 - **记忆恢复**：本轮已通过实际记忆目录找到并读取 `codync/feedback/advisor-modeling.md`；此前 `reference/advisor-modeling.md` 是错误路径。其规则是 Select 值可逆地区分 null 默认登录和任意字符串 profile（含 default/null），不因本节点改动或忽略该约束。
 
+### U8e — Usage 配置拖动排序
+
+- **状态/范围**：静态接线待验收；仅补官方 UsageChooser 的指针拖动排序，保留现有键盘方向键及上下移按钮、`setUsageOrder` mutation/Unknown 门控，不改原生协议或 Remote。
+- **框架依据**：应用和扩展锁定 NSH `=0.8.0`；源码 checkout `.nsh/official-nsh-0.8.0` 为 `v0.8.0`。官方 `website/docs/touch-and-gestures.md` 与生成 `nsh-client/.nsh/types/nsh/types.d.ts` 提供 responder `dx/dy`、事件 `pageY`、release/terminate、`ViewRef.measure()` surface 坐标与 bounds，以及桌面 mouse 到 Touch responder 的映射。Escape 使用 `keymap.bind`；焦点 View 的 `onBlur` 取消。
+- **原版依据/实现**：Electron `renderer/lib/pointer-drag.ts` 启动阈值为4点；`settings/UsageChooser.tsx` 按被指向行的中点 `pastMiddle` 移动。TSX 在 `hypot(dx,dy) >= 4` 后接管，仅在目标行测量范围内按中点重排；移动期间用本地顺序预览，松开仅提交一次 `setUsageOrder`，Escape/blur/system terminate 清空预览。手柄无 press action；NSH press 在离开目标后原生取消，无 DOM click 需另行伪造。
+- **静态检查/门槛**：只允许源码/类型静态审查与 `git diff --check`；不运行测试/build/check/fmt/Host/Remote/UI。实际指针捕获、回执与视觉均未验收，不表示 Usage 产品完成。
+
 ### U2c — 自定义 Agent 创建/编辑入口
 
 - **状态/范围**：静态接线待验收；基线 `2399ca720e236fd18d914c374800cea3bc7c8f05`。Bot 编辑器过去只从 hello.backends 生成 Agent 选项，即使已有 custom 分支和 command 提交字段，新建时也无法主动选择自定义命令；命令输入还被藏在高级配置中。
@@ -567,7 +574,7 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 7. U6f 收敛 Routine editor 到原版支持的 Schedule/Webhook/Set by bot；Bot 创建的 interval/once/multi-trigger 仅按 Host 原触发器保留，列表轮询实现已按源码和现有 `routines` read 接口闭合。新增测试仍是未执行源码，后续优先只推进与这些节点无关且现成接口可支持的产品差异。
 8. U6e/U6f 实现阶段均已静态闭合，运行验收等待熔断条件改变；本轮筛查未发现聊天/Settings/Workflows 中可安全用现有接口复现官方行为的下一项，不再围绕 Routine 做微改。执行下列 owner handoff 后再选新功能，不能把这些依赖当作已完成。
 9. U8b 续作确认并修正 Usage 读数排序这一现成契约支持的差异；该发现补充第8项的阶段性筛查结论，不解除任何 native/OS/运行门禁。下一步只选择有具体源码依据的独立项；已知阻断按下表交接，不重复扫描或为保持运行添加文档微改。
-10. U8c 补齐 UsageChooser 对已开启但尚无任何登录读数的明确提示，数据完全来自现有 projection；拖动排序、实时 usage event 和更广设置行为未因此闭合，后续需选另一个有精确现成能力的实际差异。
+10. U8c 已补 UsageChooser 无读数提示；U8e 静态接线拖动排序，真实指针与UI验收仍受熔断；实时 usage event 仍缺准确事件契约。
 11. U2j/U2k/U2l 已静态接入 Advisor 配置、线程链编辑和线程主 Agent 登录/去重。后续不重复这些字段接线；运行状态、switchBack、多登录事件必须先有准确 native 合同，当前仍阻断。继续优先现有读写合同支持的其它 U2/U3 基础功能，运行验收仍受全部既有门禁限制。
 
 ### 可执行依赖交接清单（当前已知阻断）
