@@ -639,9 +639,16 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 
 ### U5.3 — Workflows 画布缩放/适配快捷键
 
-- **状态**：代码已实现；静态审查与阶段提交待完成，运行/焦点未验收。
+- **状态**：静态接线待验收；提交 `dea9f835d4e9dbd0173ebe6de67d228ababa118f` 已推送，运行/焦点未验收。
 - **官方依据**：同一官方 `workflows/keys.ts` 定义 `mod+=` 放大、`mod+-` 缩小、`mod+0` 复位比例、`shift+1` 适配画布。
 - **现有能力与实现**：NSH 0.8.0 `View.captureKeys` 使用 canonical keystrokes；复用 WorkflowCanvas 现有 `zoom()`/`fit()` 及 camera transform，仅画布可编辑且已聚焦时处理快捷键，保留当前 pointer/gesture 防并发条件。没有新增状态或协议。
 - **验证/边界**：只做静态官方映射与 `git diff --check`；快捷键/窗口实际焦点、跨平台按键和视觉未验收，测试/build/check/fmt/Host/Remote/UI 保持关闭。
+
+### U5.4 — Workflows 画布运行快捷键
+
+- **状态**：代码已接入；静态审查与阶段提交待完成，运行未验收。
+- **官方依据**：`official-electron/apps/desktop/src/renderer/views/workflows/keys.ts::keyAction` 将画布聚焦时的 `mod+Enter` 映射为 run。
+- **现有能力与实现**：NSH custom canvas 捕获 canonical `mod+enter`，委托既有页面 `start()`；该流程保留 workflow ID、graph 校验、草稿保存/冲突处理、mutation outcome 与成功后切换 runs 行为。不新增执行接口、不自动重放 Unknown。
+- **边界/验证**：仅在 `collectionEditable()` 的当前 workflow 画布捕获，调用前再验证选中 workflow 与已加载 workflow 身份一致；运行触发由用户快捷键显式发起。仅静态对照与 `git diff --check`，测试/build/check/fmt/Host/Remote/UI 和真实 workflow run 均未执行。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。

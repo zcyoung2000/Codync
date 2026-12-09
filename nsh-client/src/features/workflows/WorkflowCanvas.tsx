@@ -23,6 +23,7 @@ export function WorkflowCanvas(props: {
   onMove: (id: string, delta: Point) => void;
   onDraw?: (graph: JsonObject) => void;
   onHistory?: (direction: "undo" | "redo") => void;
+  onRun?: () => void;
   onCameraChange?: (camera: Camera, viewport: Size) => void;
 }) {
   type LinkGesture = { ticket: WorkflowLinkGesture; pointer: Point; startPage: Point; startWorld: Point };
@@ -72,6 +73,7 @@ export function WorkflowCanvas(props: {
     else if (command && (event.key === "=" || event.key === "+")) zoom(1);
     else if (command && event.key === "-") zoom(-1);
     else if (command && event.key === "0") zoom(0);
+    else if (command && event.key === "Enter") props.onRun?.();
     else if (!command && event.modifiers.shift && event.key === "1") fit();
     else if (command && event.key.toLowerCase() === "a") select(nodes().filter(node => node.locked !== true).map(node => string(node.id)));
     else if (command && event.key.toLowerCase() === "d") collectionEdit("duplicate");
@@ -243,7 +245,7 @@ export function WorkflowCanvas(props: {
     </View></If>
     <If when={inkError()}><Text testID="workflow-drawing-error" role="alert" class="px-3 py-2 text-sm text-destructive">{inkError()}</Text></If>
     <View testID="workflow-canvas-viewport" accessibilityLabel="工作流画布" class="flex-1 min-w-0 min-h-0 overflow-hidden bg-muted" ref={value => { canvasRef = value; }} focusable
-      captureKeys={collectionEditable() ? ["mod+z", "mod+shift+z", "mod+=", "mod+-", "mod+0", "shift+1", "mod+a", "mod+d", "delete", "backspace", "left", "right", "up", "down", "shift+left", "shift+right", "shift+up", "shift+down"] : []} onKeyDown={collectionKey}
+      captureKeys={collectionEditable() ? ["mod+z", "mod+shift+z", "mod+=", "mod+-", "mod+0", "mod+enter", "shift+1", "mod+a", "mod+d", "delete", "backspace", "left", "right", "up", "down", "shift+left", "shift+right", "shift+up", "shift+down"] : []} onKeyDown={collectionKey}
       onLayout={({ bounds }) => {
         const next = bounds.size;
         if (next.width !== viewport().width || next.height !== viewport().height) { cancelLink(); viewport.set({ width: next.width, height: next.height }); }
