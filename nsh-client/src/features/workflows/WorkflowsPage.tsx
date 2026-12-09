@@ -13,7 +13,7 @@ import { GraphHistory } from "./history";
 import { normalizeWorkflowNodeWidth, workflowNodeSize, workflowNodeWidth, workflowNodeWidthBounds } from "./node-size";
 import { WorkflowRuns } from "./WorkflowRuns";
 import { WorkflowCanvas } from "./WorkflowCanvas";
-import { connectWorkflowNodes, makeWorkflowNode, WORKFLOW_NODE_KINDS, workflowConnectionProblem, workflowGraphProblem, workflowNodeTitle } from "./graph";
+import { cloneWorkflowGraphWithNewIds, connectWorkflowNodes, copyWorkflowTitle, makeWorkflowNode, WORKFLOW_NODE_KINDS, workflowConnectionProblem, workflowGraphProblem, workflowNodeTitle } from "./graph";
 import { localWorkflowPins, type WorkflowPinStore } from "./pins";
 import type { Camera, Size } from "./camera";
 
@@ -137,6 +137,19 @@ export function WorkflowsPage(props: { client: FeatureClient; pins?: WorkflowPin
     const result = await mutation.run("createWorkflow", { title: newTitle().trim() }, "创建工作流");
     if (result?.outcome === "succeeded") { await listing.refresh(); selected.set(string(object(object(result.value).workflow).id) || null); newTitle.set(""); }
   };
+  const duplicate = async () => {
+    const id = selected();
+    const current = workflow();
+    if (!id || current.id !== id || readOnly() || mutation.blocked()) return;
+    const draft = drafts()[id];
+    const graphCopy = cloneWorkflowGraphWithNewIds(draft?.graph ?? object(current.graph));
+    const script = draft?.script ?? string(current.script);
+    const result = await mutation.run("createWorkflow", { title: copyWorkflowTitle(string(current.title)), graph: graphCopy, ...(current.source === "script" ? { script } : {}) }, "复制工作流");
+    if (result?.outcome !== "succeeded" || selected() !== id) return;
+    await listing.refresh();
+    const createdId = string(object(object(result.value).workflow).id);
+    if (createdId) chooseWorkflow(createdId);
+  };
   const remove = async () => {
     const id = selected(); if (!id) return;
     const { action } = await AlertDialog.show({ title: `删除“${string(workflow().title)}”？`, actions: [{ id: "cancel", label: "取消", role: "cancel" }, { id: "delete", label: "删除工作流", role: "destructive" }] });
@@ -196,6 +209,7 @@ export function WorkflowsPage(props: { client: FeatureClient; pins?: WorkflowPin
           <Switch label="启用" checked={workflow().enabled === true} disabled={mutation.blocked()} onChange={enabled => void mutation.run("setWorkflowEnabled", { id: selected(), enabled }, "更新工作流").then(() => details.refresh())} />
           <Button label="保存" disabled={mutation.blocked() || !drafts()[selected() ?? ""]?.dirty || readOnly() || workflow().source !== "script" && !!graphProblem()} onPress={() => void save()} />
           <Button label="运行" variant="primary" disabled={mutation.blocked() || !!previewVersion() || workflow().source !== "script" && !!graphProblem()} onPress={() => void start()} />
+          <Button label="复制工作流" disabled={mutation.blocked() || workflow().id !== selected() || !!previewVersion()} onPress={() => void duplicate()} />
           <Button label="删除…" variant="ghost" disabled={mutation.blocked()} onPress={() => void remove()} />
         </View>
         <Tabs label="工作流视图" value={view()} onChange={view.set} items={[{ id: "canvas", title: "画布" }, { id: "script", title: "脚本" }, { id: "runs", title: "运行记录" }, { id: "versions", title: "版本" }]} />

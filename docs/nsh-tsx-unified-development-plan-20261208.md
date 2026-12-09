@@ -646,9 +646,17 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 
 ### U5.4 — Workflows 画布运行快捷键
 
-- **状态**：代码已接入；静态审查与阶段提交待完成，运行未验收。
+- **状态**：静态接线已推送于 `850856179fcaa31ff51abde446aac20943d6be9a`；运行未验收。
 - **官方依据**：`official-electron/apps/desktop/src/renderer/views/workflows/keys.ts::keyAction` 将画布聚焦时的 `mod+Enter` 映射为 run。
 - **现有能力与实现**：NSH custom canvas 捕获 canonical `mod+enter`，委托既有页面 `start()`；该流程保留 workflow ID、graph 校验、草稿保存/冲突处理、mutation outcome 与成功后切换 runs 行为。不新增执行接口、不自动重放 Unknown。
 - **边界/验证**：仅在 `collectionEditable()` 的当前 workflow 画布捕获，调用前再验证选中 workflow 与已加载 workflow 身份一致；运行触发由用户快捷键显式发起。仅静态对照与 `git diff --check`，测试/build/check/fmt/Host/Remote/UI 和真实 workflow run 均未执行。
+
+### U5.5 — Workflows 整项复制
+
+- **状态**：TSX 静态实现中；不含运行或 Host 验收。
+- **官方依据**：`official-electron/apps/desktop/src/renderer/views/WorkflowsView.tsx::duplicate` 使用 `createWorkflow`，复制标题、当前图（节点/边/笔迹换新身份）及脚本源正文，随后打开 Host 返回的新工作流。
+- **现有契约与实现**：复用已冻结 `createWorkflow` `{title,graph?,script?,triggers?}` 输入及 canonical workflow ID 回执；TSX 保留图/脚本内容，为图节点与笔迹生成新 ID、按新端点重建边 ID，使用官方 `Copy of …`/160 字符标题规则，并只在成功回执且原选择身份未变化时刷新列表并打开新 ID。没有写 enabled/triggers 等原流程控制状态，也不增加协议。
+- **静态审查边界**：复制按钮在当前工作流详情身份匹配、非版本预览及 mutation 未阻断时启用；缺失/失败/未知回执不切换到推测 ID。复制保存的是当前草稿内容，依据官方 graphRef/scriptText 当前编辑值语义。
+- **验证/风险**：只做官方源码/既有 schema 静态对照与授权的 `git diff --check`；测试/build/check/fmt/Host/Remote/UI 和实际复制未运行。原始未知图字段依靠结构复制保留；新 ID/边关系及脚本持久化仍待合法运行验收。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。
