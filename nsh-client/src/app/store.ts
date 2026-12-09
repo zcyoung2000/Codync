@@ -262,7 +262,6 @@ export function createStore(native: NativeSession) {
     async saveArtifact(requestId, artifact) {
       tick();
       const captured = context();
-      const capturedContext = readContext(snapshot(), true);
       const selected = botId();
       if (!native.saveArtifact || !captured || !captured.mainChat || !selected || artifact.botId !== selected
         || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) {
@@ -273,8 +272,6 @@ export function createStore(native: NativeSession) {
       tick();
       if (result.method !== "saveArtifact" || result.sessionId !== captured.sessionId || result.requestId !== requestId
         || result.generation !== captured.generation || result.botId !== selected || result.artifactId !== artifact.id
-        || result.context !== undefined && !sameValue(result.context, capturedContext)
-        || result.outcome === "saved" && !sameValue(result.context, capturedContext)
         || !["saved", "cancelled", "failed"].includes(string(result.outcome))) {
         native.cancelArtifactSave?.(requestId, captured.generation);
         throw new Error("Artifact 保存回执身份或目标不匹配；没有重试。");
