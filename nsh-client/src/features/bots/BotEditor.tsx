@@ -17,12 +17,15 @@ import { FallbackEditor } from "./FallbackEditor";
 import { advisorLoginChoices, withAdvisor, withAdvisorLogin, withAdvisorModel } from "./advisor";
 import { botCompaction } from "./compaction";
 import { botProjects, withDefaultBotProject, withoutBotProject } from "./projects";
+import { BOT_AVATAR_COLORS, BOT_AVATAR_SHAPES, newBotAvatar } from "./avatar";
 
 const editableFields = ["name", "description", "backend", "command", "loginProfile", "cwd", "permission", "mode", "model", "modelOptions", "fastMode", "fallbacks", "selfFallbacks", "threadAgent", "threadFallbacks", "pinned", "section", "hidden", "notify", "connectors", "skills", "computer", "manageTeam", "offeredToNetwork", "reachableByAssistants", "sharedMemory", "harnessMemory", "compaction", "maxThreads", "threadWorktrees", "slowNearLimit", "projects", "worktreeMode", "sharedFolders", "avatarColor", "avatarShape"];
 
 export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null; bots: JsonObject[]; group?: boolean; onClose: () => void }) {
   const capturedId = string(props.bot?.id);
-  const draft = signal<JsonObject>(props.bot ? { ...props.bot, cwd: props.bot.managedWorkspace ? "" : props.bot.cwd ?? "" } : { name: "", description: "", backend: "claude", cwd: "", permission: "ask", mode: "auto" });
+  const draft = signal<JsonObject>(props.bot ? { ...props.bot, cwd: props.bot.managedWorkspace ? "" : props.bot.cwd ?? "" } : {
+    ...(props.group ? {} : newBotAvatar()), name: "", description: "", backend: "claude", cwd: "", permission: "ask", mode: "auto",
+  });
   const members = signal<string[]>(array(props.bot?.members).map(member => string(member)));
   const hello = createRead(props.client, "hello", () => ({}));
   const plugins = createRead(props.client, "connectors", () => ({}));
@@ -167,6 +170,14 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     <Scroll class="max-h-[580px]" contentClass="gap-4">
       <Field label="名称" value={string(draft().name)} onChange={value => change("name", value)} onSubmit={() => void submit()} />
       <Field label="说明" value={string(draft().description)} onChange={value => change("description", value)} multiline />
+      <Card title="Bot 外观">
+        <Select label="头像形状" value={typeof draft().avatarShape === "string" ? draft().avatarShape : null}
+          items={BOT_AVATAR_SHAPES.map(shape => ({ value: shape, title: shape }))}
+          onChange={value => { if (value && BOT_AVATAR_SHAPES.includes(value)) change("avatarShape", value); }} />
+        <Select label="头像颜色" value={typeof draft().avatarColor === "string" ? draft().avatarColor : null}
+          items={BOT_AVATAR_COLORS.map(color => ({ value: color.value, title: color.title }))}
+          onChange={value => { if (value && BOT_AVATAR_COLORS.some(color => color.value === value)) change("avatarColor", value); }} />
+      </Card>
       <If when={group()}>
         <Card title="群聊成员"><Each of={props.bots.filter(bot => bot.kind !== "group" && bot.plain !== true)}>{bot => <Checkbox label={string(bot().name)} checked={members().includes(string(bot().id))} onChange={checked => members.update(current => checked ? [...current, string(bot().id)] : current.filter(id => id !== bot().id))} />}</Each></Card>
       </If>

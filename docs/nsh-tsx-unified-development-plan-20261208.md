@@ -451,6 +451,13 @@
 - **冻结合同与接线**：BOT_FIELDS/public_config/createBot/updateBot 已支持 model:string/null、modelOptions:string map；config_field 的 model 字符串上限4096 UTF-8字节且不得含 NUL。本阶段 helper 在草稿前执行相同边界校验；默认选择 null 与实际 ID `default` 不混淆，已选未知 ID 保持原参数。按钮/输入提交使用同一 handler，复核 mutation 与保存 Bot 身份，只改草稿/使模板预览失效；切 Agent/登录清空尚未应用的输入。目录后续变化在点击时重新核对，不推断 defaultModelOptions 或发起强制刷新。
 - **验证与边界**：新增2项模型测试源码，执行0；静态核官方 ModelPicker、冻结 schema、NSH 0.8 Input/Signals 文档并执行 diff-check。测试/build/check/fmt/Host/Remote/UI 门禁不变；输入被接受不证明 Agent 支持该模型，真实保存及执行未验收。共享目录专用编辑仍缺 projectGitRepos/worktreeFill；本阶段不扩原生投影，不改 Remote/保留路径。
 
+### U2p — Bot 头像色形配置
+
+- **状态/范围**：静态接线待验收；parent `9af2530e99b9df28ec0f399aa7c0076ddd1b1f9e`。补 Bot 创建/设置中的头像色形选择，不触及自定义图片上传或系统文件操作。
+- **官方依据**：`renderer/views/bots/parts.tsx::AvatarPicker` 以 `theme.ts::AVATAR_COLORS/AVATAR_SHAPES` 提供11个固定颜色及8个形状；`drafts.ts::newDraft` 分别随机选择初始颜色与形状。值沿 avatarColor/avatarShape 保存。
+- **已有契约与接线**：字段已在 `BOT_FIELDS/public_config/config_field`、createBot/updateBot 白名单中，合法类型是有界字符串；新建草稿在组件初始化时独立随机选择官方值，编辑使用精确投影值，未知旧值保留且不在用户操作前归一。Select 只写用户选中的白名单值，复用原 mutation/Unknown 与模板失效行为。
+- **边界/验证**：新增2项固定列表/随机边界测试源码，执行0；静态核官方色板、NSH 0.8 Select 与现有字段合同，执行 Git diff-check。当前客户端不提供 CharacterAvatar/custom icon 绘制/上传接线，本阶段只恢复可保存色形设置，不宣称 TSX 列表头像渲染或自定义图标完成。测试/build/check/fmt/Host/Remote/UI 均未运行。
+
 ### 节点状态
 
 | 子节点 | 状态与实际产出 | 证据 / 下一动作 |
@@ -491,6 +498,7 @@
 | U2m 长聊天摘要时机 | 部分静态接线待验收；完整阈值依赖阻断 | 已有 compaction 合同支持自动/提前，保留原数值；nearLimit 写入和 compactionTokens 投影尚缺，2项测试源码未运行，真实摘要行为未验收 |
 | U2n 项目默认顺序与移除 | 静态接线待验收 | hello.projects 与当前 Bot 完整 projects 门控；默认项目置首/准确路径移除及空数组提交，保留其余配置；2项测试源码执行0，目录选择器和真实 Host/UI 不计作已验收 |
 | U2o 主 Agent 自定义模型 ID | 静态接线待验收 | 新 ID 清旧参数，精确去重、UTF-8/NUL 边界与原保存门控；2项测试源码执行0，真实模型支持/Host/UI 未验收 |
+| U2p Bot 头像色形配置 | 静态接线待验收 | 新建 Bot 按官方色板随机默认，编辑保留未知值并提供固定形状/颜色选择；2项测试源码执行0，客户端头像绘制/自定义图标及真实保存未验收 |
 | U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
 | U4a 分组投影与 TSX 接线 | U4a.3/4 已推送；静态接线待验收 | native `f488f167a5bdacbba05df39e2b8409e8385907cc`；TSX `8ac4ab4ad7d0adbd9ac25f6f285f42fdce24a114`。新增7项 TSX、3项 native 用例源码未运行；U4a.5 name-event/computer.name fallback 仍阻断 |
 | U2a Bot 用量保护设置 | 已接线待验收；入口提交 `ecd5c96` 已推送 | `BotEditor.tsx` 对已保存且当前投影 `slowNearLimit` 为 boolean 的 Bot 显示原版开关与说明；静态续审将能力门控绑定 `client.botConfig()` 的当前相同 ID，不使用打开编辑器时的旧快照。复用 draft 与既有 `updateBot` 提交，未新增 native 协议。类型/构建/Host/UI/截图和既有测试均未运行；真实保存行为待合法验收 |
