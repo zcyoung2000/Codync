@@ -115,7 +115,7 @@
 
 ### U7 — Library、Artifacts 与本地内容
 
-- **状态**：进行中；Library 主 UI/Artifact 读取、分块校验、rename/reply 与 Artifact「Save as HTML」已接线。Bot FileRow `readFile` 资格扩展按 native commit `5b27a4f3e40a291f8c9898c3de4954ad3c8b5e75` 精确集成；TSX 接入能力标记、精确 Library 行预检、逐块目标验证与整文件 SHA。该契约只授权读取，不含 OS 保存/下载 picker，故 Bot FileRow 落盘下载仍未实现。Open in browser 仍需独立受手势约束的系统 API。总测根目录执行的 Artifact fixture 使用上下文与其嵌套 app manifest 不一致；从独立 fixture app 运行的4项 WebKit 用例通过，详见 U7.2。正式产品保存与浏览器打开仍待 native/OS seam。
+- **状态**：进行中；Library 主 UI/Artifact 读取、分块校验、rename/reply、Artifact「Save as HTML」、Bot FileRow 系统保存与 Artifact 系统打开均已有 native/TSX 接线（U7.1–U7.3）。Bot FileRow 按 exact loaded-entry/file 资格、20 MiB 限制和整文件 SHA 校验；Artifact 保存按 native receipt 身份校验；openArtifact 仅报告系统接受，不声称浏览器启动。真实 Host、OS picker/default-app、外联隔离 VM 与视觉验收仍未完成；Artifact Viewer 内部外链的 recent-user-gesture fence 仍属独立缺口。
 - **范围**：`LIB-01`：列表/分组/预览/编辑标题/版本/hash/下载导出/Artifact metadata 与历史；HTML/链接/iframe 隔离和风险提示。
 - **前置**：U0；精确 `readArtifact`/`renameArtifact`/reply contract；文件输出必须有真实系统保存 seam 才能说已保存。
 - **完成定义**：正文与 metadata 一致、hash 验证；跨 Bot/entry revision 的读取和编辑保护；下载/保存只在真实 adapter 成功时报告成功；不执行或主动加载不可信 HTML/资源。
@@ -289,9 +289,9 @@
 | --- | --- | --- |
 | DetailsPanel 的 `library` pane（Host 有 Library 能力时出现）；列当前 Bot 的 artifacts/shared files/user attachments，并按日分组；`ArtifactView` 覆盖聊天显示最新版本，支持安全 rename/share、artifact reply | Bot 操作菜单进入 `MainWindow` 顶层 `library` page；聊天 artifact card 通过 `conversation.openArtifact` 设置目标并切页；`LibraryPage` 展示 artifacts/files/attachments、日期分组、筛选、预览/打开、标题编辑与产物消息 | 核心数据与操作路径已有 TSX 映射，入口布局不同（详情面板 pane → 顶层 page），不构成缺实现证据。正式 `App.tsx` 已接入；不以 `MainWindow` 的可选回退 Empty 推导产品不可用 |
 | 官方 Library 读列表与版本/文件内容、rename | `contract.md` 的 `{botId}` `library` 与受限 `readArtifact/readUpload/readFile`；`chat-contract.md` 的 `renameArtifact`；TSX `LibraryStore`/`io.ts` 校验身份、版本与内容完整性 | contract 对具体操作和大小/Hash边界有约束，TSX 映射已存在；真实绑定与 Host 行为仍未运行验收 |
-| `ArtifactParts.artifactShareItems` 的 Save as HTML/Open in browser；`LibraryView.FileRow` 的 save/cancel 下载 | Artifact HTML 的 Save as HTML 已接窄 native `Session.saveArtifact`；Bot 文件下载和 Open in browser 尚未接入 | 保存回执只回显 method/session/request/generation/Bot/Artifact ID；TSX 比对本地 requestId/generation/Bot/Artifact ID，不宣称回执回显或验证 size/SHA/target。Native 内部执行 5 MiB、完整 SHA、取消/原子提交。Bot FileRow 列表项不证明当前 Runtime 已载入 entry；`mainHistory` 不并入 Runtime，不能直接作为 `readFile` 资格。Open in browser 需独立 OS/runtime 与 recent-user-gesture/scheme fence，不用 `data:`/`file:` 伪造 |
+| `ArtifactParts.artifactShareItems` 的 Save as HTML/Open in browser；`LibraryView.FileRow` 的 save/cancel 下载 | Artifact HTML 保存、Bot FileRow 保存、Artifact 系统打开均已由当前 TSX/native seam 接线；Viewer 内部链接仍 fail-closed | Artifact 保存回执不回显 size/SHA/target；TSX 比对 method/session/request/generation/Bot/Artifact ID，不宣称目标内容 receipt 已验证。Native 内部执行 5 MiB、完整 SHA、取消/原子提交。Bot FileRow 保存按 exact loaded entry/file 资格、20 MiB、384 KiB chunk 和完整 SHA；目标路径不暴露 TSX。Artifact `open_path` 仅证明系统接受派发，不证明浏览器启动/页面加载。真实 Host、系统 picker/default-app 与 recent-user-gesture Viewer link fence 分别待验收/待独立 runtime 能力，不用 `data:`/`file:` 伪造 |
 
-**节点判断：**Library 路由入口已完成静态 crosswalk；Artifact HTML 保存已静态接线且专项 `store.test.ts` 通过，Bot 文件下载和 Open in browser 是不同的未完成依赖节点。其余 focus/Escape、版本刷新与视觉细节未逐项验收；真实 Host/系统 picker/文件系统/完整 UI/打包未验收。详情面板布局差异仅登记，不宣称 UI parity。
+**节点判断：**Library 路由与三个 Artifact/FileRow OS action 均已接线；Bot FileRow 保存/Open in browser 不再属于缺少 native seam 的阻断。其余 focus/Escape、版本刷新与视觉细节未逐项验收；真实 Host/系统 picker/default-app/文件系统/完整 UI 与正式发行仍未验收。Artifact Viewer 内部链接的手势限制仍保持 fail-closed，详情面板布局差异仅登记，不宣称 UI parity。
 
 ### U8a — Usage 窗口名称与旧读数状态
 
