@@ -2,7 +2,7 @@ import { cleanup, effect, Scroll, signal, Text, View } from "nsh";
 import { array, object, string, type FeatureClient, type Json, type JsonObject } from "../contracts";
 import { createMutation, createRead } from "../requests";
 import { Button } from "../../ui/Button";
-import { Card } from "../../ui/Content";
+import { Card, Markdown } from "../../ui/Content";
 import { Dialog } from "../../ui/Dialog";
 import { Field } from "../../ui/Field";
 import { Select } from "../../ui/Select";
@@ -21,6 +21,11 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
   const hello = createRead(props.client, "hello", () => ({}));
   const plugins = createRead(props.client, "connectors", () => ({}));
   const skills = createRead(props.client, "skills", () => ({}));
+  const viewingSkill = signal<JsonObject | null>(null);
+  const skillDetails = createRead(props.client, "skillDetails", () => {
+    const id = string(viewingSkill()?.id);
+    return id ? { id } : null;
+  });
   const models = createRead(props.client, "agentModels", () => draft().backend ? { backend: draft().backend ?? null, loginProfile: draft().loginProfile ?? null } : null);
   const mutation = createMutation(props.client);
   const notice = signal("");
@@ -111,7 +116,10 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
         </If>
         <Select label="Git worktree" value={string(draft().worktreeMode, "sideBySide")} items={[{ value: "off", title: "不使用" }, { value: "sideBySide", title: "并行时使用" }, { value: "always", title: "始终使用" }]} onChange={value => change("worktreeMode", value)} />
         <Card title="Connectors"><Each of={array(object(plugins.value()).items)}>{plugin => <Checkbox label={string(object(plugin()).name)} checked={array(draft().connectors).includes(object(plugin()).id ?? null)} onChange={checked => change("connectors", checked ? [...array(draft().connectors), object(plugin()).id ?? null] : array(draft().connectors).filter(id => id !== object(plugin()).id))} />}</Each></Card>
-        <Card title="Skills"><Each of={array(object(skills.value()).items)}>{skill => <Checkbox label={string(object(skill()).name)} checked={array(draft().skills).includes(object(skill()).id ?? null)} onChange={checked => change("skills", checked ? [...array(draft().skills), object(skill()).id ?? null] : array(draft().skills).filter(id => id !== object(skill()).id))} />}</Each></Card>
+        <Card title="Skills"><Each of={array(object(skills.value()).items)}>{skill => <View class="flex-row items-center gap-3">
+          <View class="flex-1"><Checkbox label={string(object(skill()).name)} checked={array(draft().skills).includes(object(skill()).id ?? null)} onChange={checked => change("skills", checked ? [...array(draft().skills), object(skill()).id ?? null] : array(draft().skills).filter(id => id !== object(skill()).id))} /></View>
+          <Button label={`关于 ${string(object(skill()).name)}`} variant="ghost" disabled={!string(object(skill()).id)} onPress={() => viewingSkill.set(object(skill()))} />
+        </View>}</Each></Card>
         <Switch label="电脑操作权限" checked={draft().computer === true} onChange={value => change("computer", value)} />
         <If when={typeof draft().manageTeam === "boolean"}><Switch label="管理 Bot 团队" checked={draft().manageTeam === true} onChange={value => change("manageTeam", value)} /></If>
         <Switch label="通知" checked={draft().notify !== false} onChange={value => change("notify", value)} />
@@ -125,6 +133,20 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
       </If>
       <If when={notice() || mutation.error()}><Text role="alert" class="text-sm text-destructive">{notice() || mutation.error()}</Text></If>
     </Scroll>
+    <Dialog title={string(viewingSkill()?.name, "Skill 说明")} open={viewingSkill() !== null} onOpenChange={open => { if (!open) viewingSkill.set(null); }} footer={<Button label="完成" onPress={() => viewingSkill.set(null)} />}>
+      <Scroll class="max-h-[480px]" contentClass="gap-3">
+        <If when={viewingSkill()?.description}><Text class="text-sm text-muted-foreground">{string(viewingSkill()?.description)}</Text></If>
+        <Card title="指令">
+          <If when={!props.client.online()}><Text class="text-sm text-muted-foreground">Host 未连接，暂时无法读取指令。</Text></If>
+          <If when={skillDetails.loading()}><Text class="text-sm text-muted-foreground">正在读取…</Text></If>
+          <If when={skillDetails.value() !== null}>
+            <If when={string(object(skillDetails.value()).markdown)} else={<Text class="text-sm text-muted-foreground">没有指令。</Text>}><Markdown text={string(object(skillDetails.value()).markdown)} /></If>
+          </If>
+          <Text class="text-xs text-muted-foreground">Bot 会在使用该 Skill 前阅读这些指令。</Text>
+        </Card>
+        <If when={skillDetails.error()}><Text role="alert" class="text-sm text-destructive">{skillDetails.error()}</Text><Button label="重试读取" disabled={skillDetails.loading() || !props.client.online()} onPress={() => void skillDetails.refresh()} /></If>
+      </Scroll>
+    </Dialog>
     <Dialog title="模板配置" open={templateOpen()} onOpenChange={open => { templateOpen.set(open); templatePreview.set(null); }} footer={<>
       <Button label="取消" onPress={() => { templateOpen.set(false); templatePreview.set(null); }} />
       <Button label="预览模板" onPress={previewTemplate} />
