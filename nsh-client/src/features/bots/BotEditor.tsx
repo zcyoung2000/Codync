@@ -10,6 +10,7 @@ import { Switch } from "../../ui/Switch";
 import { Checkbox } from "../../ui/Checkbox";
 import { decodeTemplate, portableTemplate, rebaseDraft } from "./template";
 import { botAgentChoices, botLoginChoices, withBotLogin } from "./logins";
+import { botApprovals, withBotApproval } from "./approvals";
 
 const editableFields = ["name", "description", "backend", "command", "loginProfile", "cwd", "permission", "mode", "model", "modelOptions", "fastMode", "fallbacks", "selfFallbacks", "threadAgent", "threadFallbacks", "pinned", "section", "hidden", "notify", "connectors", "skills", "computer", "manageTeam", "offeredToNetwork", "reachableByAssistants", "sharedMemory", "harnessMemory", "compaction", "maxThreads", "threadWorktrees", "slowNearLimit", "projects", "worktreeMode", "sharedFolders", "avatarColor", "avatarShape"];
 
@@ -40,6 +41,13 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
   });
   const change = (key: string, value: Json) => { draft.update(current => ({ ...current, [key]: value })); templateGeneration.update(value => value + 1); templatePreview.set(null); };
   const chooseLogin = (backend: string, login: string | null) => { draft.update(current => withBotLogin(current, backend, login)); templateGeneration.update(value => value + 1); templatePreview.set(null); };
+  const approvals = () => botApprovals(draft(), object(models.value()));
+  const chooseApproval = (id: string | null) => {
+    if (!id || !approvals().choices.some(choice => choice.id === id)) return;
+    draft.update(current => withBotApproval(current, id));
+    templateGeneration.update(value => value + 1);
+    templatePreview.set(null);
+  };
   const group = () => props.group || props.bot?.kind === "group";
   const savedSlowNearLimit = () => {
     const current = props.client.botConfig();
@@ -90,8 +98,8 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
           onChange={value => change("modelOptions", { ...object(draft().modelOptions), [string(object(option()).id)]: value })} />}</Each>
         <Field label="工作目录" value={string(draft().cwd)} onChange={value => change("cwd", value)} placeholder="由 Host 创建独立目录" />
         <Field label="项目目录（每行一个）" value={array(draft().projects).map(value => string(value)).join("\n")} onChange={value => change("projects", value.split("\n").map(path => path.trim()).filter(Boolean))} multiline />
-        <Select label="权限" value={string(draft().permission)} items={listOptions([{ id: "ask", name: "询问我" }, { id: "auto", name: "自动批准" }], string(draft().permission))} onChange={value => change("permission", value)} />
-        <Field label="Agent 模式" value={string(draft().mode)} onChange={value => change("mode", value || null)} description="保留 Agent 的模式 ID，留空使用默认模式" />
+        <Select label="权限" value={approvals().selected.id} items={approvals().choices.map(choice => ({ value: choice.id, title: choice.label }))} onChange={chooseApproval} />
+        <Text class="text-xs text-muted-foreground">{[approvals().selected.note, approvals().selected.detail].filter(Boolean).join(" ")}</Text>
         <Switch label="Fast mode" checked={draft().fastMode === true} onChange={value => change("fastMode", value)} />
         <If when={draft().fastModeIssue}><Text class="text-xs text-muted-foreground">{string(draft().fastModeIssue)}</Text></If>
         <If when={supportsMaxThreads()}>

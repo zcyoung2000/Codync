@@ -362,6 +362,13 @@
 - **实现与依赖**：`logins.ts::botAgentChoices` 保留 Host Agent 顺序与未知当前值，末尾固定一个自定义命令选项；`BotEditor.tsx` 选中后直接显示输入。切换沿既有 withBotLogin 清除旧 Agent 登录/模型，保留命令草稿；提交继续沿现有 createBot/updateBot、身份检查及 Unknown 门控，非 custom 仍发送 command:null。冻结 feature-contract 和 schema BOT_FIELDS/config_field 已允许 backend/command，无新增协议或原生层修改。
 - **验证/剩余**：核 NSH 0.8 Select value/onChange 文档、现有 Field 和官方源码；新增2项模型测试源码（固定 custom 选项/去重/缺省/保留当前值，切换 custom 的草稿语义），执行0。只做静态审查及 git diff --check；创建/保存、实际 Agent 命令执行和 UI 均未验收。测试/build/check/fmt/Host/Remote/UI 禁令不变，本阶段不运行任何命令型 Agent。
 
+### U2d — Bot 权限与 Agent 模式统一选择
+
+- **状态/范围**：静态接线待验收；基线 `3371ceecbe475011abdd7fac18e717c7bc2e0364`。原 TSX 的固定询问/自动批准选项与自由输入 mode 相互独立，无法按 Agent 目录选择、说明真实模式，且切换权限不清除旧 mode。本阶段替换为官方统一选项，仍只编辑草稿，保存时走原 createBot/updateBot。
+- **官方依据**：`official-electron/apps/desktop/src/shared/approvals.ts::approvals/withApproval` 与 `renderer/views/bots/ApprovalRow.tsx`。有 modes 时保留 Host 顺序、名称和 description；目录尚无 modes 时提供 Auto/询问我，明确空数组则只提供询问我；自动批准始终另列。未列出的非 Auto 模式按原 ID 显示，不能伪称更保守的询问模式；无 mode 的草稿仍显示询问我。
+- **契约/实现**：已核冻结 `agentModels` read 在 `schema.rs::read_value` 保留 modes，Bot 字段白名单允许 permission=ask/auto 与 mode=string/null。新增 `features/bots/approvals.ts` 归一选项；`BotEditor` 移除手输 mode，显示 Agent 原说明及权限说明。选 Agent 模式时写 permission:ask+原 mode；选询问/自动批准时明确写 mode:null；两个字段一次更新并使模板预览失效。目录读取或刷新本身不改草稿、不写 Host，不自动提升权限；沿用当前 backend/login 的 createRead 身份隔离及保存/Unknown 门控。
+- **验证与门槛**：对照官方实现和其回归源码，阅读 NSH 0.8 Select 的受控 value/onChange 文档；新增3项模型测试源码覆盖目录顺序与说明、Agent Auto/自动批准区别、显式清空 mode、未知 mode 保留、缺省/空目录差异和只读派生，执行0。静态审查与 git diff --check；测试/build/check/fmt/Host/Remote/UI未运行。真实目录加载/切 Agent、保存与 Host 执行权限仍须合法验收，本阶段不接真实凭据或调用 Agent。
+
 ### 节点状态
 
 | 子节点 | 状态与实际产出 | 证据 / 下一动作 |
@@ -390,6 +397,7 @@
 | U6a Routine Follow-up 时间 | 已静态接线待验收 | 对照官方 `followUpLine` 实现到期/同日/跨日显示，使用所选语言和系统时区；新增 formatter 回归源码及隔离 Routine fixture/UI 断言，执行0；无原生改动 |
 | U2b 并行线程能力门控 | 本轮实现完成，静态审查后提交 | 官方 BotEditor 仅在 saved.maxThreads 可用时显示；TSX 使用同 ID 的当前 `botConfig()` 字段存在性区分缺省（不支持）与 null（Unlimited），新 Bot/不支持 Host 不显示控件。沿现有 draft/updateBot，无 native 扩展；熔断测试/build/UI 未运行 |
 | U2c 自定义 Agent 入口 | 静态接线待验收 | 固定提供 custom 选项并直接显示 ACP command 输入，沿既有创建/保存契约；2项模型用例源码未运行，不代表 Host 能执行该命令 |
+| U2d Bot 权限/模式选择 | 静态接线待验收 | 依据已有 agentModels.modes 生成统一选项，保留未知 mode，选择询问/自动批准明确清空 mode；3项模型用例源码未运行，真实权限行为未验收 |
 | U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
 | U4a 分组投影与 TSX 接线 | U4a.3/4 已推送；静态接线待验收 | native `f488f167a5bdacbba05df39e2b8409e8385907cc`；TSX `8ac4ab4ad7d0adbd9ac25f6f285f42fdce24a114`。新增7项 TSX、3项 native 用例源码未运行；U4a.5 name-event/computer.name fallback 仍阻断 |
 | U2a Bot 用量保护设置 | 已接线待验收；入口提交 `ecd5c96` 已推送 | `BotEditor.tsx` 对已保存且当前投影 `slowNearLimit` 为 boolean 的 Bot 显示原版开关与说明；静态续审将能力门控绑定 `client.botConfig()` 的当前相同 ID，不使用打开编辑器时的旧快照。复用 draft 与既有 `updateBot` 提交，未新增 native 协议。类型/构建/Host/UI/截图和既有测试均未运行；真实保存行为待合法验收 |
