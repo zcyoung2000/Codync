@@ -6,6 +6,7 @@ import { Button } from "../../ui/Button";
 import { Card, Empty } from "../../ui/Content";
 import { Dialog } from "../../ui/Dialog";
 import { Field } from "../../ui/Field";
+import { Select } from "../../ui/Select";
 
 export function NetworkPage(props: { client: FeatureClient }) {
   const listing = createRead(props.client, "networkView", () => ({}));
@@ -13,14 +14,17 @@ export function NetworkPage(props: { client: FeatureClient }) {
   const mode = signal<"create" | "join" | null>(null);
   const networkName = signal("");
   const name = signal("");
-  const connector = signal("");
+  const connectorChoice = signal<"public" | "private" | "relay">("public");
+  const relayAddress = signal("");
   const invite = signal("");
   const issued = signal<{ code: string; expiresAt: number } | null>(null);
   const recovery = signal("");
   const save = async () => {
     const kind = mode(); if (!kind) return;
+    const connector = connectorChoice() === "relay" ? relayAddress().trim() : connectorChoice();
+    if (!connector) return;
     const result = await mutation.run(kind === "create" ? "networkCreate" : "networkJoin", {
-      network: networkName().trim() || null, name: name().trim() || null, connector: connector().trim(), ...(kind === "join" ? { invite: invite().trim() } : {}),
+      network: networkName().trim() || null, name: name().trim() || null, connector, ...(kind === "join" ? { invite: invite().trim() } : {}),
     }, kind === "create" ? "创建网络" : "加入网络");
     if (result?.outcome === "succeeded") {
       const code = string(object(result.value).recoveryCode);
@@ -45,8 +49,11 @@ export function NetworkPage(props: { client: FeatureClient }) {
         }} /></If><Button label="离开…" variant="ghost" disabled={mutation.blocked()} onPress={() => void leave(string(object(network()).id), string(object(network()).name))} /></View>
       </Card>}
     </List>
-    <Dialog title={mode() === "join" ? "加入网络" : "创建网络"} open={mode() !== null} onOpenChange={open => { if (!open) mode.set(null); }} footer={<><Button label="取消" onPress={() => mode.set(null)} /><Button label="继续" variant="primary" disabled={mutation.blocked() || !connector().trim() || (mode() === "join" && !invite().trim())} onPress={() => void save()} /></>}>
-      <Field label="网络名称" value={networkName()} onChange={networkName.set} placeholder="使用默认名称" /><Field label="此电脑的名称" value={name()} onChange={name.set} /><Field label="Connector" value={connector()} onChange={connector.set} description="使用此 Host 支持的网络 Connector ID。" /><If when={mode() === "join"}><Field label="邀请码" value={invite()} onChange={invite.set} multiline /></If>
+    <Dialog title={mode() === "join" ? "加入网络" : "创建网络"} open={mode() !== null} onOpenChange={open => { if (!open) mode.set(null); }} footer={<><Button label="取消" onPress={() => mode.set(null)} /><Button label="继续" variant="primary" disabled={mutation.blocked() || (connectorChoice() === "relay" && !relayAddress().trim()) || (mode() === "join" && !invite().trim())} onPress={() => void save()} /></>}>
+      <Field label="网络名称" value={networkName()} onChange={networkName.set} placeholder="使用默认名称" /><Field label="此电脑的名称" value={name()} onChange={name.set} />
+      <Select label="连接方式" value={connectorChoice()} items={[{ value: "public", title: "公共中继" }, { value: "private", title: "仅直接连接" }, { value: "relay", title: "使用自建中继" }]} onChange={value => { if (value === "public" || value === "private" || value === "relay") connectorChoice.set(value); }} />
+      <If when={connectorChoice() === "relay"}><Field label="中继地址" value={relayAddress()} onChange={relayAddress.set} placeholder="https://" description="填写你运行的 iroh-relay 地址。" /></If>
+      <If when={mode() === "join"}><Field label="邀请码" value={invite()} onChange={invite.set} multiline /></If>
       <If when={mutation.error()}><Text role="alert" class="text-sm text-destructive">{mutation.error()}</Text></If>
     </Dialog>
     <Dialog title="网络邀请" open={issued() !== null} onOpenChange={open => { if (!open) issued.set(null); }} footer={<Button label="完成" onPress={() => issued.set(null)} />}><Text style={{ userSelect: "text" }} class="text-sm text-foreground">{issued()?.code}</Text><Text class="text-sm text-muted-foreground">过期时间：{new Date(issued()?.expiresAt ?? 0).toLocaleString()}</Text></Dialog>
