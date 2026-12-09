@@ -6,7 +6,7 @@ import { validate } from "../../../official-electron/apps/desktop/src/renderer/v
 import type { Graph } from "../../../official-electron/apps/desktop/src/renderer/views/workflows/workflow";
 import { copy, emptyInk, savedInk, stepInk } from "./fixture";
 
-const screenshots = "/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/c39a9eff-ec08-454e-a921-789a5b444f50/.nsh/validation-tsx/";
+const screenshots = ".nsh/validation-tsx/";
 const proof = (app: App) => JSON.parse(app.texts().find(text => text.startsWith("proof:"))!.slice(6));
 const camera = { x: 40, y: 80, scale: 0.5 };
 const officialProblem = (graph: JsonObject) => validate(graph as unknown as Graph);

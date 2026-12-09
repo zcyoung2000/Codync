@@ -109,7 +109,7 @@ test("actual Connector command form explicitly hides environment values and send
   expect(app.value("id:connector-environment")).toBe("ACCESS_TOKEN=fixture=one:two\nEMPTY=");
   await app.press("label:隐藏配置值"); expect(app.count("id:connector-environment")).toBe(0);
   expect(app.texts()).toContain("Notes · 命令 · 环境 2 项 / 请求头 0 项");
-  await app.screenshot("/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/c39a9eff-ec08-454e-a921-789a5b444f50/.nsh/validation-tsx/connector-command-light.png");
+  await app.screenshot(".nsh/validation-tsx/connector-command-light.png");
   await app.press("id:connector-submit"); await app.waitFor("text:Host 已确认保存 1 个 Connector；连通性与登录状态尚未验收。", { timeout: 30_000 });
   expect(proof(app.texts())).toEqual({ count: 1, acknowledgements: 1, method: "installConnector", commandExact: true, commandEnvironmentExact: true, urlExact: false, headersExact: false, commandCleared: false, environmentCleared: false, headersCleared: true, importExact: false, readHasBot: false });
 }, 60_000);
@@ -124,7 +124,7 @@ test("actual URL form rejects duplicate headers then sends only URL credentials 
   await app.waitFor("text:待安装 1 项", { timeout: 30_000 });
   await app.press("label:隐藏配置值"); expect(app.count("id:connector-headers")).toBe(0);
   await app.setViewport(800, 560);
-  await app.screenshot("/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/c39a9eff-ec08-454e-a921-789a5b444f50/.nsh/validation-tsx/connector-url-dark-narrow.png");
+  await app.screenshot(".nsh/validation-tsx/connector-url-dark-narrow.png");
   await app.press("id:connector-submit"); await app.waitFor("text:Host 已确认保存 1 个 Connector；连通性与登录状态尚未验收。", { timeout: 30_000 });
   const result = proof(app.texts()); expect(result.count).toBe(1); expect(result.urlExact).toBe(true); expect(result.headersExact).toBe(true); expect(result.commandCleared).toBe(true); expect(result.environmentCleared).toBe(true);
 }, 60_000);
@@ -139,7 +139,7 @@ test("actual MCP import previews all entries and passes the original JSON withou
   expect(app.texts()).toContain("Notes · 命令 · 环境 1 项 / 请求头 0 项"); expect(app.texts()).toContain("Search · URL · 环境 0 项 / 请求头 1 项");
   await app.press("label:隐藏配置值"); expect(app.count("id:connector-config")).toBe(0);
   await app.scroll("id:connector-fields", 400);
-  await app.screenshot("/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/c39a9eff-ec08-454e-a921-789a5b444f50/.nsh/validation-tsx/connector-import-light.png");
+  await app.screenshot(".nsh/validation-tsx/connector-import-light.png");
   await app.press("id:connector-submit"); await app.waitFor("text:Host 已确认保存 2 个 Connector；连通性与登录状态尚未验收。", { timeout: 30_000 });
   const result = proof(app.texts()); expect(result.count).toBe(1); expect(result.method).toBe("importConnectors"); expect(result.importExact).toBe(true); expect(result.acknowledgements).toBe(1);
 }, 60_000);
@@ -154,5 +154,5 @@ test("actual Unknown survives page remount, close and refresh without a second i
   expect(app.enabled("label:添加 Connector…")).toBe(false);
   expect(proof(app.texts()).count).toBe(1); expect(proof(app.texts()).acknowledgements).toBe(0);
   await app.setViewport(800, 560); await app.setColorScheme("dark");
-  await app.screenshot("/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/c39a9eff-ec08-454e-a921-789a5b444f50/.nsh/validation-tsx/connector-unknown-dark-narrow.png");
+  await app.screenshot(".nsh/validation-tsx/connector-unknown-dark-narrow.png");
 }, 60_000);

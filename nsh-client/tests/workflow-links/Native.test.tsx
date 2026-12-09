@@ -3,7 +3,7 @@ import { WORKFLOW_PIN_KEY } from "../../src/features/workflows/pins";
 import { linkGraph } from "./fixture";
 
 const proof = (app: App) => JSON.parse(app.texts().find(text => text.startsWith("proof:"))!.slice(6));
-const root = "/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/c39a9eff-ec08-454e-a921-789a5b444f50/.nsh/validation-tsx/";
+const root = ".nsh/validation-tsx/";
 
 async function link(app: App, from: string, to: string, branch = "default") {
   const output = `id:workflow-connection-output-${from}-${branch}`;

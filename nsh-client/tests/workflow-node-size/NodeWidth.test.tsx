@@ -39,7 +39,7 @@ test("actual node width controls preserve undo identity and save complete Host S
   expect(request.body.graph.nodes[1].fields.text).toBe("Keep this note's stored height.");
   expect(request.body.graph.nodes[2].size).toEqual({ width: 350, height: 240 });
   expect(request.body.graph.edges).toEqual([]);
-  await app.screenshot("/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/c39a9eff-ec08-454e-a921-789a5b444f50/.nsh/validation-tsx/workflow-node-width-final.png");
+  await app.screenshot(".nsh/validation-tsx/workflow-node-width-final.png");
 }, 30_000);
 
 test("actual width controls reject invalid drafts and locked or noneditable targets", async () => {
@@ -77,5 +77,5 @@ test("actual width editor remains reachable in a narrow dark canvas", async () =
   await app.type("id:workflow-node-width", "400");
   await app.press("id:workflow-apply-node-width");
   expect(app.value("id:workflow-node-width")).toBe("400");
-  await app.screenshot("/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/c39a9eff-ec08-454e-a921-789a5b444f50/.nsh/validation-tsx/workflow-node-width-dark-narrow.png");
+  await app.screenshot(".nsh/validation-tsx/workflow-node-width-dark-narrow.png");
 }, 30_000);

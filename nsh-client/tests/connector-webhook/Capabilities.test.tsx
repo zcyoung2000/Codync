@@ -4,7 +4,7 @@ import { canonicalConnectorEdit, connectorSourceEdit } from "../../src/features/
 import { ExtensionActions } from "../../src/features/extensions/actions";
 import { CapabilityFixture, deferred } from "./fixture";
 
-const screenshotRoot = "/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/c39a9eff-ec08-454e-a921-789a5b444f50/.nsh/validation-tsx/";
+const screenshotRoot = ".nsh/validation-tsx/";
 const draft = { name: "Local notes", description: "Custom command connector", source: "node notes.js", args: "", patch: "" };
 
 test("source edit keeps unread values absent and uses explicit null and empty arrays", () => {

@@ -17,3 +17,17 @@ test("Library categories, current-card opening and quiet update preserve title i
   await app.press("Fixture disconnect");
   await app.waitFor("text:连接 Host 并选择一个 Bot 后，可查看这个聊天的产物与文件。", { timeout: 30000 });
 }, 60000);
+
+test("Library file save and Artifact open render accurate terminal and cancellation states", async () => {
+  const app = await open("./LibraryFixture.tsx", { width: 1100, height: 900 });
+  await app.waitFor("text:notes.txt", { timeout: 30000 });
+  await app.press("保存文件"); await app.waitFor("text:Bot 文件“notes.txt”已完整校验并保存。", { timeout: 30000 });
+  await app.press("Fixture hold save"); await app.press("保存文件");
+  await app.waitFor("取消文件保存", { timeout: 30000 }); await app.press("取消文件保存");
+  await app.waitFor("等待取消结果…", { timeout: 30000 });
+  await app.press("Fixture finish cancellation");
+  await app.waitFor("text:文件保存已取消；没有提交目标文件。", { timeout: 30000 });
+  await app.press("打开产物"); await app.waitFor("在浏览器中打开", { timeout: 30000 });
+  await app.press("在浏览器中打开");
+  await app.waitFor("text:系统已接受打开请求；不代表浏览器已启动或页面已加载。", { timeout: 30000 });
+}, 60000);

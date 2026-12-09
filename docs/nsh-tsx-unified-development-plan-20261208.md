@@ -9,6 +9,8 @@
 
 本文件是当前实施的统一调度与状态索引，不替代官方逐文件索引、功能 ID 矩阵、阶段证据和 frozen native contract。旧文档如有进度冲突，先以当前集成分支源码/提交、对应冻结交付物及原始验证日志核实，再更新状态；不得从 checkbox、页面存在或静态 patch 推导完成率。本计划不估算百分比或工期。
 
+2026-12-10 当前续作：从 `6038b5421ace099c1dd086a25df0a9e35a051e8b` 建干净集成分支 `codync/nsh-library-io-integration-20261210`，隔离树为 c39 同级 `library-integrate-20261210`。用户后续明确授权“继续执行，给你全部权限”，主会话确认可运行必要测试/check/build/package；下文历史熔断记录保留作历史，不覆盖此次新授权。生产 Host/凭据/Keychain、真实 Remote、旧 native owner 树、18 个保留路径与未跟踪 `docs/nsh-tsx-remote/` 仍不触碰。此次 U7.3 状态及实际验证以文末为准。
+
 ## 状态规则
 
 - **未开始**：尚无可确认的实现阶段。
@@ -672,7 +674,7 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 
 ### U8.1 — Remote app 生命周期与 durable receipt 接线
 
-- **状态**：TSX app lifecycle 接线已在隔离分支 `codync/remote-app-lifecycle-20261210` 实现并静态/定向验证；此记录不表示已集成到 `codync/nsh-tsx`，也不表示 Remote 产品验收完成。
+- **状态**：TSX app lifecycle 接线已由 `e20e99658af3a96994b5df1df8c072bcadc9931e` 快进集成并推送到 `codync/nsh-tsx`；静态与定向验证已通过，但不表示 Remote 产品验收完成。
 - **接线**：App 创建单一长生命周期 `RemoteSession`，仅使用冻结构建配置调用无 IO 的 `configureRemote`；默认 `activationEnabled=false`，Remote 页面明确显示关闭态，生产 app 不调用 `startRemote`、不读取 Keychain、不恢复账户或访问 Cloud/Host。显式启用路径仅由可注入开关保留，测试使用 fake port，不代表启用 native Remote。应用 cleanup/quit 顺序为回调 unsubscribe、adapter stop、native close、dispose；页面不负责初始化或重新建 session。
 - **会话安全**：Remote adapter 按 poll 暴露 durable scope/revision/epoch 与 receipts；读/身份切换按当前 native scope fence。Unknown/pending 保持锁定且不 ACK；仅准确终态在 native `consumeReceipt` 后发 `acknowledge`，未确认则保留锁并禁止自动重试。SSH 继续显示 unsupported。当前没有被证明的跨 RemoteSession 通用 account identity-change event；本接线保持 Remote 关闭，不能据此宣称启用态跨窗口即时失效已验收。
 - **验证**：`nsh test tests/remote/app-runtime.test.ts` 3/3、`controller.test.ts` 12/12、`RemotePage.test.tsx` 4/4；`nsh check` 与 `nsh build` 通过。arm64 macOS ad-hoc `.app` 已生成于 `nsh-client/.nsh/out/remote-lifecycle-20261210/Codync NSH.app`，`codesign --verify --deep --strict` 通过，Mach-O arm64，执行文件 SHA-256 `4e52288dd210a3c657f234509a53ed791cb1083f65902875addb4a976bd674bb`。`git diff --check` 无告警；存在 `codync-artifact-view` rustdoc 警告。
@@ -703,3 +705,15 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **实现范围**：NSH Shell 增加侧栏 SearchPalette 按钮及 `mod+k`；当前 Bots 筛选结果 respect hidden/deleted/archived/pinned/unread，Threads 使用已载入 work rows 与 archive read 并按精确 `{botId,taskId,threadId}` 调用 `openThread`，Workflows 从现有 `workflows` read 打开精确 ID；其它页面回退 Bot 搜索。搜索仅匹配当前已有 TSX 投影，不新增 Host/native API；部分或截断数据明确提示，匹配结果显示限制为前100项。工作流接收初始 ID 后选择对应详情。
 - **验证**：`nsh test tests/domains/search-palette.test.ts` 2/2；`nsh test tests/shell/Shell.test.tsx` 8/8（含 Bot 精确选择、跨 Bot 精确线程打开、Workflow 精确打开、非列表页 Bot 回退及 `mod+k`/箭头/Enter）；`nsh check`、`nsh build`、`git diff --check` 通过。测试 Shell 使用隔离 FixtureSession，不访问真实 Host；未运行 Host、Remote、UI可见截图、package 或全量套件。
 - **边界**：此项补齐 SearchPalette 页面入口而非整个 ChatWindow parity；原版 desktop `search` command event 和完整窗口菜单仍依赖相应 NSH desktop/runtime 接口，本实现不伪造 command event。SearchPalette 数据范围受当前 Host/Native 已投影 roster/archive/workflow 清单限制，partial 提示不能证明全局数据完整。
+
+### U7.3 — Bot FileRow 保存与 Artifact 系统打开
+
+- **状态**：U7.3 原候选 `d122f5e` 的 TSX/native 实现、`nsh check`、`nsh build`、87 个测试文件的 529/529 测试与 arm64 macOS package 均通过；本轮在 `codync/library-u7-integration-20261210` 新隔离树合入并处理与 SearchPalette/Remote 的计划文档冲突。当前组合的 native crate 24/24、`nsh check`、`nsh build`、arm64 package 均通过；本轮按每个 manifest 的89文件全测为538总计，修复新 Remote 测试无法加载 native import 后，Remote 定向复验19/19通过。全测当轮仍有 Artifact Observation loopback 正向控件超时和 Remote fixture app load error 两项；前者独立复测也超时，后者已修复但未重跑全套。真实 Host、真实 OS picker/default-app 执行仍待独立安全方案及运行验收。
+- **集成审计**：真实起点为 `6038b5421ace099c1dd086a25df0a9e35a051e8b`，共同祖先 `1dbd4d85a4e728b474bd4c42825b6bc4f995b50e`。`5b27a4f` readFile 的路径内容已在起点，不重复计为新功能；按精确路径应用 `e19b718` 与 `fa705a0`，只新增/更新 10 条 native 路径，未整分支 merge/cherry-pick。session/lib/open_artifact/bot_file_save/Cargo.toml 及两份新契约与 owner `fa705a0` 内容一致。没有改 owner 工作树。
+- **功能**：Library Bot 文件显式保存/取消；20 MiB 上限、零字节支持、无进度 API 不显示虚构百分比、附件不提供保存。FeatureClient 使用注入 Session 的 `saveBotFile`/`cancelBotFileSave`，仅传 exact requestId/Bot/generation/entry/file metadata；回执身份与完整 target 均匹配才显示保存成功。Artifact 显式按钮使用 `openArtifactInBrowser`/`cancelArtifactOpen`；仅报告系统接受，不宣称浏览器已启动。5 MiB Artifact、无 TSX 路径、Viewer 外链仍 fail-closed。
+- **生命周期**：Bot/生成代次/列表失效、关闭 Artifact 或卸载时显式取消；cancel boolean 只是请求接受，等待终态；迟到成功/失败不能污染当前视图，关闭再打开同一 Artifact 也不能接收旧回执。没有自动重试、假定 Promise drop 或强制关闭系统 picker。native 的 rename/open 派发后丢回执仍属不确定结果。
+- **最终验证**：`cargo test --offline -p codync-native --lib` 24/24；Library io 16、model 7、store 12、adapter 4、OS action 8、page UI 2，共49/49。逐 manifest harness 跑87文件/529测试，529通过、0失败、0跳过；Remote 相关仅 synthetic fixture，无在线端点。最新 `nsh check` 与 `nsh build` 均 exit 0（artifact-view 仍有无 rustdoc comment 警告）。日志根为本隔离树 `nsh-client/.nsh/validation-library-io/`，全套明细在 `full-suite/results.json` 与每文件 JUnit/log。
+- **组合包证据**：本轮在合并 TSX/native 代码并拆分 Remote runtime test seam 后重新 `nsh build` 与 `nsh package --target macos --arch arm64`，产物 `nsh-client/.nsh/out/integrated-u7-remote-20261210/Codync NSH.app`，42 MiB，Mach-O arm64，`codesign --verify --deep --strict` 通过；执行文件 SHA-256 `21f7f82425d03bf75b2320e79579c115060743f4ba083fa6a459f8d629a08e1a`。此为当前隔离组合树候选包，ad-hoc、未启动/安装、无 Developer ID/公证。
+- **原候选包证据**：`nsh package --target macos --arch arm64 --out .nsh/out/library-io-54aa9e1` 成功。arm64 `.app` 42 MiB，`codesign --verify --deep --strict` 通过，ad-hoc (无 Team ID/公证)；执行文件 SHA-256 `78853db6a3e1be7b9ee3957e3bb32990e63c73bf60d52c4393ea0ad4115aed22`。分享归档 `.nsh/out/Codync-NSH-macos-arm64-54aa9e1.zip`，`unzip -tq` 通过，SHA-256 `ec72cb1d647ecc2397b844433b8a35df70447e07659bf6f40d5acf63010f3d10`。构建对应源码 `54aa9e1`。未启动该 app 或安装，不称公证/发行签名完成。
+- **全套验收组织**：`nsh-client/tools/validate-tests.py` 每个测试文件按最近 `nsh.json` 运行，Artifact fixture 得到自己的 test-hooks；仅两份包含 headless-only keyboard/touch 的 ModelAndGestures/Links Model 用 headless，其余 macOS。不跳过测试；逐文件 JUnit/日志和绝对计数保留。旧绝对 screenshot 路径改为本次 cwd 下 `.nsh/validation-tsx/`，避免覆盖旧工作树证据。Artifact loopback recorder 只绑定127.0.0.1:18761，不连接生产 Host/Remote。
+- **未验收/OS 最小解锁条件**：e5 已在分支 `codync/native-library-os-fixture-20261210`、commit `4ada27e97ee6d44c3e69a2a15b7f9b247b34e11f`（parent=`d122f5e5edfbe04b2ee6d8390a98f84365e758b6`）新增 `tools/nsh-library-os-fixture-host*` 与 `nsh-client/tests/native-library-os-bridge/**` 共11路径；该提交尚未进入本隔离集成树，本轮未改写其 owner 路径。Fixture harness 存在不等于 disposable macOS VM 的系统 picker/default-app 验收。运行环境仍需 `env -i`、仅绑定 `127.0.0.1` 的 fixture、dummy token、隔离 HOME/TMPDIR、Host sentinel；要证明无外联须在 disposable VM 禁用虚拟网卡，VM 不登录 Apple ID/生产账号。人工保存/取消 Artifact 与 Bot File 并比对 SHA/无残留；`open_path` 接受不证明浏览器启动/渲染。真实 Host、picker/覆盖/取消、默认应用启动、跨平台替换、真实 app launch、正式签名公证仍无运行证据；Artifact Viewer 外链 recent-user-gesture 仍独立待办。

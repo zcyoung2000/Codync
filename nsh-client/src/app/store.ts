@@ -14,6 +14,10 @@ export interface NativeSession {
   routineWebhook?(body: JsonObject): Promise<unknown>;
   saveArtifact?(body: JsonObject): Promise<unknown>;
   cancelArtifactSave?(requestId: string, generation: string): boolean;
+  openArtifactInBrowser?(body: JsonObject): Promise<unknown>;
+  cancelArtifactOpen?(requestId: string, generation: string): boolean;
+  saveBotFile?(body: JsonObject): Promise<unknown>;
+  cancelBotFileSave?(requestId: string, generation: string): boolean;
   close(): void;
 }
 
@@ -281,6 +285,53 @@ export function createStore(native: NativeSession) {
     cancelArtifactSave(requestId, expectedGeneration) {
       if (closed || !native.cancelArtifactSave) return false;
       return native.cancelArtifactSave(requestId, expectedGeneration);
+    },
+    async openArtifactInBrowser(requestId, artifact) {
+      tick();
+      const captured = context();
+      const selected = botId();
+      if (!native.openArtifactInBrowser || !captured?.mainChat || !selected || artifact.botId !== selected
+        || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) {
+        throw new Error("当前会话不支持打开此 Artifact，或原 Bot 主聊天目标已变化。");
+      }
+      const body = { requestId, botId: selected, generation: captured.generation, artifact };
+      const result = object(await native.openArtifactInBrowser(body));
+      tick();
+      if (result.method !== "openArtifactInBrowser" || result.sessionId !== captured.sessionId || result.requestId !== requestId
+        || result.generation !== captured.generation || result.botId !== selected || result.artifactId !== artifact.id
+        || !["opened", "cancelled", "failed"].includes(string(result.outcome))) {
+        native.cancelArtifactOpen?.(requestId, captured.generation);
+        throw new Error("Artifact 打开回执身份不匹配；没有自动重试。");
+      }
+      return result;
+    },
+    cancelArtifactOpen(requestId, expectedGeneration) {
+      if (closed || !native.cancelArtifactOpen) return false;
+      return native.cancelArtifactOpen(requestId, expectedGeneration);
+    },
+    async saveBotFile(requestId, target) {
+      tick();
+      const captured = context();
+      const selected = botId();
+      if (!native.saveBotFile || !captured?.mainChat || !selected || target.botId !== selected
+        || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) {
+        throw new Error("当前会话不支持保存此 Bot 文件，或原 Bot 主聊天目标已变化。");
+      }
+      const body = { requestId, botId: selected, generation: captured.generation, entryId: target.entryId,
+        file: { id: target.id, name: target.name, size: target.size, sha256: target.sha256 } };
+      const result = object(await native.saveBotFile(body));
+      tick();
+      if (result.method !== "saveBotFile" || result.sessionId !== captured.sessionId || result.requestId !== requestId
+        || result.generation !== captured.generation || result.botId !== selected || result.entryId !== target.entryId
+        || result.fileId !== target.id || !["saved", "cancelled", "failed"].includes(string(result.outcome))) {
+        native.cancelBotFileSave?.(requestId, captured.generation);
+        throw new Error("Bot 文件保存回执身份不匹配；没有自动重试。");
+      }
+      return result;
+    },
+    cancelBotFileSave(requestId, expectedGeneration) {
+      if (closed || !native.cancelBotFileSave) return false;
+      return native.cancelBotFileSave(requestId, expectedGeneration);
     },
     async mutate(method, body, label) {
       if (!online()) return { id: "", outcome: "notSent", message: "Host 未连接，本次未提交。" };

@@ -4,7 +4,7 @@ import { graph } from "./fixture";
 
 const near = (actual: number, expected: number) => expect(Math.abs(actual - expected) < 0.01).toBe(true);
 const proof = (app: Awaited<ReturnType<typeof open>>) => JSON.parse(app.texts().find(text => text.startsWith("proof:"))!.slice(6));
-const screenshotRoot = "/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/c39a9eff-ec08-454e-a921-789a5b444f50/.nsh/validation-tsx/";
+const screenshotRoot = ".nsh/validation-tsx/";
 
 test("camera math preserves the zoom anchor, official scale limits and graph-space drag units", () => {
   const camera: Camera = { x: -130, y: 80, scale: 0.7 };
