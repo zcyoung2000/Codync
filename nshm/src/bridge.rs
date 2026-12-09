@@ -19,6 +19,52 @@ mod tests;
 mod thread_model;
 mod uploads;
 
+#[cfg(test)]
+mod pending_read_cancellation_tests {
+    use super::*;
+
+    #[test]
+    fn cancellable_wait_releases_an_unanswered_read_permit() {
+        let shared = Arc::new(Shared {
+            id: "session".into(),
+            closed: AtomicBool::new(false),
+            generation: AtomicU64::new(0),
+            next_id: AtomicU64::new(1),
+            read_count: AtomicUsize::new(1),
+            runtime: Mutex::new(None),
+            cache: Mutex::new(Value::Null),
+            results: Mutex::new(BTreeMap::new()),
+            admission: Mutex::new(()),
+            selecting: AtomicBool::new(false),
+            uploads: Mutex::new(BTreeMap::new()),
+        });
+        let permit = Arc::new(ReadPermit {
+            shared: shared.clone(),
+            cancelled: AtomicBool::new(false),
+        });
+        let (_reply, receiver) = mpsc::sync_channel(1);
+        let pending = PendingRead {
+            receiver,
+            _permit: permit.clone(),
+            generation: 0,
+            context: Value::Null,
+            scoped: false,
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let signal = cancelled.clone();
+        let notifier = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(10));
+            signal.store(true, Ordering::Release);
+        });
+
+        let result = pending.wait_cancellable(|| cancelled.load(Ordering::Acquire));
+        notifier.join().unwrap();
+        assert!(result.unwrap_err().contains("consumer cancelled"));
+        drop(permit);
+        assert_eq!(shared.read_count.load(Ordering::Acquire), 0);
+    }
+}
+
 const COMMAND_CAPACITY: usize = 64;
 const READ_CAPACITY: usize = 8;
 const INPUT_LIMIT: usize = 64 * 1024;
@@ -99,10 +145,34 @@ impl Drop for ReadPermit {
 
 impl PendingRead {
     pub fn wait(self) -> Result<Value, String> {
-        let value = self
-            .receiver
-            .recv_timeout(Duration::from_secs(25))
-            .map_err(|_| "native read ended or timed out; no retry".to_owned())?;
+        self.wait_inner(None)
+    }
+
+    pub fn wait_cancellable(self, cancelled: impl Fn() -> bool) -> Result<Value, String> {
+        self.wait_inner(Some(&cancelled))
+    }
+
+    fn wait_inner(self, cancelled: Option<&dyn Fn() -> bool>) -> Result<Value, String> {
+        let deadline = Instant::now() + Duration::from_secs(25);
+        let value = loop {
+            if cancelled.is_some_and(|cancelled| cancelled()) {
+                return Err("native read consumer cancelled; no retry".into());
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("native read ended or timed out; no retry".into());
+            }
+            match self
+                .receiver
+                .recv_timeout(remaining.min(Duration::from_millis(25)))
+            {
+                Ok(value) => break value,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("native read ended or timed out; no retry".into());
+                }
+            }
+        };
         if self._permit.shared.closed.load(Ordering::Acquire)
             || self._permit.shared.generation.load(Ordering::Acquire) != self.generation
         {
@@ -574,13 +644,76 @@ impl Session {
         })
     }
 
+    pub fn check_main_context(
+        &self,
+        session_id: &str,
+        generation: &str,
+        bot_id: &str,
+        expected: &Value,
+    ) -> Result<(), String> {
+        let shared = &self.0.shared;
+        validate_main_context(shared, session_id, generation, bot_id, expected)
+    }
+
+    pub fn with_main_context<T>(
+        &self,
+        session_id: &str,
+        generation: &str,
+        bot_id: &str,
+        expected: &Value,
+        action: impl FnOnce() -> T,
+    ) -> Result<T, String> {
+        let shared = &self.0.shared;
+        let _admission = shared
+            .admission
+            .lock()
+            .map_err(|_| "bridge admission unavailable")?;
+        validate_main_context(shared, session_id, generation, bot_id, expected)?;
+        Ok(action())
+    }
+
     pub fn close(&self) {
+        let _admission = self.0.shared.admission.lock().expect("bridge admission");
         self.0.shared.closed.store(true, Ordering::Release);
     }
 
     pub fn upload_chunk(&self, body: Value, bytes: Vec<u8>) -> Result<PendingRead, String> {
         uploads::submit(self, body, bytes)
     }
+}
+
+fn validate_main_context(
+    shared: &Shared,
+    session_id: &str,
+    generation: &str,
+    bot_id: &str,
+    expected: &Value,
+) -> Result<(), String> {
+    if shared.closed.load(Ordering::Acquire)
+        || session_id != shared.id
+        || shared.generation.load(Ordering::Acquire)
+            != generation
+                .parse::<u64>()
+                .map_err(|_| "invalid Session generation")?
+        || shared.selecting.load(Ordering::Acquire)
+    {
+        return Err("Session closed or selection changed".into());
+    }
+    let current = shared
+        .runtime
+        .lock()
+        .expect("bridge runtime")
+        .as_ref()
+        .map(|(runtime, _)| features::current_context(&runtime.snapshot(), true))
+        .ok_or("Runtime unavailable")?;
+    if &current != expected
+        || current["online"] != true
+        || current["selectedBot"] != bot_id
+        || !current["selectedThread"].is_null()
+    {
+        return Err("main-chat Session context changed".into());
+    }
+    Ok(())
 }
 
 impl Drop for Core {

@@ -1,6 +1,7 @@
 use nsh_core::prelude::*;
 use sha2::{Digest, Sha256};
 mod remote_session;
+mod save;
 mod session;
 
 #[native_module("codync-native")]
@@ -46,6 +47,8 @@ mod tests {
             "connectorOauth(method: string, body:",
             "routineWebhook(body:",
             "read(method: string, body:",
+            "saveArtifact(body:",
+            "cancelArtifactSave(requestId:",
             "Promise<",
             "uploadChunk(body:",
             "bytes: Uint8Array",

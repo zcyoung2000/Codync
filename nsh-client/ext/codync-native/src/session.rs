@@ -1,10 +1,13 @@
 use nsh_core::JsonValue;
+use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::prelude::*;
+use serde_json::json;
 
 /// A bounded local Host session. No Rust UI or platform capabilities are exported.
 #[class]
 pub struct Session {
     backend: codync_nshm::bridge::Session,
+    saves: super::save::Controller,
 }
 
 #[class]
@@ -13,6 +16,7 @@ impl Session {
     pub fn new() -> Result<Self, String> {
         Ok(Self {
             backend: codync_nshm::bridge::Session::new()?,
+            saves: super::save::Controller::new(),
         })
     }
 
@@ -69,6 +73,195 @@ impl Session {
         }))
     }
 
+    /// Reads and verifies a Library artifact before showing the native save picker.
+    pub fn save_artifact(
+        this: Instance<Self>,
+        body: JsonValue,
+    ) -> Result<Later<JsonValue>, String> {
+        let request = super::save::Request::parse(&body)?;
+        let (backend, session_id, lease) = this.with(|session| {
+            let session_id = super::save::session_id(&session.backend.poll())?;
+            let lease = session.saves.begin(&request)?;
+            Ok::<_, String>((session.backend.clone(), session_id, lease))
+        })?;
+        let request_id = request.request_id.clone();
+        let response = super::save::base_result(&session_id, &request_id, &request);
+        let read_body = json!({"botId":request.bot_id,"generation":request.generation,
+            "artifact":body["artifact"]});
+        Ok(Later::new(async move {
+            let operation = lease.operation();
+            if operation.is_cancelled() {
+                return Ok::<_, String>(super::save::apply_failure(
+                    response,
+                    operation.cancellation_failure(),
+                    None,
+                ));
+            }
+            let pending = match backend.read("readArtifact".into(), read_body.clone()) {
+                Ok(pending) => pending,
+                Err(_) if operation.is_cancelled() => {
+                    return Ok(super::save::apply_failure(
+                        response,
+                        operation.cancellation_failure(),
+                        None,
+                    ));
+                }
+                Err(_) => {
+                    return Ok(super::save::apply_failure(
+                        response,
+                        super::save::Failure::Read,
+                        None,
+                    ));
+                }
+            };
+            let stage = match lease.start_background() {
+                Ok(stage) => stage,
+                Err(error) => {
+                    return Ok(super::save::apply_failure(response, error, None));
+                }
+            };
+            let read_backend = backend.clone();
+            let read_operation = operation.clone();
+            let read_result = blocking(move || {
+                let result = pending.wait_cancellable(|| read_operation.is_cancelled());
+                (result, stage)
+            })
+            .await
+            .map_err(|_| "native artifact read worker ended".to_owned())?;
+            let (read_result, stage) = read_result;
+            let read_reply = match read_result {
+                Ok(reply) => reply,
+                Err(_) if operation.is_cancelled() => {
+                    return Ok(super::save::apply_failure(
+                        response,
+                        operation.cancellation_failure(),
+                        None,
+                    ));
+                }
+                Err(_) => {
+                    return Ok(super::save::apply_failure(
+                        response,
+                        super::save::Failure::Read,
+                        None,
+                    ));
+                }
+            };
+            let (bytes, context) =
+                match super::save::decode_read_reply(&read_reply, &read_body, &request) {
+                    Ok(result) => result,
+                    Err(error) => {
+                        return Ok(super::save::apply_failure(response, error, None));
+                    }
+                };
+            if operation.is_cancelled() {
+                return Ok(super::save::apply_failure(
+                    response,
+                    operation.cancellation_failure(),
+                    Some(context),
+                ));
+            }
+            if let Err(error) = super::save::check_scope(&backend, &read_reply, &request) {
+                return Ok(super::save::apply_failure(response, error, Some(context)));
+            }
+            operation.picker_pending(true);
+            let picked = pick_save_path(
+                SaveDialog::new()
+                    .file_name(super::save::filename(&request.title))
+                    .filter(FileFilter::new("HTML", ["html"]))
+                    .title("Save artifact")
+                    .button_label("Save"),
+            )
+            .await;
+            operation.picker_pending(false);
+            if operation.is_cancelled() {
+                return Ok(super::save::apply_failure(
+                    response,
+                    operation.cancellation_failure(),
+                    Some(context),
+                ));
+            }
+            let destination = match picked {
+                Ok(Some(path)) => path,
+                Ok(None) => {
+                    return Ok(super::save::apply_failure(
+                        response,
+                        super::save::Failure::Cancelled("userCancelled"),
+                        Some(context),
+                    ));
+                }
+                Err(_) => {
+                    return Ok(super::save::apply_failure(
+                        response,
+                        super::save::Failure::Dialog,
+                        Some(context),
+                    ));
+                }
+            };
+            if let Err(error) = super::save::check_scope(&backend, &read_reply, &request) {
+                return Ok(super::save::apply_failure(response, error, Some(context)));
+            }
+            let write_backend = read_backend;
+            let write_request = request.clone();
+            let write_reply = read_reply.clone();
+            let write_operation = operation.clone();
+            let write_session_id = session_id.clone();
+            let write_id = lease.id();
+            let commit_backend = write_backend.clone();
+            let commit_reply = write_reply.clone();
+            let commit_request = write_request.clone();
+            let commit_session_id = write_session_id.clone();
+            let write_result = blocking(move || {
+                let check = || {
+                    if write_operation.is_cancelled() {
+                        return Err(write_operation.cancellation_failure());
+                    }
+                    super::save::check_scope(&write_backend, &write_reply, &write_request)
+                };
+                let commit = |temporary: &std::path::Path, destination: &std::path::Path| {
+                    commit_backend
+                        .with_main_context(
+                            &commit_session_id,
+                            &commit_request.generation,
+                            &commit_request.bot_id,
+                            &commit_reply["context"],
+                            || {
+                                std::fs::rename(temporary, destination)
+                                    .map_err(super::save::classify_rename)
+                            },
+                        )
+                        .map_err(|_| super::save::Failure::StaleScope)?
+                };
+                let result = super::save::write_atomic(
+                    &destination,
+                    &bytes,
+                    &write_request,
+                    &write_session_id,
+                    write_id,
+                    &write_operation,
+                    check,
+                    commit,
+                );
+                (result, stage)
+            })
+            .await
+            .map_err(|_| "native artifact save worker ended".to_owned())?;
+            let (write_result, _stage) = write_result;
+            match write_result {
+                Ok(()) => {
+                    let mut result = super::save::terminal(response, "saved", Some(context));
+                    result["fileName"] = super::save::filename(&request.title).into();
+                    Ok(result)
+                }
+                Err(error) => Ok(super::save::apply_failure(response, error, Some(context))),
+            }
+        }))
+    }
+
+    /// Cancels only the exact in-flight artifact save in this Session.
+    pub fn cancel_artifact_save(&self, request_id: String, generation: String) -> bool {
+        self.saves.cancel(&request_id, &generation)
+    }
+
     /// Appends at most 384 KiB from File.slice().arrayBuffer() to an identity-bound upload stage.
     pub fn upload_chunk(
         this: Instance<Self>,
@@ -85,6 +278,14 @@ impl Session {
 
     /// Refuses new work immediately and disposes the Runtime on its background worker.
     pub fn close(&self) {
+        self.saves.close();
+        self.backend.close();
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.saves.close();
         self.backend.close();
     }
 }

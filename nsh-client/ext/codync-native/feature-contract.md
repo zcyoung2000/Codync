@@ -116,7 +116,11 @@ Routine Webhook credentials use a separate `Session.routineWebhook({generation,b
 
 Remote `scope/revision`, durable old-scope receipts, account/SSH/Cloud wrappers and final fingerprint/preview checks are not provided by this extension. The Remote TSX contract is valid as an adapter requirement, but a generic Host API worker cannot safely implement it. Return explicit unsupported/notSent at the application adapter; do not route it through selected Bot, invent an initialized account scope or claim an account operation succeeded.
 
-Official NSH v0.8.0 `docs/dev/rust-classes.md` supports `Vec<u8>` as `Uint8Array`; `nsh-js/src/web/blob.rs` implements `File` through Blob `slice` and `arrayBuffer`. The existing path-based Runtime upload worker is not a File capability. A future byte uploader must use chunks at most 384 KiB, total at most 20 MiB, exact Bot/task/epoch and upload identity, a fixed worker, sequential offsets, final official `attachment` proof and no arbitrary path. This expansion does not yet export that uploader: `stageUpload` and `saveAttachment` must remain explicitly unsupported, not fake successful paths. No system picker/clipboard/save or Remote action was executed.
+Official NSH v0.8.0 `docs/dev/rust-classes.md` supports `Vec<u8>` as `Uint8Array`; `nsh-js/src/web/blob.rs` implements `File` through Blob `slice` and `arrayBuffer`. The existing path-based Runtime upload worker is not a File capability. A future byte uploader must use chunks at most 384 KiB, total at most 20 MiB, exact Bot/task/epoch and upload identity, a fixed worker, sequential offsets, final official `attachment` proof and no arbitrary path. This extension does not export that uploader: `stageUpload` and `saveAttachment` remain unsupported. Artifact Save as HTML uses the separate native `Session.saveArtifact` seam below; clipboard and Remote saves remain unsupported.
+
+## Native Library artifact save
+
+`Session.saveArtifact(body)` and `Session.cancelArtifactSave(requestId, generation)` are local native file-save capabilities, not Host mutations or generic filesystem access. Their exact bodies, results, cancellation/picker lifecycle, overwrite policy, limits, error categories and generated declaration examples are frozen in [`save-bridge-contract.md`](save-bridge-contract.md). This stage does not change `nsh.json`, permissions, TSX or Remote.
 
 ## Adapter changes required in the integration tree
 
