@@ -260,6 +260,23 @@ fn late_read_is_rejected_after_selection_aba_without_cache_fallback() {
 }
 
 #[test]
+fn poll_projection_exposes_current_session_computer_metadata() {
+    let session = Session::new().unwrap();
+    let snapshot = Snapshot {
+        computer_id: Some("computer-fixture".into()),
+        computer_name: Some("Fixture computer".into()),
+        ..Snapshot::default()
+    };
+    let projected = projection::project(&session.0.shared, Some(&snapshot));
+    assert_eq!(
+        projected["snapshot"]["computer"],
+        json!({"id":"computer-fixture","name":"Fixture computer"})
+    );
+    assert_eq!(projected["sessionId"], session.0.shared.id);
+    session.close();
+}
+
+#[test]
 fn projection_bounds_presentation_and_retains_unknown_and_canonical_reaction() {
     let session = Session::new().unwrap();
     let mut snapshot = Snapshot::default();

@@ -217,7 +217,9 @@ pub(super) fn project(shared: &Shared, snapshot: Option<&Snapshot>) -> Value {
             "revision":observation.revision,"reactions":observation.reactions,"source":format!("{:?}",observation.source)
         })).collect();
         value["snapshot"] = json!({"online":snapshot.online,"hostStatus":snapshot.host_status,
-            "hostVersion":snapshot.host_version,"revision":snapshot.revision,"selectedBot":snapshot.selected_bot,
+            "hostVersion":snapshot.host_version,"computer":snapshot.computer_id.as_ref().zip(snapshot.computer_name.as_ref())
+                .map(|(id,name)|json!({"id":id,"name":name})),
+            "revision":snapshot.revision,"selectedBot":snapshot.selected_bot,
             "selectedThread":snapshot.selected_thread.as_ref().map(|thread|json!({"botId":thread.bot_id,"taskId":thread.task_id,"threadId":thread.thread_id})),
             "historyGeneration":snapshot.history_request_generation.to_string(),"responseState":snapshot.response_state,
             "responseBotId":snapshot.response_bot_id,"responseAfterSeq":snapshot.response_after_seq,

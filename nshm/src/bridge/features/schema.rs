@@ -1333,6 +1333,7 @@ pub(super) fn read_value(method: &str, body: &Value, value: &Value) -> Result<Va
             let mut output = pick(
                 value,
                 &[
+                    "computerId",
                     "version",
                     "minApp",
                     "schema",
