@@ -259,7 +259,7 @@
 | `marketplace/MarketplaceView` 及子页 | `ExtensionsPage`、Connector/Source 编辑器、OAuth/登录动作 | U5.1 已静态接入显式 `curated` 投影资格；本轮 U6h 增加已安装 Connector/Skill 汇总。多 computer picker 与凭据管理等仍依赖独立数据/能力；catalog 加载和实际认证仍待运行验收。认证只由用户显式 action 发起 |
 | `chat/DetailsPanel` 的 `LibraryView` / `ArtifactView` | `App.tsx` 注入的 `LibraryPage`，Bot 菜单及 `conversation.openArtifact` 可达 | 已审数据/操作映射与入口差异：详情 pane 映射为 TSX 顶层 page；contract 约束存在。真实 Host/文件/UI 未验收 |
 
-**未覆盖的非页面入口：**`ChatWindow` 的顶栏/菜单、搜索、独立窗口、Sheets/Dialogs、权限/更新/账户提示和全局快捷键仍未形成完整入口清单；后续按原版 source entry 逐项映射，不重复已标记的局部对照，也不以页面列表代替文件级 inventory。
+**未覆盖的非页面入口：**`ChatWindow` 的搜索已按当前列表实现 SearchPalette 静态/隔离接线（见本计划 U0b 搜索入口记录）；顶栏/菜单、独立窗口、Sheets/Dialogs、权限/更新/账户提示和其余全局快捷键仍未形成完整入口清单。后续按原版 source entry 逐项映射，不重复已标记的局部对照，也不以页面列表代替文件级 inventory。
 
 ### U0b 增量源码映射：Extensions、Workflows、聊天入口、Settings 子页与 Routine 编辑器
 
@@ -687,3 +687,11 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **最终源码验证**：在 `08ac460` 上 `nsh check`、`nsh build`、macOS package 均通过；仅有 `codync-artifact-view` 缺 rustdoc warning。原始输出 `.nsh/validation-tsx/final-08ac460-check.log`、`final-08ac460-build.log`、`final-08ac460-package.log`。之前默认 headless 全量记录为528项481通过、47失败（大量 screenshot guard 要求平台绘制），在最终 fixture 修复后未重复全量运行；仅复验 headless 专属手势子集13/13。
 - **打包**：arm64 macOS `.app` 位于 `nsh-client/.nsh/out/final-macos-08ac460/Codync NSH.app`；从应用源码提交 `08ac460` 构建，之后仅统一计划文档变更。包大小42 MiB、Mach-O arm64、ad-hoc 签名且 `codesign --verify --deep --strict` 通过；执行文件 SHA-256 为 `7e2381589db9f0c835392993ae450993a6d06fc103ef5d43cff0e95e0d5d283a`。可分发压缩包 `nsh-client/.nsh/out/Codync-NSH-macos-arm64-08ac460.zip` 已通过 `unzip -tq`，ZIP SHA-256 `1dab51ea52987987083686ac0f3b0598ba6397361948249bc6fb0370a0aa2d7a`。未启动本地 app；真实 Host/网络行为未验收。
 - **仍未验收**：4 项 WebKit fixture 与 Artifact 容器渲染/隔离报告问题待 native/runtime owner 处理；日志提示 screenshot 在进程内绘制、WindowServer 图片为空，故没有真实视觉验收。没有连接真实 Host、执行系统保存 picker、运行生产网络/凭据流程或验证下载安装/升级；不宣称完整 release 完成。
+
+### U0b — ChatWindow SearchPalette 列表搜索
+
+- **状态**：TSX 模块实现、隔离 Shell 验证与类型/build 验证通过；提交前状态。真实 Host、真实桌面命令、可见窗口/截图仍未验收。
+- **官方依据**：固定官方源码 `official-electron/apps/desktop/src/renderer/views/SearchPalette.tsx`、`search-items.ts` 与 `ChatWindow.tsx`：搜索内容来自当前侧栏列表（Bots、Threads 或 Workflows），箭头循环选择、Enter/点击打开；非列表页面使用 Bot 搜索；线程按各自 owner 打开。列表项目按名称/描述/上次消息或线程标题/Bot 名过滤。
+- **实现范围**：NSH Shell 增加侧栏 SearchPalette 按钮及 `mod+k`；当前 Bots 筛选结果 respect hidden/deleted/archived/pinned/unread，Threads 使用已载入 work rows 与 archive read 并按精确 `{botId,taskId,threadId}` 调用 `openThread`，Workflows 从现有 `workflows` read 打开精确 ID；其它页面回退 Bot 搜索。搜索仅匹配当前已有 TSX 投影，不新增 Host/native API；部分或截断数据明确提示，匹配结果显示限制为前100项。工作流接收初始 ID 后选择对应详情。
+- **验证**：`nsh test tests/domains/search-palette.test.ts` 2/2；`nsh test tests/shell/Shell.test.tsx` 8/8（含 Bot 精确选择、跨 Bot 精确线程打开、Workflow 精确打开、非列表页 Bot 回退及 `mod+k`/箭头/Enter）；`nsh check`、`nsh build`、`git diff --check` 通过。测试 Shell 使用隔离 FixtureSession，不访问真实 Host；未运行 Host、Remote、UI可见截图、package 或全量套件。
+- **边界**：此项补齐 SearchPalette 页面入口而非整个 ChatWindow parity；原版 desktop `search` command event 和完整窗口菜单仍依赖相应 NSH desktop/runtime 接口，本实现不伪造 command event。SearchPalette 数据范围受当前 Host/Native 已投影 roster/archive/workflow 清单限制，partial 提示不能证明全局数据完整。

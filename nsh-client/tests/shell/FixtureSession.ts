@@ -10,16 +10,17 @@ export class FixtureSession implements NativeSession {
   private results: JsonObject = {};
   private generation = "1";
   private selectedBot = "fixture-bot-a";
+  private selectedThread: JsonObject | null = null;
   private pendingRead?: { resolve: (value: JsonObject) => void; method: string; body: JsonObject };
   hold = false;
   private bots: JsonObject[] = [
     { id: "fixture-bot-a", name: "Research", backend: "fixture", status: "idle", activity: "等待下一项工作", unread: 2, config: { pinned: true, sharedMemory: true, harnessMemory: null, kind: "agent", section: "工作", work: [{ id: "task-a", thread: "thread-a", title: "Review notes", status: "done" }] } },
-    { id: "fixture-bot-b", name: "Writing", backend: "fixture", status: "idle", activity: "准备就绪", unread: 0, config: { sharedMemory: true, harnessMemory: true, kind: "agent", section: "个人", work: [] } },
+    { id: "fixture-bot-b", name: "Writing", backend: "fixture", status: "idle", activity: "准备就绪", unread: 0, config: { sharedMemory: true, harnessMemory: true, kind: "agent", section: "个人", work: [{ id: "task-b", thread: "thread-b", title: "Review notes", status: "done" }] } },
   ];
 
   poll(): JsonObject {
     return { contract: 1, sessionId: "isolated-shell-fixture", closed: this.closed, connected: true, generation: this.generation, selecting: false, commands: { ...this.results }, snapshot: {
-      online: !this.closed, hostStatus: "隔离 UI fixture · 无网络", hostVersion: "fixture", revision: 1, selectedBot: this.selectedBot, selectedThread: null, historyGeneration: this.generation,
+      online: !this.closed, hostStatus: "隔离 UI fixture · 无网络", hostVersion: "fixture", revision: 1, selectedBot: this.selectedBot, selectedThread: this.selectedThread, historyGeneration: this.generation,
       bots: this.bots, messages: [], threadMessages: [], history: { loading: false, exhausted: true, error: "" }, sendReceipts: [], apiReceipts: [], reactions: [],
     } };
   }
@@ -28,7 +29,8 @@ export class FixtureSession implements NativeSession {
     this.commands.push({ name, payload });
     if (this.closed) return { ok: false, error: { message: "fixture closed" } };
     if (name === "ackCommand") { delete this.results[string(payload.id)]; return { ok: true, requestId: payload.id ?? null }; }
-    if (name === "select") { this.selectedBot = string(payload.botId); this.generation = String(Number(this.generation) + 1); }
+    if (name === "select") { this.selectedBot = string(payload.botId); this.selectedThread = null; this.generation = String(Number(this.generation) + 1); }
+    if (name === "loadThread") this.selectedThread = { botId: payload.botId, taskId: payload.taskId, threadId: payload.threadId };
     const id = String(++this.sequence);
     this.results[id] = { ok: true, pending: false, kind: "fixtureCommand", command: name, generation: this.generation, context: payload.generation === undefined ? null : readContext(object(this.poll().snapshot), true) };
     return { ok: true, requestId: id };
@@ -47,7 +49,7 @@ export class FixtureSession implements NativeSession {
   }
 
   private envelope(method: string, body: JsonObject): JsonObject {
-    const values: Record<string, JsonObject> = { hello: { backends: [] }, connectors: { items: [] }, skills: { items: [] }, credentialLogins: { items: [] }, networkView: { networks: [] }, usage: { providers: [], services: [] }, routines: { routines: [], followUps: [] }, workflows: { workflows: [] } };
+    const values: Record<string, JsonObject> = { hello: { backends: [] }, connectors: { items: [] }, skills: { items: [] }, credentialLogins: { items: [] }, networkView: { networks: [] }, usage: { providers: [], services: [] }, routines: { routines: [], followUps: [] }, workflows: { workflows: [{ id: "flow-fixture", title: "Welcome flow", enabled: true }] }, workflow: { workflow: { id: "flow-fixture", title: "Welcome flow", source: "script", script: "", revision: 1, enabled: true } }, olderThreads: { threads: [], more: false } };
     return { ok: true, requestId: "1", sessionId: "isolated-shell-fixture", botId: body.botId ?? null, generation: body.generation ?? null, method, context: readContext(object(this.poll().snapshot), body.botId !== undefined), request: body, value: values[method] ?? {} };
   }
 

@@ -47,6 +47,10 @@ export function WorkflowsPage(props: { client: FeatureClient; pins?: WorkflowPin
   const pinnedRows = () => pins.ids().flatMap(id => { const row = summaries().find(row => row.id === id); return row ? [row] : []; });
   const isPinned = () => !!selected() && pins.ids().includes(selected()!);
   const chooseWorkflow = (id: string) => { selected.set(id); selectedNodes.set([]); selectedNode.set(null); nodeWidthDraft.set(""); previewVersion.set(null); };
+  effect(() => {
+    const id = props.initialWorkflowId;
+    untracked(() => { if (id && selected() !== id) chooseWorkflow(id); });
+  });
   const togglePin = () => { const id = selected(); if (id && pins.ready() && !pins.busy()) void pins.update(id, !isPinned()).catch(() => {}); };
   const readOnly = () => !!previewVersion() || workflow().editMode === "readOnly";
   const graphEditable = () => !readOnly() && !details.loading() && workflow().id === selected() && workflow().source !== "script";

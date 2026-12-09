@@ -29,3 +29,58 @@ test("domain pages expose structured empty states without production services", 
   await app.press("id:nav-extensions");
   await app.waitFor("text:没有可用 Agent");
 }, 30_000);
+
+test("global search finds projected Bots and selects the exact result", async () => {
+  const app = await open("./ShellFixture.tsx", { width: 1200, height: 800 });
+  await app.press("id:open-search-palette");
+  await app.waitFor("id:search-palette-input");
+  await app.type("id:search-palette-input", "Writing");
+  await app.waitFor("text:1 项结果");
+  expect(app.texts()).toContain("Writing");
+  await app.press("id:search-result-0");
+  await app.waitFor("text:当前 Bot：Writing");
+}, 30_000);
+
+test("global search opens a thread under its exact owning Bot", async () => {
+  const app = await open("./ShellFixture.tsx", { width: 1200, height: 800 });
+  await app.press("id:nav-threads");
+  await app.press("id:open-search-palette");
+  await app.waitFor("id:search-palette-input");
+  await app.type("id:search-palette-input", "Writing");
+  await app.waitFor("text:1 项结果");
+  await app.press("id:search-result-0");
+  await app.waitFor("text:当前 Bot：Writing");
+  expect(app.texts().join("\n")).not.toContain("目标或会话已变化，未切换");
+}, 30_000);
+
+test("mod+k opens search and Enter selects the active result", async () => {
+  const app = await open("./ShellFixture.tsx", { width: 1200, height: 800 });
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:search-palette-input");
+  await app.type("id:search-palette-input", "Research");
+  await app.keyboard.press("arrowdown");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:bot-fixture-bot-a");
+}, 30_000);
+
+test("workflow search opens the exact listed workflow", async () => {
+  const app = await open("./ShellFixture.tsx", { width: 1200, height: 800 });
+  await app.press("id:nav-workflows");
+  await app.press("id:open-search-palette");
+  await app.waitFor("id:search-palette-input");
+  await app.type("id:search-palette-input", "Welcome");
+  await app.waitFor("text:1 项结果");
+  await app.press("id:search-result-0");
+  await app.waitUntil(() => app.count("text:Welcome flow") >= 2, { timeout: 30_000 });
+}, 30_000);
+
+test("search from a non-list page falls back to Bot selection", async () => {
+  const app = await open("./ShellFixture.tsx", { width: 1200, height: 800 });
+  await app.press("id:nav-settings");
+  await app.press("id:open-search-palette");
+  await app.waitFor("id:search-palette-input");
+  await app.type("id:search-palette-input", "Writing");
+  await app.waitFor("text:1 项结果");
+  await app.press("id:search-result-0");
+  await app.waitFor("text:当前 Bot：Writing");
+}, 30_000);

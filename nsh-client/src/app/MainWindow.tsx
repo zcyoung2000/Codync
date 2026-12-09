@@ -1,9 +1,9 @@
 import type { JSX } from "nsh";
-import { cleanup, computed, List, signal, Text, View } from "nsh";
+import { cleanup, computed, keymap, List, signal, Text, View } from "nsh";
 import { AlertDialog } from "nsh/base";
 import type { AppPreferences } from "./preferences";
 import type { AppPage, AppStore } from "./store";
-import { object, string, type JsonObject } from "../features/contracts";
+import { array, object, string, type JsonObject } from "../features/contracts";
 import { BotEditor } from "../features/bots/BotEditor";
 import { MemoryPage } from "../features/memory/MemoryPage";
 import { RoutinesPage } from "../features/routines/RoutinesPage";
@@ -26,7 +26,9 @@ import { createArchive } from "./archive";
 import { ThreadList } from "../features/chat/ThreadList";
 import { createBotVisibility, rosterIncomplete, visibilityEligible } from "./bot-visibility";
 import { createRead } from "../features/requests";
-import { threadsPartial } from "../features/chat/thread-list";
+import { collectThreads, threadsPartial } from "../features/chat/thread-list";
+import { SearchPalette } from "../features/search/SearchPalette";
+import type { SearchPaletteItem } from "../features/search/model";
 
 const navigation: { id: AppPage; label: string; icon: IconName }[] = [
   { id: "bots", label: "Bots", icon: "chat" }, { id: "threads", label: "Threads", icon: "threads" },
@@ -38,6 +40,7 @@ type RosterRow = { key: string; section: string; bot: JsonObject | null };
 
 export function MainWindow(props: { store: AppStore; preferences: AppPreferences; chat?: () => JSX.Element; library?: () => JSX.Element; speech?: () => JSX.Element }) {
   const page = props.store.page;
+  const searchOpen = signal(false);
   const search = signal("");
   const workflowFocus = signal<string | null>(null);
   const filter = signal("all");
@@ -51,8 +54,41 @@ export function MainWindow(props: { store: AppStore; preferences: AppPreferences
     threadComputerContext();
     return page() === "threads" ? {} : null;
   });
+  const paletteWorkflows = createRead(props.store.feature, "workflows", () => searchOpen() && page() === "workflows" ? {} : null);
   const computerName = () => threadComputer.loading() || threadComputer.error() ? null : string(object(threadComputer.value()).name) || null;
   const partialThreads = () => rosterIncomplete(props.store.snapshot()) || threadsPartial(props.store.bots(), archive.rows(), props.store.snapshot().truncated);
+  const closeSearch = () => searchOpen.set(false);
+  const openSearch = () => searchOpen.set(true);
+  cleanup(keymap.bind("mod+k", openSearch));
+  const searchKind = () => page() === "threads" ? "threads" : page() === "workflows" ? "workflows" : "bots";
+  const searchItems = (): SearchPaletteItem[] => {
+    if (searchKind() === "workflows") return array(object(paletteWorkflows.value()).workflows).map(object)
+      .filter(row => string(row.id) && string(row.title)).map(row => ({ key: `workflow:${string(row.id)}`, title: string(row.title),
+        subtitle: "工作流", words: [string(row.title)], pick: () => { workflowFocus.set(string(row.id)); page.set("workflows"); } }));
+    if (searchKind() === "threads") return collectThreads(props.store.bots(), archive.rows())
+      .filter(row => string(row.task.thread)).sort((left, right) => Number(right.task.createdAt ?? 0) - Number(left.task.createdAt ?? 0))
+      .map(row => ({ key: `thread:${string(row.owner.id)}:${string(row.task.id)}`, title: string(row.task.title, "未命名工作"),
+        subtitle: string(row.owner.name), words: [string(row.task.title), string(row.owner.name)],
+        pick: () => { page.set("threads"); void props.store.openThread({ botId: string(row.owner.id), taskId: string(row.task.id), threadId: string(row.task.thread) }); } }));
+    return props.store.bots().filter(row => {
+      const config = object(row.config);
+      return string(row.id) && config.deleted !== true && config.hidden !== true
+        && (filter() === "archived" ? config.archived === true : config.archived !== true)
+        && (filter() !== "pinned" || config.pinned === true) && (filter() !== "unread" || Number(row.unread) > 0);
+    }).map(row => {
+      const config = object(row.config);
+      const title = string(row.name, "未命名 Bot");
+      const description = string(config.description);
+      const backend = string(row.backend);
+      const activity = string(row.activity);
+      return { key: `bot:${string(row.id)}`, title, subtitle: description || backend,
+        words: [title, description, backend, activity, string(row.lastMessage)], pick: () => { page.set("bots"); void props.store.select(string(row.id)); } };
+    });
+  };
+  const searchLabel = () => searchKind() === "bots" ? "搜索 Bot" : searchKind() === "threads" ? "搜索线程" : "搜索工作流";
+  const searchPartial = () => searchKind() === "threads" ? partialThreads()
+    : searchKind() === "bots" ? rosterIncomplete(props.store.snapshot()) : object(paletteWorkflows.value()).truncated === true;
+  const searchHint = () => searchKind() === "bots" ? "没有匹配的 Bot" : searchKind() === "threads" ? "没有匹配的线程" : "没有匹配的工作流";
   const visibility = createBotVisibility(props.store);
   cleanup(visibility.close);
   const hideBot = (id: string) => visibility.change(id, true, async name => {
@@ -97,6 +133,7 @@ export function MainWindow(props: { store: AppStore; preferences: AppPreferences
     <View class="w-16 items-center gap-2 border-r border-border bg-card pb-3 pt-14">
       <Each of={navigation}>{item => <Button label={item().label} iconOnly testID={`nav-${item().id}`} variant="ghost" selected={page() === item().id} onPress={() => { page.set(item().id); search.set(""); }}><Icon name={item().icon} size="md" /></Button>}</Each>
       <View class="flex-1" />
+      <Button label="搜索" iconOnly variant="ghost" testID="open-search-palette" onPress={openSearch}><Icon name="search" size="md" /></Button>
       <Button label="Settings" iconOnly testID="nav-settings" variant="ghost" selected={page() === "settings"} onPress={() => page.set("settings")}><Icon name="settings" size="md" /></Button>
     </View>
     <If when={page() === "bots" || page() === "threads"}>
@@ -159,5 +196,6 @@ export function MainWindow(props: { store: AppStore; preferences: AppPreferences
     </View>
     <Each of={edit() ? [edit()!] : []} key={editor => editor.key}>{editor => <BotEditor client={props.store.feature} bot={editor().bot} group={editor().group} bots={props.store.bots().map(fullBot)} onClose={() => edit.set(null)} />}</Each>
     <Each of={newThread() ? [newThread()!] : []} key={request => request.key}>{request => <CreateThread store={props.store} botId={request().botId} onClose={() => newThread.set(null)} />}</Each>
+    <If when={searchOpen()}><SearchPalette items={searchItems()} label={searchLabel()} empty={searchHint()} partial={searchPartial()} onClose={closeSearch} /></If>
   </View>;
 }
