@@ -12,6 +12,8 @@ export interface NativeSession {
   uploadChunk?(body: JsonObject, bytes: Uint8Array): Promise<unknown>;
   connectorOauth?(method: string, body: JsonObject): Promise<unknown>;
   routineWebhook?(body: JsonObject): Promise<unknown>;
+  saveArtifact?(body: JsonObject): Promise<unknown>;
+  cancelArtifactSave?(requestId: string, generation: string): boolean;
   close(): void;
 }
 
@@ -256,6 +258,32 @@ export function createStore(native: NativeSession) {
       if (method === "mainHistory" && !sameValue(answer.scope, { kind: "mainHistory", botId: request.botId, cursor: body.cursor })) throw new Error("主聊天历史读取范围不匹配。");
       if ((method === "readArtifact" || method === "readUpload") && !sameValue(object(answer.value).target, request)) throw new Error("文件返回目标不匹配。");
       return answer.value ?? null;
+    },
+    async saveArtifact(requestId, artifact) {
+      tick();
+      const captured = context();
+      const capturedContext = readContext(snapshot(), true);
+      const selected = botId();
+      if (!native.saveArtifact || !captured || !captured.mainChat || !selected || artifact.botId !== selected
+        || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) {
+        throw new Error("当前会话不支持保存此 Artifact，或原 Bot 主聊天目标已变化。");
+      }
+      const body = { requestId, botId: selected, generation: captured.generation, artifact };
+      const result = object(await native.saveArtifact(body));
+      tick();
+      if (result.method !== "saveArtifact" || result.sessionId !== captured.sessionId || result.requestId !== requestId
+        || result.generation !== captured.generation || result.botId !== selected || result.artifactId !== artifact.id
+        || result.context !== undefined && !sameValue(result.context, capturedContext)
+        || result.outcome === "saved" && !sameValue(result.context, capturedContext)
+        || !["saved", "cancelled", "failed"].includes(string(result.outcome))) {
+        native.cancelArtifactSave?.(requestId, captured.generation);
+        throw new Error("Artifact 保存回执身份或目标不匹配；没有重试。");
+      }
+      return result;
+    },
+    cancelArtifactSave(requestId, expectedGeneration) {
+      if (closed || !native.cancelArtifactSave) return false;
+      return native.cancelArtifactSave(requestId, expectedGeneration);
     },
     async mutate(method, body, label) {
       if (!online()) return { id: "", outcome: "notSent", message: "Host 未连接，本次未提交。" };

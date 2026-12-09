@@ -112,7 +112,7 @@
 
 ### U7 — Library、Artifacts 与本地内容
 
-- **状态**：进行中；Library 主 UI/Artifact 读取、分块校验、rename/reply 等已部分接线；静态 sandbox 和部分离线 fixture 有证据，系统文件保存 adapter、未加载正文能力及完整 HTML 安全边界仍缺。
+- **状态**：进行中；Library 主 UI/Artifact 读取、分块校验、rename/reply 与 Artifact「Save as HTML」已接线。native save seam `1dbd4d85a4e728b474bd4c42825b6bc4f995b50e` 以当前 `c0d8db67d0990f1bb87508e3c50c446f54ca8413` 为 parent 并已 fast-forward 集成；TSX 保存/取消/身份回执层有 12 项专项用例通过。Bot FileRow 下载资格仍缺 exact loaded-entry 读取能力，Open in browser 仍缺独立受手势约束的系统 API；真实 picker/文件系统/UI/整包尚未验收。
 - **范围**：`LIB-01`：列表/分组/预览/编辑标题/版本/hash/下载导出/Artifact metadata 与历史；HTML/链接/iframe 隔离和风险提示。
 - **前置**：U0；精确 `readArtifact`/`renameArtifact`/reply contract；文件输出必须有真实系统保存 seam 才能说已保存。
 - **完成定义**：正文与 metadata 一致、hash 验证；跨 Bot/entry revision 的读取和编辑保护；下载/保存只在真实 adapter 成功时报告成功；不执行或主动加载不可信 HTML/资源。
@@ -286,9 +286,9 @@
 | --- | --- | --- |
 | DetailsPanel 的 `library` pane（Host 有 Library 能力时出现）；列当前 Bot 的 artifacts/shared files/user attachments，并按日分组；`ArtifactView` 覆盖聊天显示最新版本，支持安全 rename/share、artifact reply | Bot 操作菜单进入 `MainWindow` 顶层 `library` page；聊天 artifact card 通过 `conversation.openArtifact` 设置目标并切页；`LibraryPage` 展示 artifacts/files/attachments、日期分组、筛选、预览/打开、标题编辑与产物消息 | 核心数据与操作路径已有 TSX 映射，入口布局不同（详情面板 pane → 顶层 page），不构成缺实现证据。正式 `App.tsx` 已接入；不以 `MainWindow` 的可选回退 Empty 推导产品不可用 |
 | 官方 Library 读列表与版本/文件内容、rename | `contract.md` 的 `{botId}` `library` 与受限 `readArtifact/readUpload/readFile`；`chat-contract.md` 的 `renameArtifact`；TSX `LibraryStore`/`io.ts` 校验身份、版本与内容完整性 | contract 对具体操作和大小/Hash边界有约束，TSX 映射已存在；真实绑定与 Host 行为仍未运行验收 |
-| `ArtifactParts.artifactShareItems` 的 Save as HTML/Open in browser；`LibraryView.FileRow` 的 save/cancel 下载 | 当前 Library 项目菜单只有查看/编辑标题，产物工作区无保存 HTML/浏览器打开动作，文件预览不是系统保存 | 属于未接入功能，不能仅标为未验收；需要真实系统保存/受控浏览器导出 seam 与生命周期，已有读取内容接口不等于保存成功。本轮不重启曾停止的系统 Picker/保存 API 搜索，不用路径输入冒充系统保存 |
+| `ArtifactParts.artifactShareItems` 的 Save as HTML/Open in browser；`LibraryView.FileRow` 的 save/cancel 下载 | Artifact HTML 的 Save as HTML 已接窄 native `Session.saveArtifact`；Bot 文件下载和 Open in browser 尚未接入 | Artifact 保存按 exact Session/Bot/generation/Artifact receipt 接线并有专项 TSX 用例；Native 5 MiB、完整 SHA、取消/原子提交由 `save-bridge-contract.md` 冻结。Bot FileRow 的列表条目不证明当前 Runtime 已载入 entry；`mainHistory` 返回页不并入 Runtime，不能直接作为 `readFile` 资格。Open in browser 需独立 OS/runtime 接口及 recent-user-gesture/允许 scheme fence，不用 `data:`/`file:` 伪造 |
 
-**节点判断：**Library 路由入口与已接线范围完成静态 crosswalk；导出/系统保存属于未接入功能，其余 focus/Escape、版本刷新与视觉细节未逐项验收。本轮只记录，未改产品文件、未运行测试/build/check/Host/Remote/UI。详情面板布局差异仅登记，不宣称 UI parity。
+**节点判断：**Library 路由入口已完成静态 crosswalk；Artifact HTML 保存已静态接线且专项 `store.test.ts` 通过，Bot 文件下载和 Open in browser 是不同的未完成依赖节点。其余 focus/Escape、版本刷新与视觉细节未逐项验收；真实 Host/系统 picker/文件系统/完整 UI/打包未验收。详情面板布局差异仅登记，不宣称 UI parity。
 
 ### U8a — Usage 窗口名称与旧读数状态
 
@@ -539,7 +539,7 @@
 | U6g Routine Follow-up 取消 | 静态修复待验收 | 对齐官方直接取消，不再额外确认；保留现有 `{botId,id}` mutation 与结果门控，删除 Routine 仍需确认；未运行验证 |
 | U0b Routines 列表状态摘要 | 静态对照完成；U6b 已静态接线 | 已集成 schema 保留 runs，官方摘要优先级/字段已核；纠正此前仅根据文档表格判定 native 缺口。编辑器其余行为待审；未运行验证 |
 | U6b Routine 运行摘要 | 已静态接线待验收 | 卡片消费当前 runs；active → 排程错误 → 最近失败/中断 → 排程描述，保留 Host 顺序。没有轮询频率变更、协议扩展或测试/Host/UI 运行 |
-| U0b Library 路由映射 | 静态对照完成；系统保存/导出未接入 | 官方 DetailsPanel pane 对应正式注入的 TSX `LibraryPage` 主路由/产物卡入口；读取和 rename 已接线，系统保存/浏览器导出未接入。仅静态映射；真实 Host/UI 未验收 |
+| U0b Library 路由映射 | 静态对照完成；Artifact HTML 保存静态接线 | 官方 DetailsPanel pane 对应正式注入的 TSX `LibraryPage` 主路由/产物卡入口；读取/rename/Artifact 保存已接线。Bot FileRow 保存与 Open in browser 仍受各自契约阻断；真实 Host、picker、文件系统及 UI 未验收 |
 | U8a Usage label/旧读数状态 | 已静态接线待验收 | 按官方 windowTitle/isOutOfDate 消费 label/failedAt，缺 label 兼容旧别名；新增2项模型用例及既有 UI fixture 修订执行0；无原生修改或真实服务请求 |
 | U8b Usage 读数顺序 | 已静态接线待验收 | 按当前 services 顺序排列，未列入项保留首次出现次序；显示成员来自 providers，读数更新不复用旧值；新增3项模型回归源码执行0，既有排序 action/Unknown 门控不改 |
 | U8c Usage 配置区无读数提示 | 已静态接线待验收 | 对 shown service 按官方语义检查默认及全部 login profile 的 windows；新增1项模型回归源码执行0，未改原生或 mutation 行为 |
@@ -603,7 +603,7 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 | 官方 Workflows 页面集成同屏 Bot chat，并持续展示真实运行/审批步骤（`WorkflowsView.tsx`） | TSX 以 workflow route 和显式 refresh 为主；accepted 仅代表受理，不能替代运行事件/终态 | **native/runtime owner** 明确现有 workflow run/step 更新事件或冻结最小可读增量；**TSX owner** 在保持 workflow/bot/task 目标隔离的情况下接同屏布局、审批和状态；必须以真实 event/terminal evidence 验收，不能加推测性轮询 |
 | 官方 `UpdateSettings` 显示支持状态、最后检查、版本/进度/错误并写 auto-check/auto-download（`SettingsView.tsx::UpdateSettings`） | NSH `nsh/updater` 有手动 check/download/install/prompt/shellInfo，但生成声明无等价设置读写/活动状态订阅；单纯加 TSX Switch 会是假偏好 | **NSH updater/runtime owner** 提供同语义 preference/state/change stream 或明确不支持策略；**TSX owner** 只映射真实状态和 setter，保持 Unsupported/Development build 状态准确 |
 | 官方 Access/Voice Settings 管理设备访问授权与实时语音入口 | 当前 TSX 只说明实时通话未接入；已有系统听写能力不等同麦克风/屏幕授权或双向通话 | **OS/NSH capability owner** 交付平台权限查询、请求、撤销/拒绝和 call/audio session 生命周期；之后 **TSX owner** 做明确 capability gating/错误恢复，不触发真实设备验收未经授权 |
-| Library 系统保存/Open-in-browser 导出（官方 `ArtifactParts`/`LibraryView`） | `readArtifact/readUpload` 只读内容，不是系统保存/浏览器导出成功凭据 | **NSH platform/OS owner** 提供真实 save destination 与完成/取消/error seam；需要外部打开时提供受控 browser/openUrl 生命周期；之后 **TSX owner** 只在 adapter 成功后标记保存成功，并维持 HTML 安全边界 |
+| Library Bot file 下载 / Open-in-browser（官方 `LibraryView.FileRow` / `ArtifactParts`） | Artifact 保存 seam 已冻结并接入；Bot FileRow 仍不能只凭列表条目调用要求 loaded-entry 的 `readFile`，而 `mainHistory` 页面不会装载进 Runtime；Open-in-browser 还缺受手势限制的系统打开 seam | **Native read owner** 先给 exact entry/file 可读证明或最小 read 扩展 contract；**OS/runtime owner** 独立提供 recent-user-gesture + scheme-fenced browser API；之后 **TSX owner** 按各自收据接线。附件不增加原版没有的保存动作 |
 
 **执行约束与退出门槛：**每个接口交付需含准确 schema/缺省/错误/副作用/生命周期、适用 parent 与 owner 隔离路径；有原生字段时还需预算、截断和身份规则。TSX 以单独阶段适配并静态 diff-check 后 commit/push。测试、build、check、fmt、Host、Remote、UI 仍受既有熔断/禁用约束；只有新的非等价验证授权或目标本身获得合法条件变化，才逐项重新评估。未满足门槛的项留在阻断状态，不以源码静态接线替代产品验收。
 
@@ -660,3 +660,11 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **验证/风险**：只做官方源码/既有 schema 静态对照与授权的 `git diff --check`；测试/build/check/fmt/Host/Remote/UI 和实际复制未运行。原始未知图字段依靠结构复制保留；新 ID/边关系及脚本持久化仍待合法运行验收。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。
+
+### U7.1 — Artifact Save as HTML
+
+- **状态**：TSX/native 静态接线完成；Native owner 在隔离分支 `codync/native-library-save-20261209` 提交 `1dbd4d85a4e728b474bd4c42825b6bc4f995b50e`，其 parent 与本集成 HEAD `c0d8db67d0990f1bb87508e3c50c446f54ca8413` 精确一致，按 fast-forward 集成；TSX 接线待真实 picker/文件系统及完整 UI 验收。
+- **Native contract**：`Session.saveArtifact({requestId,botId,generation,artifact})` 与 `cancelArtifactSave(requestId,generation)`；receipt 绑定 method/session/request/generation/Bot/Artifact，outcome 为 saved/cancelled/failed。cancel boolean 仅表明取消请求获准，不能强制收起已显示的系统 picker；Future drop 不写文件、取消阻塞 read，但已显示 picker 可能继续展示。TSX 在卸载、返回、Bot/Artifact 改变时显式调用 cancel，不宣称面板已关闭。
+- **实现**：`NativeSession`/`FeatureClient` 增窄 seam；App store 校验 main-chat Session 身份与 receipt 字段；`LibraryStore` 生成单次 UUID、呈现保存/取消/终态并以当前 Artifact 身份拒绝迟到成功回执；`LibraryPage` 提供显式 Save as HTML。只传可信完整 Artifact 元数据，不传 destination/path；Bot file 与 open-in-browser 不属于本节点。
+- **验证**：`nsh-client` 内 `~/.local/bin/nsh test tests/library/store.test.ts --target macos` 最终 12/12 通过；首跑有一项测试夹具 `json` 未定义，修正后同一 target 通过。`git diff --check` 无告警。`~/.local/bin/nsh check` 退出 1；本阶段涉及的 Library 文件诊断已修复，剩余诊断分布于既有 `app/store.ts` thread/mainHistory union narrowing、BotEditor/advisor、Chat receipt types、Usage/Workflow 及多项测试 fixture，并包含 official-electron TS source import/structuredClone 配置不兼容；不得记作通过。Native owner 报告同 commit `cargo test --offline -p codync-native --lib` 8 项通过及指定 cancellable-read 用例 1 项通过。真实 NSH picker、系统文件写入/overwrite 跨平台、Host、视觉截图和打包仍未验收。
+- **剩余 U7 子节点**：Bot FileRow 需要 exact loaded-entry/read eligibility contract（`mainHistory` 不会把结果装入 native Runtime）；Open-in-browser 需要独立 OS/runtime API，严格验证 recent user gesture 和只允许 http/https/mailto；用户附件遵循官方原版仅图片查看，不新增保存。

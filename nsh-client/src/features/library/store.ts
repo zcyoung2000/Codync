@@ -1,4 +1,4 @@
-import type { FeatureClient } from "../contracts";
+import type { FeatureClient, JsonObject } from "../contracts";
 import { readDocument, readFileBytes, readPicture, type Document } from "./io";
 import {
   EventCursor, MAX_ITEMS, isImage, parseList, renameBody, sameArtifact, sameContent, sameFile,
@@ -9,14 +9,16 @@ import { acquire, attach, mutationChanged, renameLocks, sendLocks, sendPort, typ
 type Draft = { base: string; value: string; conflict: boolean };
 export type ImageState = { target: FileItem; url: string; width: number; height: number; request: number; decoded: boolean; large: boolean; zoom: number };
 export type FileState = { target: FileItem; text: string | null };
+export type ArtifactSaveState = { requestId: string; generation: string; artifactId: string; phase: "pending" | "cancelRequested" };
 export type LibraryState = {
   botId: string | null; online: boolean; items: Item[]; loaded: boolean; busy: string | null; filter: Filter;
   selected: Artifact | null; wanted: string | null; document: Document | null; title: string; conflict: boolean;
   image: ImageState | null; file: FileState | null; error: string | null; notice: string; composer: string;
+  artifactSave: ArtifactSaveState | null;
 };
 
 function empty(): LibraryState {
-  return { botId: null, online: false, items: [], loaded: false, busy: null, filter: "all", selected: null, wanted: null, document: null, title: "", conflict: false, image: null, file: null, error: null, notice: "", composer: "" };
+  return { botId: null, online: false, items: [], loaded: false, busy: null, filter: "all", selected: null, wanted: null, document: null, title: "", conflict: false, image: null, file: null, error: null, notice: "", composer: "", artifactSave: null };
 }
 
 export class LibraryStore {
@@ -46,6 +48,7 @@ export class LibraryStore {
 
   private emit(): void { if (!this.disposed) this.changed(); }
   private patch(value: Partial<LibraryState>): void { this.state = { ...this.state, ...value }; this.emit(); }
+  private currentArtifactSave(): ArtifactSaveState | null { return this.state.artifactSave; }
   private key(artifact: Artifact): string { return `${artifact.botId}/artifact/${artifact.id}`; }
   private draft(key: string): string {
     try { return sendPort(this.client)?.draft(key) ?? ""; }
@@ -66,6 +69,7 @@ export class LibraryStore {
 
   context(botId: string | null, online: boolean): void {
     if (this.state.botId === botId && this.state.online === online) return;
+    this.cancelArtifactSave();
     this.epoch++; this.request++;
     this.clearImage(); this.versions.clear(); this.cursor = new EventCursor(); this.intent = null; this.asset = null;
     this.state = { ...empty(), botId, online, busy: this.running ? "正在结束旧请求…" : null };
@@ -74,6 +78,7 @@ export class LibraryStore {
   }
 
   dispose(): void {
+    this.cancelArtifactSave();
     this.disposed = true; this.epoch++; this.request++; this.needsList = false; this.needsRead = false;
     this.clearImage(); this.detach();
   }
@@ -158,6 +163,7 @@ export class LibraryStore {
   }
 
   private select(artifact: Artifact): void {
+    if (this.state.artifactSave && (!this.state.selected || !sameArtifact(this.state.selected, artifact))) this.cancelArtifactSave();
     const key = this.key(artifact);
     let draft = this.drafts.get(key);
     if (!draft) {
@@ -194,8 +200,43 @@ export class LibraryStore {
   }
 
   closeArtifact(): void {
+    this.cancelArtifactSave();
     this.request++; this.intent = null; this.needsRead = false;
     this.patch({ selected: null, wanted: null, document: null, title: "", conflict: false, composer: "" });
+  }
+
+  async saveArtifact(): Promise<void> {
+    const artifact = this.state.selected;
+    const generation = this.client.context?.()?.generation;
+    if (!artifact || !generation || !this.workspace(artifact.botId, artifact.id, this.epoch) || !this.state.loaded || !this.client.saveArtifact
+      || this.state.artifactSave) return;
+    const requestId = crypto.randomUUID();
+    const pending = { requestId, generation, artifactId: artifact.id, phase: "pending" as const };
+    this.patch({ artifactSave: pending, error: null, notice: "正在验证最新 Artifact 并等待系统保存位置…" });
+    try {
+      const result = await this.client.saveArtifact(requestId, artifact as unknown as JsonObject);
+      const active = this.currentArtifactSave();
+      if (!active || active.requestId !== requestId) return;
+      if (!this.workspace(artifact.botId, artifact.id, this.epoch)) { this.patch({ artifactSave: null }); return; }
+      if (result.outcome === "saved") {
+        this.patch({ notice: `Artifact 已保存为 ${String(result.fileName ?? "HTML 文件")}。`, artifactSave: null });
+      } else if (result.outcome === "cancelled") {
+        this.patch({ notice: result.reason === "userCancelled" ? "已取消 Artifact 保存；没有创建文件。" : "保存已取消；没有提交文件。", artifactSave: null });
+      } else {
+        const error = result.error && typeof result.error === "object" ? result.error as Record<string, unknown> : {};
+        this.patch({ error: typeof error.message === "string" ? error.message : "Artifact 保存失败；没有报告保存成功。", artifactSave: null });
+      }
+    } catch (error) {
+      if (this.currentArtifactSave()?.requestId === requestId) this.patch({ error: error instanceof Error ? error.message : "Artifact 保存失败；没有自动重试。", artifactSave: null });
+    }
+  }
+
+  cancelArtifactSave(): void {
+    const save = this.state.artifactSave;
+    if (!save) return;
+    if (this.client.cancelArtifactSave?.(save.requestId, save.generation)) {
+      this.patch({ artifactSave: { ...save, phase: "cancelRequested" }, notice: "已请求取消；系统保存面板无法由应用强制关闭，请在系统面板中取消。" });
+    }
   }
 
   preview(target: FileItem): void {

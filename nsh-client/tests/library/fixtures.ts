@@ -1,6 +1,6 @@
 import { Buffer } from "buffer";
 import { createHash } from "crypto";
-import type { FeatureClient, Json, JsonObject, MutationResult } from "../../src/features/contracts";
+import type { FeatureClient, FeatureIdentity, Json, JsonObject, MutationResult } from "../../src/features/contracts";
 import { CHUNK, json, type Artifact, type FileItem } from "../../src/features/library/model";
 import { receiveLibraryReadState } from "../../src/features/library/read-state";
 
@@ -57,6 +57,9 @@ export class FakeClient implements FeatureClient {
   reads: { method: string; body: JsonObject }[] = [];
   mutations: { method: string; body: JsonObject; label: string }[] = [];
   notices: string[] = [];
+  artifactSaves: { requestId: string; artifact: JsonObject }[] = [];
+  artifactSaveReply: ((requestId: string, artifact: JsonObject) => Promise<JsonObject>) | null = null;
+  artifactSaveCancels: { requestId: string; generation: string }[] = [];
   readReply: ((method: string, body: JsonObject) => Promise<Json> | Json) | null = null;
   mutateReply: ((method: string, body: JsonObject) => Promise<MutationResult> | MutationResult) | null = null;
   constructor() { this.projectReads(); }
@@ -66,6 +69,14 @@ export class FakeClient implements FeatureClient {
   online(): boolean { return this.connected; }
   botId(): string | null { return this.selected; }
   botConfig(): JsonObject { return {}; }
+  context(): FeatureIdentity | null { return this.connected ? { sessionId: SESSION, generation: this.generation, botId: this.selected, mainChat: true, selectionGeneration: "0" } : null; }
+  async saveArtifact(requestId: string, artifact: JsonObject): Promise<JsonObject> {
+    this.artifactSaves.push({ requestId, artifact });
+    return this.artifactSaveReply ? this.artifactSaveReply(requestId, artifact) : json({ outcome: "saved", fileName: "Library report.html" }) as JsonObject;
+  }
+  cancelArtifactSave(requestId: string, generation: string): boolean {
+    this.artifactSaveCancels.push({ requestId, generation }); return true;
+  }
   notify(message: string): void { this.notices.push(message); }
   list(): Json { return json({ items: [{ kind: "artifact", at: this.current.updatedAt, artifact: this.current }, ...this.extras] }); }
   document(): Json {

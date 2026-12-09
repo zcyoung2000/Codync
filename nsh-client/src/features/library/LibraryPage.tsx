@@ -115,9 +115,14 @@ function ArtifactWorkspace(props: { store: LibraryStore; state: State; workspace
   };
   const lock = () => { props.state(); return props.store.renameLock(); };
   const sendLock = () => { props.state(); return props.store.sendLock(); };
+  const save = () => props.state().artifactSave;
+  const saveLabel = () => save()?.phase === "cancelRequested" ? "等待系统面板关闭…"
+    : save() ? save()?.artifactId === props.state().selected?.id ? "取消保存" : "等待上一个保存结束…" : "保存为 HTML";
   return <View testID="library-artifact-viewer" class="flex-1 min-h-0 min-w-0 gap-3 p-4">
     <View class="flex-row items-center justify-between gap-3">
       <Button label="返回 Library" variant="ghost" onPress={() => { if (props.store.scope() === epoch) props.store.closeArtifact(); }} />
+      <Button label={saveLabel()} disabled={save()?.phase === "cancelRequested" || !!save() && save()?.artifactId !== props.state().selected?.id || !save() && !props.state().online}
+        onPress={() => save() ? props.store.cancelArtifactSave() : void props.store.saveArtifact()} />
       <Button label="刷新产物" disabled={!!props.state().busy} onPress={() => { if (props.store.scope() === epoch) props.store.refresh(); }} />
     </View>
     <If when={!!props.state().selected} else={<Empty title="正在查找当前产物" description="从真实 Library 解析当前版本后再读取内容。" />}>

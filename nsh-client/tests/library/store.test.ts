@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import type { Json, MutationResult } from "../../src/features/contracts";
+import type { Json, JsonObject, MutationResult } from "../../src/features/contracts";
 import { bindLibrarySend, openLibraryArtifact, receiveLibraryEvents } from "../../src/features/library/ports";
 import { LibraryStore } from "../../src/features/library/store";
 import { BOT, FakeClient, SESSION, artifact, attachment, card, deferred, fileRow, settle } from "./fixtures";
@@ -37,6 +37,35 @@ test("an old chat card opens current Library content and its newest reply entry"
     expect(store.state.document?.artifact.rev).toBe(1);
     expect(store.state.title).toBe("Library report");
     expect(openLibraryArtifact(client, card({ botId: "another_bot" }))).toBe(false);
+  } finally { store.dispose(); }
+});
+
+test("Artifact save uses the selected exact metadata and reports only a saved receipt", async () => {
+  const client = new FakeClient(); const store = new LibraryStore(client, () => {});
+  try {
+    await settle(); store.open(client.current); await settle();
+    await store.saveArtifact();
+    expect(client.artifactSaves.length).toBe(1);
+    expect(client.artifactSaves[0].artifact).toEqual(client.current);
+    expect(client.artifactSaves[0].requestId).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(store.state.notice).toContain("Library report.html");
+    expect(store.state.error).toBe(null);
+  } finally { store.dispose(); }
+});
+
+test("closing an Artifact requests cancellation and a late save receipt cannot report success", async () => {
+  const client = new FakeClient(); const pending = deferred<JsonObject>(); const store = new LibraryStore(client, () => {});
+  client.artifactSaveReply = () => pending.promise;
+  try {
+    await settle(); store.open(client.current); await settle();
+    const saving = store.saveArtifact();
+    const requestId = client.artifactSaves[0].requestId;
+    store.closeArtifact();
+    expect(client.artifactSaveCancels).toEqual([{ requestId, generation: "0" }]);
+    pending.resolve({ outcome: "saved", fileName: "Library report.html" });
+    await saving;
+    expect(store.state.notice).not.toContain("已保存为");
+    expect(store.state.selected).toBe(null);
   } finally { store.dispose(); }
 });
 

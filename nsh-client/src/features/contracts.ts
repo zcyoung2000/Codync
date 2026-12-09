@@ -23,6 +23,8 @@ export interface FeatureClient {
   context?(): FeatureIdentity | null;
   connectorOauth?(id: string, consume: (value: JsonObject) => boolean): Promise<MutationResult>;
   routineWebhook?(target: { botId: string; id: string; rotate: boolean }, consume: (value: JsonObject) => boolean): Promise<MutationResult>;
+  saveArtifact?(requestId: string, artifact: JsonObject): Promise<JsonObject>;
+  cancelArtifactSave?(requestId: string, generation: string): boolean;
 }
 
 export function object(value: unknown): JsonObject {
