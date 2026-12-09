@@ -3,7 +3,7 @@
 日期：2026-12-08
 官方行为基线：`official-electron/`，desktop `2.56.0`，commit `4e24cd9faf3fdf8fffb6799e88dbc61d128b535b`。
 客户端框架基线：仓库锁定的 NSH `0.8.0`。
-计划基线（2026-12-09 续作核对）：`codync/nsh-tsx`，HEAD 与 `origin/codync/nsh-tsx` 均为 `40ca293bfa1ec3dfeb59f77acd698e6ec06166bd`（`feat(usage): add native drag ordering`）。工作树无已修改文件；保留此前未跟踪的 `docs/nsh-tsx-remote/` 交付审计材料，不读取或改动该目录。
+续作核对起点（2026-12-09）：`codync/nsh-tsx`，当时 HEAD 与 `origin/codync/nsh-tsx` 均为 `40ca293bfa1ec3dfeb59f77acd698e6ec06166bd`（`feat(usage): add native drag ordering`）；之后实际推进提交见执行记录。工作树只保留未跟踪的 `docs/nsh-tsx-remote/` 交付审计材料，不读取或改动该目录。
 
 本文件是当前实施的统一调度与状态索引，不替代官方逐文件索引、功能 ID 矩阵、阶段证据和 frozen native contract。旧文档如有进度冲突，先以当前集成分支源码/提交、对应冻结交付物及原始验证日志核实，再更新状态；不得从 checkbox、页面存在或静态 patch 推导完成率。本计划不估算百分比或工期。
 
@@ -378,7 +378,7 @@
 
 ### U8f — Network connector 选择
 
-- **状态/范围**：静态接线待验收；按官方创建/加入网络表单补齐 connector 类型选择、Enter 提交与邀请重新生成，不扩 Remote、原生协议或多电脑管理。
+- **状态/范围**：静态接线待验收；实现提交 `308445673e58cc386848c0554f2c7a4afe9a87fd` 与 `6cd1bfc76f4f53550317af56ef9fa49f393e41e9` 已推送。按官方创建/加入网络表单补齐 connector 类型选择、Enter 提交与邀请重新生成，不扩 Remote、原生协议或多电脑管理。
 - **官方依据与实现**：`official-electron/apps/desktop/src/renderer/lib/network-copy.ts::connectorChoices/connectorFor` 定义 `public`、`private`、`relay` 三种精确值；relay 仅要求非空地址并将 trim 后的地址作为 connector。`NetworkSheets.tsx` 展示方式选择，选择 relay 时展示地址字段。TSX `NetworkPage.tsx` 现使用 NSH `Select` 呈现三选项，relay 地址非空前禁用提交，其它两项原样提交既有 `networkCreate/networkJoin` mutation。
 - **契约/边界**：冻结 feature contract 已允许 networkCreate/networkJoin 的 connector 字符串、networkInvite 精确 network ID 和一次性 invite/expiresAt 结果；不增加 API、不根据地址猜网络状态。官方源码没有 URL 语法校验，故不增加未证实规则。刷新前清除旧 invite，关闭或卸载使迟到结果失效；Unknown 不自动重放。
 - **验证/门槛**：只对照官方行为、现有 mutation 白名单及 NSH `Select`、`Field.onSubmit` 实现，执行 `git diff --check`；测试/build/check/fmt/Host/Remote/UI 未运行。实际创建/加入/邀请操作、回执及视觉均未验收。
