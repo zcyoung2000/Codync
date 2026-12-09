@@ -196,7 +196,7 @@
 | 官方职责 | TSX/冻结合同对应 | 结果与依赖 |
 | --- | --- | --- |
 | Network 按 managed computer 分节；master/managedStore membership 去重；网络事件刷新投影；提供恢复、成员提升/移除、规则/access/session/cloud assistant 等管理界面 | TSX 当前是单一 FeatureClient 网络列表；合同只列 `networkView/networkCreate/networkJoin/networkInvite/networkLeave` | 基础列表/创建/加入/邀请/离开已接线。多 computer 管理及 recovery/promote/remove/rules/access/session/cloud assistants 无精确动作和可信多 Session roster；不猜 endpoint、不绕原生会话模块，标记 U8 依赖阻断 |
-| 创建/加入提供 Public/Private/自建 relay 选择；自建 relay 地址必填；回车可提交；一次性邀请可刷新并展示过期；recovery code 仅显示一次，用户确认保存后清除 | U8f 新增三种 connector choice 与自建 relay 地址必填，继续复用 `networkCreate/networkJoin`；invite expiry 可显示；创建/加入成功 receipt 后展示 recovery code，用户显式确认清除；尚无回车提交和 invite refresh | 官方 `connectorFor` 只要求自建 relay 地址非空，并不做 URL 格式校验；不虚构更严格校验。Enter 提交和 invite refresh 仍待补，Unknown/终态回执仍待合法运行验收 |
+| 创建/加入提供 Public/Private/自建 relay 选择；自建 relay 地址必填；回车可提交；一次性邀请可刷新并展示过期；recovery code 仅显示一次，用户确认保存后清除 | U8f 新增三种 connector choice、自建 relay 地址必填、单行字段回车提交、邀请重新生成与有效请求身份门控；继续复用既有 mutation contract | 官方 `connectorFor` 只要求自建 relay 地址非空，并不做 URL 格式校验；不虚构更严格校验。unknown/rejected 更新不会展示旧邀请为新结果；回执/Host/视觉仍未运行验收 |
 | UsageLimits 保留 Host 首次 provider 顺序和已见读数，按 Host services 排序；展示多 login profile、窗口 label/text/percent/reset、过期状态 | TSX 显示 providers/loginProfiles/windows、text/percent/reset、stale/error 与显式 refresh；read failure 保留现值 | 原生 `schema.rs::read_value("usage")` 保留 providers/services 内字段。静态确认 TSX 忽略官方 UsageWindow.label，只读 name/title/id；failedAt 的判断也未遵循“有旧读数且 failedAt 非 null”。转 U8a 窄修复；Provider 图标/动效未审 |
 | UsageChooser 用 Host `services` 列 provider（含暂无读数）；shown 和排序分别写 `setUsageShown/setUsageOrder`；支持拖动、键盘上下移动，并在写入时保留 pending order | TSX 使用 service 清单、Switch、上/下移按钮和指针拖动；拖动沿既有 `setUsageOrder` 冻结动作提交 | U8e 已补纯 TSX 拖动排序及取消/预览门控，静态接线待验收；仅保留“service 无 usage 时列表编辑空态”等其它未核差异为待审，不再把拖动列作未实现。本源码映射不是运行或 UI 验收 |
 
@@ -378,10 +378,10 @@
 
 ### U8f — Network connector 选择
 
-- **状态/范围**：静态接线待验收；按官方创建/加入网络表单补齐 connector 类型选择，不扩 Remote、原生协议或多电脑管理。
+- **状态/范围**：静态接线待验收；按官方创建/加入网络表单补齐 connector 类型选择、Enter 提交与邀请重新生成，不扩 Remote、原生协议或多电脑管理。
 - **官方依据与实现**：`official-electron/apps/desktop/src/renderer/lib/network-copy.ts::connectorChoices/connectorFor` 定义 `public`、`private`、`relay` 三种精确值；relay 仅要求非空地址并将 trim 后的地址作为 connector。`NetworkSheets.tsx` 展示方式选择，选择 relay 时展示地址字段。TSX `NetworkPage.tsx` 现使用 NSH `Select` 呈现三选项，relay 地址非空前禁用提交，其它两项原样提交既有 `networkCreate/networkJoin` mutation。
-- **契约/边界**：冻结 feature contract 已允许 networkCreate/networkJoin 的 connector 字符串；不增加 API、不根据地址猜网络状态。官方源码没有 URL 语法校验，故不增加未证实规则。仍缺 Enter 提交和邀请刷新；不在本窄阶段扩展。
-- **验证/门槛**：只对照官方行为、现有 mutation 白名单及 NSH `Select` 组件实现，执行 `git diff --check`；测试/build/check/fmt/Host/Remote/UI 未运行。实际创建/加入网络、回执及视觉均未验收。
+- **契约/边界**：冻结 feature contract 已允许 networkCreate/networkJoin 的 connector 字符串、networkInvite 精确 network ID 和一次性 invite/expiresAt 结果；不增加 API、不根据地址猜网络状态。官方源码没有 URL 语法校验，故不增加未证实规则。刷新前清除旧 invite，关闭或卸载使迟到结果失效；Unknown 不自动重放。
+- **验证/门槛**：只对照官方行为、现有 mutation 白名单及 NSH `Select`、`Field.onSubmit` 实现，执行 `git diff --check`；测试/build/check/fmt/Host/Remote/UI 未运行。实际创建/加入/邀请操作、回执及视觉均未验收。
 
 ### U2c — 自定义 Agent 创建/编辑入口
 
@@ -584,7 +584,7 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 9. U8b 续作确认并修正 Usage 读数排序这一现成契约支持的差异；该发现补充第8项的阶段性筛查结论，不解除任何 native/OS/运行门禁。下一步只选择有具体源码依据的独立项；已知阻断按下表交接，不重复扫描或为保持运行添加文档微改。
 10. U8c 已补 UsageChooser 无读数提示；U8e 静态接线拖动排序，真实指针与UI验收仍受熔断；实时 usage event 仍缺准确事件契约。
 11. U2j/U2k/U2l 已静态接入 Advisor 配置、线程链编辑和线程主 Agent 登录/去重。后续不重复这些字段接线；运行状态、switchBack、多登录事件必须先有准确 native 合同，当前仍阻断。继续优先现有读写合同支持的其它 U2/U3 基础功能，运行验收仍受全部既有门禁限制。
-12. U8f 已补齐 Network 创建/加入的 connector choice 与自建 relay 地址必填；按官方 helper 不做额外 URL 格式猜测。Enter 提交和邀请刷新尚未实现；其它 U8 账户/Remote、OS 与 native 缺口仍按 owner 清单阻断，运行验收门禁不变。
+12. U8f 已静态接入 Network connector 选择、relay 地址必填、单行输入 Enter 提交及邀请重新生成；不附加官方没有的 URL 校验。其它 U8 账户/Remote、OS 与 native 缺口仍按 owner 清单阻断，运行验收门禁不变。
 
 ### 可执行依赖交接清单（当前已知阻断）
 
