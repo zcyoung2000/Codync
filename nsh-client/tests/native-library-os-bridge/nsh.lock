@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "codync-native",
+      "version": "0.1.0",
+      "path": "../../ext/codync-native",
+      "module": "codync-native"
+    }
+  ]
+}
