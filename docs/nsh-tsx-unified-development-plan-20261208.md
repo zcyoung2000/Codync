@@ -461,7 +461,7 @@
 
 ### U2q — 降级 Agent 自定义模型 ID
 
-- **状态/范围**：静态接线待验收；parent `d11957c1ca1a353118039a73e1a5694723c7a42e`。复用 U2o 的模型 ID helper，为普通 fallback 与 Advisor thread fallback 的行编辑补齐目录外模型 ID 输入，不重复主 Agent 输入、不增加 native seam。
+- **状态/范围**：静态接线待验收；parent `d11957c1ca1a353118039a73e1a5694723c7a42e`；实现提交 `7df5aea09a0c6eeff1733690c2203ad54f5fa1a0` 已推送。复用 U2o 的模型 ID helper，为普通 fallback 与 Advisor thread fallback 的行编辑补齐目录外模型 ID 输入，不重复主 Agent 输入、不增加 native seam。
 - **官方依据**：`official-electron/apps/desktop/src/renderer/views/bots/Fallbacks.tsx::FallbackRow` 使用与主 Agent相同的 `ModelPicker`；`ModelPicker.tsx::custom/choose` 对任何该组件实例提供 trim、精确重复过滤及选择后清空 model options 的行为。
 - **现有契约/实现**：`FallbackEditor` 已按每行身份读取 `agentModels`，fallback 写入仍由 `BotEditor` 按原行引用与当前位置复核；`schema.rs::fallback` 接受行内 model 字符串及 modelOptions map。TSX 复用 `customBotModelId/withCustomBotModel` 的 UTF-8 4096 字节、NUL、目录重复校验，按钮/Enter 共用写入，选择后清空参数；输入只作为本行临时草稿，不触发 Host 请求或 Agent 执行，最终沿现有 Bot 保存与 Unknown 门控。
 - **身份/草稿边界**：按钮和 Enter 都检查原 Bot ID 与当前 config、pending/Unknown/offline 门控；选择 Agent/登录或外部替换该行时清空未应用输入。已有完整行缓存仍独立保留，模型修改只替换 model/modelOptions，不丢 command/loginProfile；不把输入保留到另一身份或写入 Host。
