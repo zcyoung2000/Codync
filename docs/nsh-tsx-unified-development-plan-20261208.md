@@ -474,6 +474,13 @@
 - **现有合同与实现**：`threadAgent` 经 `schema.rs::fallback` 验证，允许 `model` 字符串及 `modelOptions` 字符串映射；Advisor 目录沿当前 `{backend,loginProfile}` 的 `agentModels` read。TSX 复用 U2o `customBotModelId/withCustomBotModel` 的4096 UTF-8字节、NUL、精确重复校验及新模型清空旧参数。独立临时输入在切换线程 backend/loginProfile、已列模型选择或线程身份变化时清空；应用时核对当前同 Bot Advisor 能力及 mutation 门控，只改 threadAgent 草稿并失效模板预览。
 - **边界/验证**：不推断 `defaultModelOptions`，既有 botModels 只消费实际投影目录提供的 options；不调用 Agent 或新增协议。只做官方/冻结 schema/NSH Input/Signals 静态对照与 `git diff --check`；不运行测试/build/check/fmt/Host/Remote/UI。真实目录、保存、Agent 支持与 UI/焦点行为仍未验收。
 
+### U2s — 主 Agent 登录档案与默认身份区分
+
+- **状态/范围**：静态修复待验收；parent `3eebd46100643a2ad73232e94034912eb19d53ba`。主 Agent 登录 Select 以前用 `default` 代表 null，又直接用真实 profile ID 作为 value；合法 ID `default` 因而与默认项冲突，选择该档案会写入 null。只修复此主 Agent 选择链路，不重复 U2q/r 或改变 Advisor/fallback 的选择规则。
+- **官方依据/合同**：`renderer/views/bots/seats.ts::loginSeats` 的默认身份为 null，命名档案保留原 ID；`shared/fallbacks.ts::withBackend` 同 backend 换登录保留模型/参数，只移除准确身份重复的 fallback。现有 `hello.backends[].loginProfiles` 与 Bot `loginProfile:string|null` 投影、`updateBot` 白名单完整支持，不需新接口。
+- **实现**：`botLoginChoices` 使用 JSON 编码的 UI value 区分 null、字符串 default/null 及其它 ID，同时携带准确 `loginProfile`。界面选择在最新目录中查找条目，复核原 Bot 与 mutation 门控后传原 profile 值，不将 UI 编码写入草稿/Host。目录缺失仍保留当前档案；沿原 `chooseLogin/withBotLogin` 清未应用模型输入、保留同 Agent 参数、按准确登录去重降级链及失效模板预览，不发起登录或凭据操作。
+- **验证/边界**：静态核官方行为、schema、NSH 0.8 Select 文档及唯一产品调用点，执行 `git diff --check`。更新原登录模型用例并新增1项身份碰撞/往返/准确去重回归源码，执行0；未运行测试/build/check/fmt/Host/Remote/UI。真实保存、档案认证及 UI 仍未验收。
+
 ### 节点状态
 
 | 子节点 | 状态与实际产出 | 证据 / 下一动作 |
@@ -517,6 +524,7 @@
 | U2p Bot 头像色形配置 | 静态接线待验收 | 新建 Bot 按官方色板随机默认，编辑保留未知值并提供固定形状/颜色选择；2项测试源码执行0，客户端头像绘制/自定义图标及真实保存未验收 |
 | U2q 降级 Agent 自定义模型 ID | 静态接线待验收 | 普通与 Advisor fallback 行复用 U2o 精确模型 ID 校验、行级草稿及原保存门控；无协议扩展，无新测试源码，运行/Host/UI未验收 |
 | U2r Advisor 线程主 Agent 自定义模型 ID | 静态接线待验收 | `threadAgent` 模型输入复用 U2o helper；切换线程身份/已列模型时清空临时输入，保留登录/模型选项语义；无协议扩展，无运行/UI验收 |
+| U2s 主 Agent 登录档案与默认身份区分 | 静态修复待验收 | null 与命名 default/null 分离；准确 profile 写入、同 Agent 保参及降级身份去重保持；新增1项回归源码未运行，无原生修改 |
 | U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
 | U4a 分组投影与 TSX 接线 | U4a.3/4 已推送；静态接线待验收 | native `f488f167a5bdacbba05df39e2b8409e8385907cc`；TSX `8ac4ab4ad7d0adbd9ac25f6f285f42fdce24a114`。新增7项 TSX、3项 native 用例源码未运行；U4a.5 name-event/computer.name fallback 仍阻断 |
 | U2a Bot 用量保护设置 | 已接线待验收；入口提交 `ecd5c96` 已推送 | `BotEditor.tsx` 对已保存且当前投影 `slowNearLimit` 为 boolean 的 Bot 显示原版开关与说明；静态续审将能力门控绑定 `client.botConfig()` 的当前相同 ID，不使用打开编辑器时的旧快照。复用 draft 与既有 `updateBot` 提交，未新增 native 协议。类型/构建/Host/UI/截图和既有测试均未运行；真实保存行为待合法验收 |
@@ -543,6 +551,7 @@
 
 | 行为与官方来源 | 当前缺口 / 最小交付 | Owner 与 TSX 完成门槛 |
 | --- | --- | --- |
+| Bot Fast mode 显示资格与拒绝原因（`BotEditorView.tsx`、`shared/fast-mode.ts`） | 现有 config 只有可编辑 fastMode，public_config 未投影 fastModeSupport/fastModeIssue，agentModels 未投影目录 fastMode；不能区分明确 unsupported/refused 与缺字段 | **native projection owner** 先冻结状态/原因/目录能力的有界投影与缺省语义，获批独立实施；**TSX owner** 再按官方 fastShown/fastModeRefusal 接线。当前开关不等于支持/生效证明；本轮不改 Fast mode 或 native |
 | Bot `CompactionRow` 的 nearLimit 与自定义摘要阈值（`compaction-options.ts`） | U2m 仅接 off/early；config_field 拒绝 nearLimit，public_config 不投 compactionTokens，故无法提供合法 min/max/step/presets | **native projection/schema owner** 冻结 nearLimit 读写及有界 compactionTokens 投影（含缺省/null/动态窗口语义）；**TSX owner** 随后按原 fitSize/parseTypedSize 接大小选择。需独立批准的 parent/范围，不能用任意数字输入绕过缺失边界 |
 | Routine Folder 字段由官方 `RoutineEditorView.tsx` 的 `FolderPicker` 选择、清空或保留；保存仅提交选择结果 | 当前 TSX 只有路径文本输入，`saveRoutine.folder` 不等于系统目录选择。既有搜索已停止，不复查猜测 API | **NSH 平台/OS owner** 提供受支持的目录选择器与取消/错误/平台能力契约；之后 **TSX owner** 接真实选择器、清空与旧路径展示，不把手输路径标为 Picker 验收 |
 | 线程列表电脑分组用官方 store `hostName`，来源 `hello.name ?? computer.name` 并由 name event 更新 | 当前只读到 Session `hello.name`；缺 `computer.name` fallback 及实时 name-event 更新 | **native Session owner** 冻结当前 Session computer 元数据、fallback 与事件/身份生命周期；之后 **TSX owner** 按同 Session 更新分组并在缺失时不造名字 |

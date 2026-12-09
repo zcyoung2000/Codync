@@ -9,13 +9,13 @@ export function botAgentChoices(hello: JsonObject, selected: string): { value: s
   return [...choices, { value: "custom", title: "自定义命令" }];
 }
 
-export function botLoginChoices(hello: JsonObject, draft: JsonObject): { value: string; title: string }[] {
+export function botLoginChoices(hello: JsonObject, draft: JsonObject): { value: string; title: string; loginProfile: string | null }[] {
   const backend = array(hello.backends).map(object).find(row => row.id === draft.backend);
   const selected = string(draft.loginProfile);
   const profiles = array(backend?.loginProfiles).map(object).filter(row => row.signedIn === true || row.id === selected);
-  const choices = profiles.filter(row => !!string(row.id)).map(row => ({ value: string(row.id), title: string(row.name) || string(row.label) || string(row.email) || string(row.id) }));
-  if (selected && !choices.some(row => row.value === selected)) choices.unshift({ value: selected, title: `${selected}（保留当前值）` });
-  return [{ value: "default", title: "默认身份" }, ...choices];
+  const choices = profiles.filter(row => !!string(row.id)).map(row => ({ value: JSON.stringify(string(row.id)), title: string(row.name) || string(row.label) || string(row.email) || string(row.id), loginProfile: string(row.id) }));
+  if (selected && !choices.some(row => row.loginProfile === selected)) choices.unshift({ value: JSON.stringify(selected), title: `${selected}（保留当前值）`, loginProfile: selected });
+  return [{ value: "null", title: "默认身份", loginProfile: null }, ...choices];
 }
 
 export function withBotLogin(draft: JsonObject, backend: string, loginProfile: string | null): JsonObject {

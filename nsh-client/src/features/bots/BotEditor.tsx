@@ -212,7 +212,11 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
       <If when={!group()}>
         <Select label="Agent" value={string(draft().backend)} items={botAgentChoices(object(hello.value()), string(draft().backend))} onChange={value => { if (value) chooseLogin(value, null); }} />
         <If when={draft().backend === "custom"}><Field label="Agent 命令" value={string(draft().command)} placeholder="ACP 命令，例如 my-agent --acp" onChange={value => change("command", value || null)} /></If>
-        <Select label="登录身份" value={string(draft().loginProfile) || "default"} items={botLoginChoices(object(hello.value()), draft())} onChange={value => { if (value) chooseLogin(string(draft().backend), value === "default" ? null : value); }} />
+        <Select label="登录身份" value={JSON.stringify(draft().loginProfile ?? null)} items={botLoginChoices(object(hello.value()), draft())} disabled={mutation.blocked()} onChange={value => {
+          if (mutation.blocked() || capturedId && props.client.botConfig().id !== capturedId) return;
+          const choice = botLoginChoices(object(hello.value()), draft()).find(item => item.value === value);
+          if (choice) chooseLogin(string(draft().backend), choice.loginProfile);
+        }} />
         <Select label="模型" value={modelPicker().value} items={modelPicker().choices} onChange={value => { if (value !== null) changeModel(withBotModel(draft(), object(models.value()), value)); }} />
         <Field label="其他模型 ID" value={customModelInput()} disabled={mutation.blocked()} onChange={customModelInput.set} onSubmit={chooseCustomModel}
           placeholder="输入 Agent 支持的模型 ID" description="目录未列出模型时，也可以按 ID 指定。选择后仍需保存 Bot 设置。" />
