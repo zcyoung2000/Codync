@@ -9,7 +9,7 @@ import { Select } from "../../ui/Select";
 import { Switch } from "../../ui/Switch";
 import { Checkbox } from "../../ui/Checkbox";
 import { decodeTemplate, portableTemplate, rebaseDraft } from "./template";
-import { botLoginChoices, withBotLogin } from "./logins";
+import { botAgentChoices, botLoginChoices, withBotLogin } from "./logins";
 
 const editableFields = ["name", "description", "backend", "command", "loginProfile", "cwd", "permission", "mode", "model", "modelOptions", "fastMode", "fallbacks", "selfFallbacks", "threadAgent", "threadFallbacks", "pinned", "section", "hidden", "notify", "connectors", "skills", "computer", "manageTeam", "offeredToNetwork", "reachableByAssistants", "sharedMemory", "harnessMemory", "compaction", "maxThreads", "threadWorktrees", "slowNearLimit", "projects", "worktreeMode", "sharedFolders", "avatarColor", "avatarShape"];
 
@@ -81,7 +81,8 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
         <Card title="群聊成员"><Each of={props.bots.filter(bot => bot.kind !== "group" && bot.plain !== true)}>{bot => <Checkbox label={string(bot().name)} checked={members().includes(string(bot().id))} onChange={checked => members.update(current => checked ? [...current, string(bot().id)] : current.filter(id => id !== bot().id))} />}</Each></Card>
       </If>
       <If when={!group()}>
-        <Select label="Agent" value={string(draft().backend)} items={listOptions(array(object(hello.value()).backends), string(draft().backend))} onChange={value => { if (value) chooseLogin(value, null); }} />
+        <Select label="Agent" value={string(draft().backend)} items={botAgentChoices(object(hello.value()), string(draft().backend))} onChange={value => { if (value) chooseLogin(value, null); }} />
+        <If when={draft().backend === "custom"}><Field label="Agent 命令" value={string(draft().command)} placeholder="ACP 命令，例如 my-agent --acp" onChange={value => change("command", value || null)} /></If>
         <Select label="登录身份" value={string(draft().loginProfile) || "default"} items={botLoginChoices(object(hello.value()), draft())} onChange={value => { if (value) chooseLogin(string(draft().backend), value === "default" ? null : value); }} />
         <Select label="模型" value={string(draft().model) || "default"} items={[{ value: "default", title: "Agent 默认模型" }, ...listOptions(array(object(models.value()).models), string(draft().model))]} onChange={value => change("model", value === "default" ? null : value)} />
         <Each of={array(object(models.value()).options)}>{option => <Select label={string(object(option()).name ?? object(option()).id)} value={string(object(draft().modelOptions)[string(object(option()).id)])}
@@ -110,7 +111,6 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
         <Button label="高级配置" variant="ghost" onPress={() => advanced.update(value => !value)} />
         <If when={advanced()}>
           <Field label="Fallback Agents（JSON）" value={JSON.stringify(draft().fallbacks ?? [], null, 2)} onChange={value => { try { change("fallbacks", JSON.parse(value)); notice.set(""); } catch { notice.set("Fallback JSON 尚未完成，保留原配置。"); } }} multiline />
-          <If when={draft().backend === "custom"}><Field label="Agent 命令" value={string(draft().command)} onChange={value => change("command", value)} /></If>
           <Field label="共享目录（JSON）" value={JSON.stringify(draft().sharedFolders ?? {}, null, 2)} onChange={value => { try { change("sharedFolders", JSON.parse(value)); notice.set(""); } catch { notice.set("共享目录 JSON 尚未完成，保留原配置。"); } }} multiline />
         </If>
         <If when={!capturedId}><Button label="从模板配置…" onPress={() => templateOpen.set(true)} /></If>

@@ -1,6 +1,18 @@
 import { expect, test } from "nsh/test";
-import { botLoginChoices, withBotLogin } from "../../src/features/bots/logins";
+import { botAgentChoices, botLoginChoices, withBotLogin } from "../../src/features/bots/logins";
 import type { JsonObject } from "../../src/features/contracts";
+
+test("Bot agent choices always offer one custom command after Host agents", () => {
+  expect(botAgentChoices({ backends: [{ id: "alpha", name: "Alpha" }, { id: "custom", name: "Custom" }, { id: "beta", name: "Beta" }] }, "custom"))
+    .toEqual([{ value: "alpha", title: "Alpha" }, { value: "beta", title: "Beta" }, { value: "custom", title: "自定义命令" }]);
+  expect(botAgentChoices({}, "custom")).toEqual([{ value: "custom", title: "自定义命令" }]);
+  expect(botAgentChoices({}, "saved")).toEqual([{ value: "saved", title: "saved（保留当前值）" }, { value: "custom", title: "自定义命令" }]);
+});
+
+test("choosing a custom agent clears the previous login and model but retains its command draft", () => {
+  expect(withBotLogin({ backend: "alpha", loginProfile: "work", model: "model", modelOptions: { effort: "high" }, mode: "plan", command: "my-agent --acp" }, "custom", null))
+    .toEqual({ backend: "custom", loginProfile: null, model: null, modelOptions: {}, mode: "auto", command: "my-agent --acp" });
+});
 
 test("Bot login choices belong to the selected backend and retain only usable or current profiles", () => {
   const hello: JsonObject = { backends: [{ id: "alpha", loginProfiles: [{ id: "work", name: "Work account", signedIn: true }, { id: "expired", name: "Expired account", signedIn: false }, { id: "other", signedIn: false }] }, { id: "beta", loginProfiles: [{ id: "private", signedIn: true }] }] };

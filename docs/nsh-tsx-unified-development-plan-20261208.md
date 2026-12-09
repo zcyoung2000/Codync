@@ -355,6 +355,13 @@
 - **官方依据与实现**：`official-electron/apps/desktop/src/renderer/lib/usage-order.ts::hasNoReading` 只对 `shown` 服务判断，并检查同 ID provider 的默认登录和所有 `loginProfiles` 是否至少有一个 window。TSX `usage-model.ts::usageHasNoReading` 与之相同；`UsagePage.tsx` 在对应服务行显示“尚无读数”。已关闭服务不显示该提示，profile 有读数即可视为有读数。
 - **验证/风险**：沿用已读 `usage` projection 的 `providers/services` 字段和 NSH 0.8 `Each/If/Text`；新增1项纯模型回归源码覆盖无 provider、空 profiles、默认登录读数、profile 读数及关闭服务，执行0。仅静态审查/diff-check；测试/build/check/fmt/Host/Remote/UI不运行，配置区真实外观与Host数据仍待验收。
 
+### U2c — 自定义 Agent 创建/编辑入口
+
+- **状态/范围**：静态接线待验收；基线 `2399ca720e236fd18d914c374800cea3bc7c8f05`。Bot 编辑器过去只从 hello.backends 生成 Agent 选项，即使已有 custom 分支和 command 提交字段，新建时也无法主动选择自定义命令；命令输入还被藏在高级配置中。
+- **原版依据**：`official-electron/apps/desktop/src/renderer/views/bots/BotEditorView.tsx` 在 loginSeats 后固定添加 `backend:'custom'`，选中后直接呈现 ACP 命令输入；空输入写 null。`drafts.ts::normalized` 只在非 custom 时清空发送的 command。
+- **实现与依赖**：`logins.ts::botAgentChoices` 保留 Host Agent 顺序与未知当前值，末尾固定一个自定义命令选项；`BotEditor.tsx` 选中后直接显示输入。切换沿既有 withBotLogin 清除旧 Agent 登录/模型，保留命令草稿；提交继续沿现有 createBot/updateBot、身份检查及 Unknown 门控，非 custom 仍发送 command:null。冻结 feature-contract 和 schema BOT_FIELDS/config_field 已允许 backend/command，无新增协议或原生层修改。
+- **验证/剩余**：核 NSH 0.8 Select value/onChange 文档、现有 Field 和官方源码；新增2项模型测试源码（固定 custom 选项/去重/缺省/保留当前值，切换 custom 的草稿语义），执行0。只做静态审查及 git diff --check；创建/保存、实际 Agent 命令执行和 UI 均未验收。测试/build/check/fmt/Host/Remote/UI 禁令不变，本阶段不运行任何命令型 Agent。
+
 ### 节点状态
 
 | 子节点 | 状态与实际产出 | 证据 / 下一动作 |
@@ -382,6 +389,7 @@
 | U8c Usage 配置区无读数提示 | 已静态接线待验收 | 对 shown service 按官方语义检查默认及全部 login profile 的 windows；新增1项模型回归源码执行0，未改原生或 mutation 行为 |
 | U6a Routine Follow-up 时间 | 已静态接线待验收 | 对照官方 `followUpLine` 实现到期/同日/跨日显示，使用所选语言和系统时区；新增 formatter 回归源码及隔离 Routine fixture/UI 断言，执行0；无原生改动 |
 | U2b 并行线程能力门控 | 本轮实现完成，静态审查后提交 | 官方 BotEditor 仅在 saved.maxThreads 可用时显示；TSX 使用同 ID 的当前 `botConfig()` 字段存在性区分缺省（不支持）与 null（Unlimited），新 Bot/不支持 Host 不显示控件。沿现有 draft/updateBot，无 native 扩展；熔断测试/build/UI 未运行 |
+| U2c 自定义 Agent 入口 | 静态接线待验收 | 固定提供 custom 选项并直接显示 ACP command 输入，沿既有创建/保存契约；2项模型用例源码未运行，不代表 Host 能执行该命令 |
 | U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
 | U4a 分组投影与 TSX 接线 | U4a.3/4 已推送；静态接线待验收 | native `f488f167a5bdacbba05df39e2b8409e8385907cc`；TSX `8ac4ab4ad7d0adbd9ac25f6f285f42fdce24a114`。新增7项 TSX、3项 native 用例源码未运行；U4a.5 name-event/computer.name fallback 仍阻断 |
 | U2a Bot 用量保护设置 | 已接线待验收；入口提交 `ecd5c96` 已推送 | `BotEditor.tsx` 对已保存且当前投影 `slowNearLimit` 为 boolean 的 Bot 显示原版开关与说明；静态续审将能力门控绑定 `client.botConfig()` 的当前相同 ID，不使用打开编辑器时的旧快照。复用 draft 与既有 `updateBot` 提交，未新增 native 协议。类型/构建/Host/UI/截图和既有测试均未运行；真实保存行为待合法验收 |
