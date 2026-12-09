@@ -11,7 +11,7 @@
 
 2026-12-10 当前续作：从 `6038b5421ace099c1dd086a25df0a9e35a051e8b` 建干净集成分支 `codync/nsh-library-io-integration-20261210`，隔离树为 c39 同级 `library-integrate-20261210`。用户后续明确授权“继续执行，给你全部权限”，主会话确认可运行必要测试/check/build/package；下文历史熔断记录保留作历史，不覆盖此次新授权。生产 Host/凭据/Keychain、真实 Remote、旧 native owner 树、18 个保留路径与未跟踪 `docs/nsh-tsx-remote/` 仍不触碰。此次 U7.3 状态及实际验证以文末为准。
 
-2026-12-10 当前整合核验：主集成 `codync/nsh-tsx` 从 `3308512537996006916c0c05d16b0639da533796` 快进到 `fe2ca8a720daab458735ca27c7b0017c798de7bb`，逐提交接入 computer-name / nearLimit native seams 与 TSX；再精确挑选 fixture 单提交 `4ada27e97ee6d44c3e69a2a15b7f9b247b34e11f`（原父 `d122f5e5edfbe04b2ee6d8390a98f84365e758b6`，仅 11 个 fixture 路径，不合并 owner 分支），修复并验证后当前 HEAD 为 `7fb5ce3fd9a1706dc1ccc29ce8d3370e72536ce8`。fixture 修复与计划状态提交尚待 push；未跟踪 `docs/nsh-tsx-remote/` 保持原样。当前准确测试、包与 OS 限制见文末“当前整合验收”。
+2026-12-10 当前整合核验：主集成 `codync/nsh-tsx` 从 `3308512537996006916c0c05d16b0639da533796` 快进到产品代码提交 `fe2ca8a720daab458735ca27c7b0017c798de7bb`，逐提交接入 computer-name / nearLimit native seams 与 TSX；再精确挑选 fixture 单提交 `4ada27e97ee6d44c3e69a2a15b7f9b247b34e11f`（原父 `d122f5e5edfbe04b2ee6d8390a98f84365e758b6`，仅 11 个 fixture 路径，不合并 owner 分支），以 `7fb5ce3fd9a1706dc1ccc29ce8d3370e72536ce8` 修复并验证。当前 HEAD 与 upstream 同为 `5e54c53e0682587187e44d41b4b88d9afe121e8a`；未跟踪 `docs/nsh-tsx-remote/` 保持原样。当前准确测试、包与 OS 限制见文末“当前整合验收”。
 
 ## 状态规则
 
@@ -68,7 +68,7 @@
 
 #### U4a — 线程列表分组/排序兼容与投影
 
-- **状态**：U4a.1 静态兼容审查完成；U4a.2 已冻结，U4a.3 已独立审入并推送 `f488f167a5bdacbba05df39e2b8409e8385907cc`；U4a.4 分组/组合排序已静态接线待验收。Native Session computer identity/name contract 已按 `8118f32c` 集成，TSX 现在直接消费同一 `poll().snapshot.computer`，包括 fallback 与实时 name event；busy/closed 或无有效 ID 时清除旧电脑身份，不从 Bot/路径推断。真实 Host/UI 仍待验收。详见 `nsh-tsx-work-projection-integration-20261208.md`。
+- **状态**：U4a.1 静态兼容审查完成；U4a.2 已冻结，U4a.3 已独立审入并推送 `f488f167a5bdacbba05df39e2b8409e8385907cc`；U4a.4 分组/组合排序已静态接线待验收。Native Session computer identity/name contract 已精确接入 `dba354f`，TSX 现在直接消费同一 `poll().snapshot.computer`，包括 fallback 与实时 name event；busy/closed 或无有效 ID 时清除旧电脑身份，不从 Bot/路径推断。真实 Host/UI 仍待验收。详见 `nsh-tsx-work-projection-integration-20261208.md`。
 - **基线/owner 门禁**：已批准 parent 固定为 `3fb761ae9193e84c7655ababad3c3cfed531a4d0`，approval `07468e7c-5825-42e0-a450-2d7f20c6671b`。`bbac8b4af3fcf81ca12f6964cef4184640d8b4e2` 不作为父基线。native `codync/nsh` owner 树的 18 个既存未提交路径不触碰、不重置、不复制；实现只能在获批的新隔离树进行。`17090ea` 及后续集成提交不改变固定 parent；后续审入仍须核对实际 HEAD 与三文件差异。
 - **字段兼容矩阵（U4a.2 冻结实现与 TSX 消费）**：
   - `Bot.config.cwd`：已存在的公开 config 字段；官方展示值遇 `managedWorkspace` 为空。不可用它填充 `work.folder`，不得把托管路径泄漏为 Bot 的展示工作目录。
@@ -88,7 +88,7 @@
   3. **U4a.3（静态审入完成并推送）**：实核 parent、三路径 SHA256、基线至集成 `214cfd46559779ad0f8ac551ef65bd443ef391b6` 的 native 路径无差异；精确 cherry-pick 为 `f488f167a5bdacbba05df39e2b8409e8385907cc`，无整分支 merge。主会话已澄清本阶段没有独立 HANDOFF/manifest/patch 文件，三项 blob SHA 即 manifest；无格式信息的 patch SHA 不列作可复现证据。
   4. **U4a.4（静态接线待验收）**：TSX 阶段 `8ac4ab4ad7d0adbd9ac25f6f285f42fdce24a114` 已推送，typed metadata、folder/bot/computer/none 分组、独立活动排序开关、旧偏好兼容、Session/generation 绑定的 hello.name 读取与显式刷新、partial 提示已接线。旧 `threadOrder=status/created` 保留为状态排序开关，新 `threadActive=false` 默认保留旧时间序；两者可组合。新增5项模型及2项偏好用例源码未运行；既有 UI 菜单选择器随文案修订但未运行。
   5. **U4a.5（已接线待验收）**：Native `session-computer-name-contract.md` 冻结 Session-scoped `snapshot.computer` 的 ID/name/fallback、SSE name event、session/generation fence 与 busy/closed 语义；TSX 移除独立 `hello` 读取，电脑分组只消费当前 store 的可信 poll projection。真实 Host name event、重连、可见 UI 仍未验收。
-- **完成门槛**：contract 精确冻结字段来源、缺省/null/removed、worktree pairing、Session name 更新、partial/截断预算和稳定组序；native patch 经获批基线与逐文件哈希审计；TSX mapping 与官方语义逐项对应；合法验证目标、依赖闭包和副作用在执行前审核并获得授权。当前所有 build/check/test/fmt/Host/Remote/UI 均禁止，不以本计划更新重置预算；阶段如无法合法验证须标“静态接线待验收”，不可宣称列表完整或 parity 完成。
+- **完成门槛**：contract 精确冻结字段来源、缺省/null/removed、worktree pairing、Session name 更新、partial/截断预算和稳定组序；native patch 经获批基线与逐文件哈希审计；TSX mapping 与官方语义逐项对应；验证目标、依赖闭包和副作用须符合用户授权与隔离要求。早期“build/check/test/fmt/Host/Remote/UI 均禁止”为当时历史门禁；用户后续已授权必要测试/check/build/package，但真实 Host/Remote 与 OS/UI 验收仍须在具备明确隔离/目标时分别进行。阶段如无法合法验证须标“静态接线待验收”，不可宣称列表完整或 parity 完成。
 
 ##### U4a.2 已批准的唯一 owner 方案
 
