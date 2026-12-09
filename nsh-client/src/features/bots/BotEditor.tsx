@@ -12,6 +12,7 @@ import { decodeTemplate, portableTemplate, rebaseDraft } from "./template";
 import { botAgentChoices, botLoginChoices, withBotLogin } from "./logins";
 import { botApprovals, withBotApproval } from "./approvals";
 import { botModels, withBotModel, withBotModelOption } from "./models";
+import { addBotFallback, botFallbackChoices, moveBotFallback, removeBotFallback } from "./fallbacks";
 
 const editableFields = ["name", "description", "backend", "command", "loginProfile", "cwd", "permission", "mode", "model", "modelOptions", "fastMode", "fallbacks", "selfFallbacks", "threadAgent", "threadFallbacks", "pinned", "section", "hidden", "notify", "connectors", "skills", "computer", "manageTeam", "offeredToNetwork", "reachableByAssistants", "sharedMemory", "harnessMemory", "compaction", "maxThreads", "threadWorktrees", "slowNearLimit", "projects", "worktreeMode", "sharedFolders", "avatarColor", "avatarShape"];
 
@@ -66,6 +67,10 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     const current = props.client.botConfig();
     return !!capturedId && current.id === capturedId && Object.prototype.hasOwnProperty.call(current, "maxThreads")
       && (current.maxThreads === null || typeof current.maxThreads === "number");
+  };
+  const supportsFallbacks = () => {
+    const current = props.client.botConfig();
+    return !!capturedId && current.id === capturedId && typeof current.selfFallbacks === "boolean";
   };
   const modelPicker = () => botModels(draft(), object(models.value()));
   const changeModel = (next: JsonObject) => {
@@ -141,6 +146,18 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
         </Card></If>
         <Switch label="通知" checked={draft().notify !== false} onChange={value => change("notify", value)} />
         <Field label="侧栏分组" value={string(draft().section)} onChange={value => change("section", value || null)} />
+        <If when={supportsFallbacks()}><Card title="降级 Agent">
+          <Text class="text-xs text-muted-foreground">当前 Agent 用量耗尽、受限或无法启动时，按顺序尝试下一个 Agent；聊天、记忆和工作目录保持不变。</Text>
+          <Text class="text-xs text-muted-foreground">使用 API key 的降级 Agent 可能产生费用。</Text>
+          <If when={array(draft().fallbacks).length === 0}><Text class="text-sm text-muted-foreground">尚未配置降级 Agent。</Text></If>
+          <Each of={array(draft().fallbacks)}>{(fallback, index) => <View class="gap-2">
+            <Text class="text-sm text-foreground">{index() + 1}. {botFallbackChoices(object(hello.value()), draft(), index()).find(choice => choice.value === JSON.stringify([string(object(fallback()).backend), string(object(fallback()).loginProfile) || null]))?.title ?? string(object(fallback()).backend)}</Text>
+            <View class="flex-row gap-2"><Button label="上移" variant="ghost" disabled={index() === 0} onPress={() => change("fallbacks", moveBotFallback(draft(), index(), -1).fallbacks ?? [])} />
+              <Button label="下移" variant="ghost" disabled={index() === array(draft().fallbacks).length - 1} onPress={() => change("fallbacks", moveBotFallback(draft(), index(), 1).fallbacks ?? [])} />
+              <Button label="移除" variant="ghost" onPress={() => change("fallbacks", removeBotFallback(draft(), index()).fallbacks ?? [])} /></View>
+          </View>}</Each>
+          <Button label="添加降级 Agent" disabled={array(draft().fallbacks).length >= 3 || botFallbackChoices(object(hello.value()), draft(), array(draft().fallbacks).length).length === 0} onPress={() => change("fallbacks", addBotFallback(draft(), object(hello.value())).fallbacks ?? [])} />
+        </Card></If>
         <Button label="高级配置" variant="ghost" onPress={() => advanced.update(value => !value)} />
         <If when={advanced()}>
           <Field label="Fallback Agents（JSON）" value={JSON.stringify(draft().fallbacks ?? [], null, 2)} onChange={value => { try { change("fallbacks", JSON.parse(value)); notice.set(""); } catch { notice.set("Fallback JSON 尚未完成，保留原配置。"); } }} multiline />

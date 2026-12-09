@@ -391,6 +391,13 @@
 - **边界**：当前 sanitizer 不投影 defaultModelOptions，按官方缺省语义默认模型不显示参数，不能从 currentModelId 推断支持。模型默认参数能力/fastMode 目录标记、models event、强制 refresh:true 仍需原生层准确合同；本阶段未增加这些能力。effort 用现有 Select 表达离散档位，未宣称官方滑轨、搜索/快捷键或自定义模型输入已完整迁移。
 - **验证**：静态核官方 helper/ModelPicker、schema 及 NSH 0.8 Select 文档；新增3项模型回归测试源码覆盖默认/未知 ID、切换清参、模型参数归属和 effort 默认移除，执行0。仅 Git diff-check；测试/build/check/fmt/Host/Remote/UI 均未运行，真实目录、参数保存与 Agent 行为仍未验收。
 
+### U2h — Bot 降级 Agent 链基础编辑
+
+- **状态/范围**：静态实现待验收；基线 `3b780340e1ad3d3102a6726e50ea17dd4b16d3a3`。原 TSX 仅有高级 JSON 文本，本阶段提供可见的链顺序、添加、上移/下移与移除；保留高级 JSON，未声称完整行内模型/Agent 选择器迁移完成。
+- **官方依据**：`renderer/views/bots/Fallbacks.tsx::FallbacksRow` 与 `shared/fallbacks.ts::freeLogins/stepAgents/stepOn/moveFallback`：主 Agent 登录身份也占链位置，默认登录加已登录 profile 可选；优先添加首个 available Agent 的首个空闲登录，否则首个可选；最多3个。新项 model:null/modelOptions:{}，移动/移除保留其他项所有字段；当前已退出登录的项保留身份。`BotEditorView` 仅对已保存且 selfFallbacks 能力非 null 的 Bot 显示；TSX 以当前同 ID config 的 boolean（含 false）门控。
+- **契约/边界**：hello 已保留 backends 的 available/loginProfiles，config 已保留 selfFallbacks/fallbacks，createBot/updateBot 白名单允许 backend/loginProfile/command/model/modelOptions。所有操作只改草稿并使模板预览失效，不触发 Agent、登录、网络或即时切换；保存仍用既有身份和 Unknown 门控。未增加运行中/休息状态或 switchBack，不猜缺失 agentStep/resting；行内模型选择、切 Agent 临时缓存及 selfFallbacks 自动管理开关仍是单独未完成项。
+- **验证**：已读 usage-fields memory，未更改用量读数语义；静态核官方 helper、schema、既有 NSH Each/Button 用法，新增3项测试源码覆盖首选/去重/已登出身份保留、三项限制与排序/移除保真，执行0。仅 Git diff-check；测试/build/check/fmt/Host/Remote/UI 不运行，真实降级触发、保存和 UI 未验收。Remote 禁用、原生层旧树与18条保留路径不变。
+
 ### 节点状态
 
 | 子节点 | 状态与实际产出 | 证据 / 下一动作 |
@@ -423,6 +430,7 @@
 | U2e Bot Skill 指令详情 | 静态接线待验收 | 按已安装 Skill id 读取名称/说明/正文；加载、空正文、离线与错误分离，不修改启用项或草稿；无新原生契约，无运行/视觉验收 |
 | U2f Bot 网络可见性 | 静态接线待验收 | 受支持的 Bot boolean 字段与 networkView.joined/assistants 双重门控；只改草稿，保存沿原契约；事件实时更新和真实可见性未验收 |
 | U2g Bot 模型专属参数 | 静态实现待验收 | 所选 models[].options、切模型清参、默认/未知模型及 effort 默认语义已接线；3项测试源码未运行；defaultModelOptions 等未投影能力不推断 |
+| U2h Bot 降级链基础编辑 | 静态实现待验收 | 已保存且支持的 Bot 可添加空闲登录、排序和移除；保持原模型/命令字段，3项测试源码未运行；完整行内编辑和真实降级行为未验收 |
 | U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
 | U4a 分组投影与 TSX 接线 | U4a.3/4 已推送；静态接线待验收 | native `f488f167a5bdacbba05df39e2b8409e8385907cc`；TSX `8ac4ab4ad7d0adbd9ac25f6f285f42fdce24a114`。新增7项 TSX、3项 native 用例源码未运行；U4a.5 name-event/computer.name fallback 仍阻断 |
 | U2a Bot 用量保护设置 | 已接线待验收；入口提交 `ecd5c96` 已推送 | `BotEditor.tsx` 对已保存且当前投影 `slowNearLimit` 为 boolean 的 Bot 显示原版开关与说明；静态续审将能力门控绑定 `client.botConfig()` 的当前相同 ID，不使用打开编辑器时的旧快照。复用 draft 与既有 `updateBot` 提交，未新增 native 协议。类型/构建/Host/UI/截图和既有测试均未运行；真实保存行为待合法验收 |
