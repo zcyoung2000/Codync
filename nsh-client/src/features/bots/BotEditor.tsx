@@ -18,6 +18,7 @@ import { advisorLoginChoices, withAdvisor, withAdvisorLogin, withAdvisorModel } 
 import { botCompaction } from "./compaction";
 import { botProjects, withDefaultBotProject, withoutBotProject } from "./projects";
 import { BOT_AVATAR_COLORS, BOT_AVATAR_SHAPES, newBotAvatar } from "./avatar";
+import { botSupportsTeamManagement } from "./capabilities";
 
 const editableFields = ["name", "description", "backend", "command", "loginProfile", "cwd", "permission", "mode", "model", "modelOptions", "fastMode", "fallbacks", "selfFallbacks", "threadAgent", "threadFallbacks", "pinned", "section", "hidden", "notify", "connectors", "skills", "computer", "manageTeam", "offeredToNetwork", "reachableByAssistants", "sharedMemory", "harnessMemory", "compaction", "maxThreads", "threadWorktrees", "slowNearLimit", "projects", "worktreeMode", "sharedFolders", "avatarColor", "avatarShape"];
 
@@ -102,6 +103,7 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     templatePreview.set(null);
   };
   const group = () => props.group || props.bot?.kind === "group";
+  const supportsManageTeam = () => botSupportsTeamManagement(props.bots);
   const changeAvatar = (field: "avatarShape" | "avatarColor", value: string | null) => {
     if (group() || mutation.blocked() || capturedId && props.client.botConfig().id !== capturedId || !value) return;
     const allowed = field === "avatarShape" ? BOT_AVATAR_SHAPES.includes(value) : BOT_AVATAR_COLORS.some(color => color.value === value);
@@ -255,7 +257,10 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
           <Button label={`关于 ${string(object(skill()).name)}`} variant="ghost" disabled={!string(object(skill()).id)} onPress={() => viewingSkill.set(object(skill()))} />
         </View>}</Each></Card>
         <Switch label="电脑操作权限" checked={draft().computer === true} onChange={value => change("computer", value)} />
-        <If when={typeof draft().manageTeam === "boolean"}><Switch label="管理 Bot 团队" checked={draft().manageTeam === true} onChange={value => change("manageTeam", value)} /></If>
+        <If when={supportsManageTeam()}><Switch label="管理 Bot 团队" checked={draft().manageTeam === true} disabled={mutation.blocked()} onChange={value => {
+          if (mutation.blocked() || !supportsManageTeam() || capturedId && props.client.botConfig().id !== capturedId) return;
+          change("manageTeam", value);
+        }} /></If>
         <If when={hasNetworkSettings()}><Card title="网络可见性">
           <Button label={network.loading() ? "正在读取网络…" : "刷新网络状态"} disabled={network.loading() || !props.client.online()} onPress={() => void network.refresh()} />
           <If when={network.error()}><Text role="alert" class="text-sm text-destructive">{network.error()}</Text></If>
