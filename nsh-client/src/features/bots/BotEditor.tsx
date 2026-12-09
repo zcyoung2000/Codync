@@ -14,7 +14,7 @@ import { botApprovals, withBotApproval } from "./approvals";
 import { botModels, withBotModel, withBotModelOption } from "./models";
 import { addBotFallback, botFallbackChoices, moveBotFallback, removeBotFallback } from "./fallbacks";
 import { FallbackEditor } from "./FallbackEditor";
-import { withAdvisor, withAdvisorModel } from "./advisor";
+import { advisorLoginChoices, withAdvisor, withAdvisorLogin, withAdvisorModel } from "./advisor";
 
 const editableFields = ["name", "description", "backend", "command", "loginProfile", "cwd", "permission", "mode", "model", "modelOptions", "fastMode", "fallbacks", "selfFallbacks", "threadAgent", "threadFallbacks", "pinned", "section", "hidden", "notify", "connectors", "skills", "computer", "manageTeam", "offeredToNetwork", "reachableByAssistants", "sharedMemory", "harnessMemory", "compaction", "maxThreads", "threadWorktrees", "slowNearLimit", "projects", "worktreeMode", "sharedFolders", "avatarColor", "avatarShape"];
 
@@ -113,6 +113,13 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     templateGeneration.update(value => value + 1);
     templatePreview.set(null);
   };
+  const chooseAdvisorLogin = (backend: string, loginProfile: string | null) => {
+    if (mutation.blocked() || !supportsAdvisor()) return;
+    const next = withAdvisorLogin(draft(), backend, loginProfile);
+    if (next === draft()) return;
+    threadFallbackOrder.update(value => value + 1);
+    changeModel(next);
+  };
   const submit = async () => {
     if (!string(draft().name).trim() || (group() && members().length < 2)) { notice.set("填写名称；群聊至少选择两个 Bot。"); return; }
     if (capturedId && props.client.botConfig().id !== capturedId) { notice.set("当前 Bot 已变化，草稿保留，本次未保存。"); return; }
@@ -200,11 +207,11 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
             onChange={enabled => { threadFallbackOrder.update(value => value + 1); changeModel(withAdvisor(draft(), enabled, object(hello.value()))); }} />
           <If when={draft().threadAgent}>
             <Select label="线程 Agent" value={string(object(draft().threadAgent).backend)} items={botAgentChoices(object(hello.value()), string(object(draft().threadAgent).backend)).filter(item => item.value !== "custom")} disabled={mutation.blocked()} onChange={backend => {
-              const current = object(draft().threadAgent);
-              if (backend && backend !== current.backend) {
-                threadFallbackOrder.update(value => value + 1);
-                changeModel(withAdvisorModel(draft(), { backend, loginProfile: null, model: null, modelOptions: {} }));
-              }
+              if (backend && backend !== object(draft().threadAgent).backend) chooseAdvisorLogin(backend, null);
+            }} />
+            <Select label="线程登录身份" value={JSON.stringify(object(draft().threadAgent).loginProfile ?? null)} items={advisorLoginChoices(object(hello.value()), object(draft().threadAgent))} disabled={mutation.blocked()} onChange={value => {
+              const choice = advisorLoginChoices(object(hello.value()), object(draft().threadAgent)).find(item => item.value === value);
+              if (choice) chooseAdvisorLogin(string(object(draft().threadAgent).backend), choice.loginProfile);
             }} />
             <Select label="线程模型" value={advisorPicker().value} items={advisorPicker().choices} disabled={mutation.blocked() || string(object(draft().threadAgent).backend) === "custom"}
               onChange={value => { if (value !== null) changeModel(withAdvisorModel(draft(), withBotModel(object(draft().threadAgent), object(advisorModels.value()), value))); }} />
@@ -227,7 +234,7 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
                 }} /></View>
             </View>}</Each>
             <Button label="添加线程降级 Agent" disabled={mutation.blocked() || array(draft().threadFallbacks).length >= 3 || botFallbackChoices(object(hello.value()), advisorFallbackDraft(), array(draft().threadFallbacks).length).length === 0} onPress={() => {
-              const next = addBotFallback(advisorFallbackDraft()).fallbacks;
+              const next = addBotFallback(advisorFallbackDraft(), object(hello.value())).fallbacks;
               if (next) change("threadFallbacks", next);
             }} />
             <Text class="text-xs text-muted-foreground">线程用量耗尽或无法回答时，按顺序尝试下一个 Agent。</Text>
