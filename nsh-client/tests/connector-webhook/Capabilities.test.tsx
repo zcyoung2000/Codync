@@ -22,6 +22,17 @@ test("source edit keeps unread values absent and uses explicit null and empty ar
   expect(connectorSourceEdit({ ...native.connectors[1], auth: "none", canSignIn: true }, { ...remote, patch: '{"Authorization":"manual"}' })).toEqual({ id: "remote", url: remote.source, headers: { Authorization: "manual" } });
 });
 
+test("installed extensions summary reads and groups host Connectors and Skills", async () => {
+  const app = await open("./App.tsx", { width: 800, height: 650, platform: "macos", colorScheme: "light" });
+  await app.setViewport(800, 650);
+  await app.press("text:Connectors");
+  await app.press("label:已安装");
+  await app.waitFor("text:Release notes", { timeout: 30_000 });
+  expect(app.texts()).toContain("Local notes");
+  expect(app.texts()).toContain("Remote search");
+  expect(app.texts()).toContain("Skills");
+}, 60_000);
+
 test("actual store ACKs only the exact canonical Connector edit and never exposes written values", async () => {
   const native = new CapabilityFixture(); const store = createStore(native);
   const result = await store.feature.mutate("updateConnector", { id: "local", name: "Edited", env: { ACCESS_TOKEN: "fixture-write-only" } }, "Save config");

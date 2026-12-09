@@ -5,6 +5,7 @@
 客户端框架基线：仓库锁定的 NSH `0.8.0`。
 续作核对起点（2026-12-09）：`codync/nsh-tsx`，当时 HEAD 与 `origin/codync/nsh-tsx` 均为 `40ca293bfa1ec3dfeb59f77acd698e6ec06166bd`（`feat(usage): add native drag ordering`）；之后实际推进提交见执行记录。工作树只保留未跟踪的 `docs/nsh-tsx-remote/` 交付审计材料，不读取或改动该目录。
 当前续作核对点（2026-12-09）：本阶段起始 HEAD 与 upstream 为 `142141624617b11927f9d0085e94b5f532da1d12`；计划登记提交为 `ed1295c3fd879da345d3b3f9c2304a43ae64daaf`，之后精确审入提交 `7ad3d075cf574050406393c1913dde4e5491b490`，推送后分支与 upstream 一致。工作树仅有未跟踪 `docs/nsh-tsx-remote/`，保持不读取、不暂存、不修改。前述 `40ca293` 保留为历史起点，不再代表当前基线。
+本续作（2026-12-09）起始 `codync/nsh-tsx` HEAD/upstream 为 `da35057a1d9ad846ea3002c07ebb73bd1146a542`；唯一既存未跟踪目录仍为 `docs/nsh-tsx-remote/`，不得读取、暂存或修改。U7 Artifact 保存已推送，本轮另推进 U6 Extensions 已安装汇总；U7 Bot FileRow 仍等待 e5 冻结 read/资格契约后接线。
 
 本文件是当前实施的统一调度与状态索引，不替代官方逐文件索引、功能 ID 矩阵、阶段证据和 frozen native contract。旧文档如有进度冲突，先以当前集成分支源码/提交、对应冻结交付物及原始验证日志核实，再更新状态；不得从 checkbox、页面存在或静态 patch 推导完成率。本计划不估算百分比或工期。
 
@@ -112,7 +113,7 @@
 
 ### U7 — Library、Artifacts 与本地内容
 
-- **状态**：进行中；Library 主 UI/Artifact 读取、分块校验、rename/reply 与 Artifact「Save as HTML」已接线。native save seam `1dbd4d85a4e728b474bd4c42825b6bc4f995b50e` 以当前 `c0d8db67d0990f1bb87508e3c50c446f54ca8413` 为 parent 并已 fast-forward 集成；TSX 保存/取消/身份回执层有 12 项专项用例通过。Bot FileRow 下载资格仍缺 exact loaded-entry 读取能力，Open in browser 仍缺独立受手势约束的系统 API；真实 picker/文件系统/UI/整包尚未验收。
+- **状态**：进行中；Library 主 UI/Artifact 读取、分块校验、rename/reply 与 Artifact「Save as HTML」已接线。native save seam `1dbd4d85a4e728b474bd4c42825b6bc4f995b50e` 位于当前集成历史；TSX 保存适配提交 `a41f10a`、回执修正 `da35057a1d9ad846ea3002c07ebb73bd1146a542` 已推送，保存/取消/身份回执层有 12 项专项用例通过。Bot FileRow 正由 e5 独立推进新 `readFile`/资格契约；TSX 等待其冻结签名、错误与身份回执后接线，不与其修改 native seam。Open in browser 仍需独立受手势约束的系统 API；真实 picker/文件系统/UI/整包尚未验收。
 - **范围**：`LIB-01`：列表/分组/预览/编辑标题/版本/hash/下载导出/Artifact metadata 与历史；HTML/链接/iframe 隔离和风险提示。
 - **前置**：U0；精确 `readArtifact`/`renameArtifact`/reply contract；文件输出必须有真实系统保存 seam 才能说已保存。
 - **完成定义**：正文与 metadata 一致、hash 验证；跨 Bot/entry revision 的读取和编辑保护；下载/保存只在真实 adapter 成功时报告成功；不执行或主动加载不可信 HTML/资源。
@@ -255,7 +256,7 @@
 | `settings/SettingsView` | `SettingsPage`、`UpdatesPanel`、`ComputersPage`/`NetworkPage`/`UsagePage` | General 已审；本轮完成 Access/Voice/Updates 子页映射。Access/Voice 目前明确说明尚未接入；Updates 有手动 NSH 更新流程，但无官方自动检查/下载偏好映射。Account 等缺项见 Settings 主路由记录 |
 | `bots/MemoryView` / `MemoryFiles` / `MemoryInfoSheet` | `MemoryPage`/model/controller | 已审只读职责与入口映射；运行/视觉未验收 |
 | `routines/RoutinesView` / `RoutineEditorView` | `RoutinesPage` 内列表与 `RoutineEditor` | Follow-up/摘要已审；本轮完成编辑器字段和 schedule preview/save 映射。文件夹 picker 缺 OS picker seam；其余仍待真实 Host/UI 验收 |
-| `marketplace/MarketplaceView` 及子页 | `ExtensionsPage`、Connector/Source 编辑器、OAuth/登录动作 | 路由/源码映射完成；Agent 可实现的过滤仅按投影的 `available`/`installed`。官方额外 `curated` 字段被 native hello 白名单丢弃，curated-only 列表资格依赖阻断。多 computer picker、已安装汇总/凭据表面、catalog 无限加载交互等亦未完全映射；认证只由用户显式 action 发起 |
+| `marketplace/MarketplaceView` 及子页 | `ExtensionsPage`、Connector/Source 编辑器、OAuth/登录动作 | U5.1 已静态接入显式 `curated` 投影资格；本轮 U6h 增加已安装 Connector/Skill 汇总。多 computer picker 与凭据管理等仍依赖独立数据/能力；catalog 加载和实际认证仍待运行验收。认证只由用户显式 action 发起 |
 | `chat/DetailsPanel` 的 `LibraryView` / `ArtifactView` | `App.tsx` 注入的 `LibraryPage`，Bot 菜单及 `conversation.openArtifact` 可达 | 已审数据/操作映射与入口差异：详情 pane 映射为 TSX 顶层 page；contract 约束存在。真实 Host/文件/UI 未验收 |
 
 **未覆盖的非页面入口：**`ChatWindow` 的顶栏/菜单、搜索、独立窗口、Sheets/Dialogs、权限/更新/账户提示和全局快捷键仍未形成完整入口清单；后续按原版 source entry 逐项映射，不重复已标记的局部对照，也不以页面列表代替文件级 inventory。
@@ -266,7 +267,7 @@
 
 | 官方范围 | 当前 TSX / bridge 对应 | 静态结论、差异与边界 |
 | --- | --- | --- |
-| Extensions：Agents、Connectors、Skills、Logins/Credentials、catalog、安装/移除、登录和连接状态 | `MainWindow` 的 `extensions` 路由 → `ExtensionsPage`；使用 `hello.backends`、`connectors`、`skills`、`credentialLogins`、`marketConnectors`、`marketSkills`、`skillDetails` 与受限 mutate | 官方只列 `available || installed === true || curated === true` 的 Agent。native `features/schema.rs` hello 白名单只输出 `available`、`installed` 等字段而不输出 `curated`；因此 TSX 已按可用投影实现 `available || installed`，curated-only Agent 无法被识别，不能宣称与官方资格完全相同。字段缺失已由静态 schema 证实，无须通过运行测试绕熔断；新增资格分支未运行验收。Agent 登录为 `agentAuth` 显式 mutate，合同说明可能解锁 vault 并恢复待回复，页面不能自动调用；已保持按钮触发。官方多 computer chooser、已安装总览/凭据管理表面及 ConnectorCatalog 无限滚动仍不是同一交互；它们依赖多 Session/catalog 完整闭包或 UI 能力。连接器 OAuth 只报告流程启动，不等于登录完成。 |
+| Extensions：Agents、Connectors、Skills、Logins/Credentials、catalog、安装/移除、登录和连接状态 | `MainWindow` 的 `extensions` 路由 → `ExtensionsPage`；使用 `hello.backends`、`connectors`、`skills`、`credentialLogins`、`marketConnectors`、`marketSkills`、`skillDetails` 与受限 mutate | U5.1 已将 Agent 资格按 `available || installed === true || curated === true` 静态接线，缺失 curated 不满足该分支；U6h 增加已安装 Connector/Skill 汇总。Agent 登录为 `agentAuth` 显式 mutate，合同说明可能解锁 vault 并恢复待回复，页面不能自动调用；已保持按钮触发。多 computer chooser、凭据管理和实际 catalog/认证生命周期仍未运行验收。 |
 | Workflows：列表/编辑、画布、版本、运行、伴随聊天/布局、运行进度 | `WorkflowsPage`/`WorkflowCanvas`/`WorkflowRuns`/`WorkflowPins`；合同含 workflow read/mutate、revision 与 run/step 接受回执 | TSX 已有图/脚本编辑、保存、撤销重做、版本预览/恢复、手动运行与运行页；官方有与工作流同屏的 Bot 聊天、自动保存/持续运行状态及恢复跟随等入口逻辑，TSX 当前以独立编辑页和显式保存为主。不可把 action accepted 当 run 完成。工作流视觉/交互验证方向已熔断，本轮不调整复杂画布或换入口重测。 |
 | ChatWindow/BotRoster/ChatView：入口路由、Bot roster、对话、Thread 切换、搜索/刷新、聊天命令与窗口事件 | `MainWindow`、`App.tsx` 注入的 `ChatPage`、`conversation.ts`、`ThreadList`；ChatPage 接现有 Conversation/session 与 `chat-contract.md` | 主聊天、线程目标、查找/刷新、附件/共享文件等核心区域已有 TSX 接线与专项状态记录；官方 `ChatWindow` 另监听 openBot/openAlert/reviewApprovals/refresh/stopBot/setRemoteScreen/sendMessage 等 desktop window commands，并控制 Host/Computer、welcome/access/modal 生命周期。当前单窗口 shell 未形成这些官方 desktop command/多电脑路径的完整映射；不能因页面可打开宣称完整入口等价。需逐个对照公开 NSH desktop 声明和真实 command source，不造自定义事件或直接 OS/Host IO。 |
 | Settings 子页：Computer access、Voice chat、Updates | `SettingsPage` 的 `access`/`voice`/`updates` 子页与 `UpdatesPanel`；本机平台文案按 NSH `process.platform` 映射 | Access、Voice 当前是明确的“尚未接入”说明，未展示无来源的系统权限/通话控件。Updates 已用 `nsh/updater` 提供手动检查、下载、安装重启与错误/进度；官方 `UpdateSettings` 另有自动检查/自动下载偏好、上次检查/版本和更新服务状态，TSX 未映射这些官方偏好及自动流程。若 NSH `0.8.0` 声明/发行配置不能提供同一语义，保持缺失说明，不以本地偏好冒充 updater 状态。 |
@@ -276,7 +277,7 @@
 
 **本阶段实际补齐：**Settings General 的 Support 区按官方 `SettingsView.tsx` 三个 URL（Help & documentation、Report an issue、Get Codync for mobile）接 `nsh.openUrl`；逐个显示 `opened` 成功/未处理或 capability 拒绝，不伪称浏览器一定打开。URL 固定为官方 HTTPS 地址，不接收任意输入，无 Host/native 操作。只做静态调用/声明核对及 `git diff --check`，链接和 UI 未运行。
 
-**U0b 逐项状态：**本轮五组 renderer 路由源码 crosswalk 已完成（仅审计交付）；这不代表对应产品路由验收完成。Extensions curated-only Agent、跨 computer catalog、Workflows 伴随聊天/实时状态、ChatWindow desktop commands、Settings access/voice/自动更新、Routine 系统 FolderPicker 均为具体依赖阻断；其余列明的 NSH 接线只标“已接线待验收”。U0b 全 renderer 文件清单仍进行中；既往已审 Library、Routine Follow-up/summary、Computers、Network/Usage 等不重复计算。
+**U0b 逐项状态：**本轮五组 renderer 路由源码 crosswalk 已完成（仅审计交付）；这不代表对应产品路由验收完成。跨 computer catalog、Workflows 伴随聊天/实时状态、ChatWindow desktop commands、Settings access/voice/自动更新、Routine 系统 FolderPicker 均为具体依赖阻断；Extensions curated 投影与已安装汇总已静态接线待验收。其余列明的 NSH 接线只标“已接线待验收”。U0b 全 renderer 文件清单仍进行中；既往已审 Library、Routine Follow-up/summary、Computers、Network/Usage 等不重复计算。
 
 ### U0b 增量源码映射：Library 入口
 
@@ -348,6 +349,13 @@
 - **状态/范围**：静态修复待验收；基于现有 `routines` read 与 `cancelFollowUp` mutation contract。官方 `RoutinesView.tsx` 的取消按钮直接调用动作，而 TSX 额外弹确认，并复用 Routine 删除的“删除”确认按钮文案。本节点只移除非官方的二次确认，不改变 payload、Bot 目标、mutation pending/Unknown 门控或列表刷新。
 - **实现**：`RoutinesPage::act` 仅对 `deleteRoutine` 保留破坏性确认；`cancelFollowUp` 按官方直接执行既有 `{botId,id}` mutation，结果仍由 `createMutation` 处理。Routine 删除确认与目标变化复核保持不变。
 - **验证/边界**：静态对照官方 action、冻结 `feature-contract.md`、`schema.rs` 既有 `{botId,id}` contract；`git diff --check` 通过。测试/build/check/fmt/Host/Remote/UI 均未运行，真实取消回执和 UI 未验收，不把直接调用视为运行验收。
+
+### U6h — Extensions 已安装汇总
+
+- **状态/范围**：TSX 模块实现待验收；本轮在 `ExtensionsPage` 增加官方 Marketplace “Connectors & skills”汇总入口，集中显示 Host 当前已安装 Connector 与 Skill；不改 native、Remote 或网络/Host API。
+- **契约/行为**：仅通过冻结 global `connectors`/`skills` reads 取公开 metadata；Connector 登录状态只显示合同提供的 `auth/canSignIn`，登录仍走现有显式 OAuth consumer，Skill 说明仍走现有 `skillDetails` read；删除复用既有 `removeConnector/removeSkill` mutation 和 Unknown/pending 锁。汇总中的删除成功后刷新当前列表及汇总读取，不将安装状态推断为 Bot 已启用或认证成功。
+- **官方依据**：`official-electron/apps/desktop/src/renderer/views/marketplace/MarketplaceView.tsx::InstalledView` 展示已安装 Connector、Skill、Connector 登录入口、Skill 说明与移除操作。
+- **验证/风险**：`nsh test tests/connector-webhook/Capabilities.test.tsx --target macos` 15/15 通过，新增 UI 用例验证 Connector/Skill 汇总能读取并分组；`nsh build --out .nsh/out-u6h` 成功（Rust 4 crates、App bundle）；`nsh check` 退出 1，诊断分布于既有 `store.ts`、BotEditor/advisor、chat receipt、Usage、Workflow、fixture 与 official-electron TS 配置，本次 `ExtensionsPage` 与专项测试文件无诊断。没有运行 Host/Remote；真实 Host 读数与视觉仍待验收。
 
 ### U8b — Usage 读数列表遵循 Host 服务顺序
 
@@ -537,6 +545,7 @@
 | U6e Routine 列表持续更新 | **实现与接口静态对齐；运行待验收** | 按原版读取完成后间隔3秒刷新，页面/目标/在线生命周期清理；新增1项回归源码执行0，无 native 修改 |
 | U6f Routine 原排程保留 | **静态接线待验收** | 官方只允许 keep/cron/webhook；interval/once 保持 Bot 原触发器，不展示伪编辑项；新增1项回归源码执行0，无 native 修改 |
 | U6g Routine Follow-up 取消 | 静态修复待验收 | 对齐官方直接取消，不再额外确认；保留现有 `{botId,id}` mutation 与结果门控，删除 Routine 仍需确认；未运行验证 |
+| U6h Extensions 已安装汇总 | TSX 实现待验收 | 汇总 `connectors`/`skills` 当前公开只读项，并复用已有登录、Skill 说明与移除 contract；定向页面套件 15/15 通过，包含汇总视图 UI 用例；bundle 构建成功；check 因既有跨模块类型错误失败 |
 | U0b Routines 列表状态摘要 | 静态对照完成；U6b 已静态接线 | 已集成 schema 保留 runs，官方摘要优先级/字段已核；纠正此前仅根据文档表格判定 native 缺口。编辑器其余行为待审；未运行验证 |
 | U6b Routine 运行摘要 | 已静态接线待验收 | 卡片消费当前 runs；active → 排程错误 → 最近失败/中断 → 排程描述，保留 Host 顺序。没有轮询频率变更、协议扩展或测试/Host/UI 运行 |
 | U0b Library 路由映射 | 静态对照完成；Artifact HTML 保存静态接线 | 官方 DetailsPanel pane 对应正式注入的 TSX `LibraryPage` 主路由/产物卡入口；读取/rename/Artifact 保存已接线。Bot FileRow 保存与 Open in browser 仍受各自契约阻断；真实 Host、picker、文件系统及 UI 未验收 |
@@ -576,9 +585,9 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 
 1. U0a 已收束当前状态冲突；U0b 仍按官方 renderer 文件与现有路由逐步交叉核验，已完成的 Threads/Memory/Network/Usage/Routine Follow-up/Computers 映射不得重复；全量 inventory 未审部分保留原状态。U2a 源码入口已接线，需在合法验证条件改变后验收。
 2. U4a.3 审入已推送，U4a.4 静态接线交付；U4a.5 等精确 Session 元数据契约，当前不扩 native；不声称 name-event、真实分组/排序或完整 parity 已验收。
-3. U8a Usage 显示差异、U6a Routine Follow-up 时间文案、U6b 列表运行摘要与 U6c Routine `mod+s` 已静态接线。U0b 五组源码 crosswalk 完成，Settings Support HTTPS 链接现已静态接线；Extensions curated-only 仍因 native projection 白名单缺字段而阻断。继续从其余未审 renderer 或已接线能力中选可独立实现项，不重复已审范围；desktop commands、updater 自动偏好、OS FolderPicker 与跨电脑扩展仍须精确 capability/授权后再决定。运行验收仍需合法解除门禁。
+3. U8a Usage 显示差异、U6a Routine Follow-up 时间文案、U6b 列表运行摘要与 U6c Routine `mod+s` 已静态接线；U5.1 已接 curated projection。U0b 五组源码 crosswalk 完成，Settings Support HTTPS 链接现已静态接线；U6h 补齐 Extensions 已安装汇总。继续从其余未审 renderer 或有合同支持的实质差异中推进；desktop commands、updater 自动偏好、OS FolderPicker 与跨电脑扩展仍须精确 capability/授权后再决定。运行验收仍需按目标评估门禁。
 4. 仅在协调者提供新且非等价的验收条件后，逐阶段重评 U1…U11 的运行验证；不是本计划的默认立即动作。
-5. U6d 已修复有源码证据的初载失败恢复阻断，U6c 保存门控同时收敛；不重复该节点或扩写路由映射。U6 文件夹选择、U4a.5 实时电脑名、Extensions curated-only 以及 Remote 仍各守现有依赖边界；下一独立产品阶段须有现成契约和实际差异依据。
+5. U6d 已修复有源码证据的初载失败恢复阻断，U6c 保存门控同时收敛；不重复该节点或扩写路由映射。U6 文件夹选择、U4a.5 实时电脑名与 Remote 仍各守现有依赖边界；下一独立产品阶段须有现成契约和实际差异依据。
 6. U6e 补入既有契约可支持的 Routine 列表持续读取；静态接线与真实计时/Host 验收分开。上述已明确的系统/native 依赖不因本次刷新实现解除，不重启已停止的 Picker/Remote 搜索或重复检查 curated 白名单。
 7. U6f 收敛 Routine editor 到原版支持的 Schedule/Webhook/Set by bot；Bot 创建的 interval/once/multi-trigger 仅按 Host 原触发器保留，列表轮询实现已按源码和现有 `routines` read 接口闭合。新增测试仍是未执行源码，后续优先只推进与这些节点无关且现成接口可支持的产品差异。
 8. U6e/U6f 实现阶段均已静态闭合，运行验收等待熔断条件改变；本轮筛查未发现聊天/Settings/Workflows 中可安全用现有接口复现官方行为的下一项，不再围绕 Routine 做微改。执行下列 owner handoff 后再选新功能，不能把这些依赖当作已完成。

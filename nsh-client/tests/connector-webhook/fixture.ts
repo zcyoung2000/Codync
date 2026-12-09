@@ -51,7 +51,7 @@ export class CapabilityFixture implements NativeSession {
   async read(method: string, body: JsonObject): Promise<JsonObject> {
     this.reads.push(method);
     const scoped = method === "routines";
-    const result: JsonObject = { ok: true, sessionId: "capability-fixture", requestId: String(++this.sequence), generation: this.generation, method, request: body, botId: scoped ? this.selectedBot : null, context: readContext(object(this.poll().snapshot), scoped), value: method === "hello" ? { version: "fixture", backends: [] } : method === "connectors" ? { items: this.connectors } : method === "routines" ? { routines: this.routines, runs: [], followUps: [] } : {} };
+    const result: JsonObject = { ok: true, sessionId: "capability-fixture", requestId: String(++this.sequence), generation: this.generation, method, request: body, botId: scoped ? this.selectedBot : null, context: readContext(object(this.poll().snapshot), scoped), value: method === "hello" ? { version: "fixture", backends: [] } : method === "connectors" ? { items: this.connectors } : method === "skills" ? { items: [{ id: "skill-one", name: "Release notes", description: "Summarize releases", source: "fixture" }] } : method === "routines" ? { routines: this.routines, runs: [], followUps: [] } : {} };
     this.onRead?.();
     return JSON.parse(JSON.stringify(result));
   }

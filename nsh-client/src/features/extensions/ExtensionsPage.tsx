@@ -18,9 +18,12 @@ import { hasCuratedAgent } from "../bots/capabilities";
 export function ExtensionsPage(props: { client: FeatureClient }) {
   const tab = signal("agents");
   const query = signal("");
+  const installedView = signal(false);
   const hello = createRead(props.client, "hello", () => ({}));
   const installed = createRead(props.client, "connectors", () => tab() === "connectors" ? {} : null);
   const skills = createRead(props.client, "skills", () => tab() === "skills" ? {} : null);
+  const installedConnectors = createRead(props.client, "connectors", () => installedView() ? {} : null);
+  const installedSkills = createRead(props.client, "skills", () => installedView() ? {} : null);
   const logins = createRead(props.client, "credentialLogins", () => tab() === "logins" ? {} : null);
   const catalog = signal<JsonObject[]>([]);
   const next = signal<string | null>(null);
@@ -36,7 +39,7 @@ export function ExtensionsPage(props: { client: FeatureClient }) {
   const details = signal("");
   const sourceEditor = signal<JsonObject | null>(null);
   const signIn = signal<JsonObject | null>(null);
-  const mutation = createMutation(props.client, async () => { await Promise.all([installed.refresh(), skills.refresh(), logins.refresh()]); });
+  const mutation = createMutation(props.client, async () => { await Promise.all([installed.refresh(), skills.refresh(), installedConnectors.refresh(), installedSkills.refresh(), logins.refresh()]); });
   const connectorRevision = signal(0);
   const connectorInstaller = new ConnectorInstaller(props.client, () => connectorRevision.update(value => value + 1));
   const sourceActions = new ExtensionActions(props.client, () => connectorRevision.update(value => value + 1));
@@ -91,7 +94,7 @@ export function ExtensionsPage(props: { client: FeatureClient }) {
     } catch (failure) { if (alive && selected() === item) details.set(String(failure)); }
   };
   return <View class="flex-1 min-w-0">
-    <View desktop={{ windowDrag: true }} class="h-14 flex-row items-center gap-3 border-b border-border px-5"><Text role="header" class="flex-1 text-base font-semibold text-foreground">Extensions</Text><If when={tab() === "connectors"}><Button label="添加 Connector…" disabled={blocked()} onPress={() => begin("connector")} /><Button label="导入配置…" disabled={blocked()} onPress={() => begin("import")} /></If><If when={tab() === "skills"}><Button label="创建 Skill…" disabled={blocked()} onPress={() => begin("skill")} /></If></View>
+    <View desktop={{ windowDrag: true }} class="h-14 flex-row items-center gap-3 border-b border-border px-5"><Text role="header" class="flex-1 text-base font-semibold text-foreground">Extensions</Text><Button label="已安装" variant="ghost" onPress={() => installedView.set(true)} /><If when={tab() === "connectors"}><Button label="添加 Connector…" disabled={blocked()} onPress={() => begin("connector")} /><Button label="导入配置…" disabled={blocked()} onPress={() => begin("import")} /></If><If when={tab() === "skills"}><Button label="创建 Skill…" disabled={blocked()} onPress={() => begin("skill")} /></If></View>
     <Tabs label="扩展类型" value={tab()} onChange={chooseTab} items={[{ id: "agents", title: "Agents" }, { id: "logins", title: "Logins" }, { id: "connectors", title: "Connectors" }, { id: "skills", title: "Skills" }]} />
     <View class="flex-row items-end gap-3 px-5 py-3"><View class="flex-1"><Field label="搜索扩展" value={query()} onChange={query.set} onSubmit={() => void load()} /></View><If when={tab() === "connectors" || tab() === "skills"}><Button label={loading() ? "正在搜索…" : "搜索目录"} disabled={loading() || !props.client.online()} onPress={() => void load()} /></If></View>
     <If when={tab() === "connectors"}><View class="flex-row items-center gap-3 px-5 pb-3"><Text class="flex-1 text-xs text-muted-foreground">配置只提交到当前 Host；安装不等于连接或登录成功。</Text><Button label="刷新已安装" disabled={!props.client.online() || installed.loading()} onPress={() => void installed.refresh()} /></View></If>
@@ -132,5 +135,30 @@ export function ExtensionsPage(props: { client: FeatureClient }) {
       </Scroll>
     </Dialog>
     <Dialog title={string(selected().name, "扩展说明")} open={sheet() === "details" || sheet() === "agent"} onOpenChange={open => { if (!open) sheet.set(null); }} footer={<Button label="完成" onPress={() => sheet.set(null)} />}><Scroll class="max-h-[520px]"><Markdown text={details() || "正在读取…"} /><If when={sheet() === "agent"}><Text class="pt-3 text-sm text-muted-foreground">交互式安装与登录终端尚未接入。</Text></If></Scroll></Dialog>
+    <Dialog title="已安装的 Connectors 与 Skills" open={installedView()} onOpenChange={open => installedView.set(open)} footer={<Button label="完成" onPress={() => installedView.set(false)} />}>
+      <Scroll class="max-h-[520px]" contentClass="gap-4">
+        <If when={installedConnectors.error() || installedSkills.error()}><Text role="alert" class="text-sm text-destructive">{installedConnectors.error() || installedSkills.error()}</Text></If>
+        <If when={installedConnectors.loading() || installedSkills.loading()}><Text role="summary" class="text-sm text-muted-foreground">正在读取已安装扩展…</Text></If>
+        <If when={!installedConnectors.loading() && !installedSkills.loading() && !array(object(installedConnectors.value()).items).length && !array(object(installedSkills.value()).items).length}>
+          <Empty title="尚未安装 Connector 或 Skill" description="已安装的扩展会显示在这里。" />
+        </If>
+        <If when={array(object(installedConnectors.value()).items).length}>
+          <View class="gap-2"><Text class="text-sm font-medium text-foreground">Connectors</Text>
+            <Each of={array(object(installedConnectors.value()).items).map(object)}>{item => <Card title={string(item().name)}>
+              <Text class="text-xs text-muted-foreground">{item().auth === "signedIn" ? "Host 当前投影：已登录" : item().auth === "signedOut" ? "Host 当前投影：尚未登录" : string(item().description, "登录状态未提供")}</Text>
+              <View class="flex-row gap-2"><If when={item().auth === "signedOut" || item().canSignIn === true}><Button label="登录…" disabled={blocked() || !props.client.connectorOauth} onPress={() => { signIn.set(item()); installedView.set(false); }} /></If><Button label="移除…" variant="ghost" disabled={blocked()} onPress={() => void remove("removeConnector", item())} /></View>
+            </Card>}</Each>
+          </View>
+        </If>
+        <If when={array(object(installedSkills.value()).items).length}>
+          <View class="gap-2"><Text class="text-sm font-medium text-foreground">Skills</Text>
+            <Each of={array(object(installedSkills.value()).items).map(object)}>{item => <Card title={string(item().name)}>
+              <Text class="text-xs text-muted-foreground">{string(item().description)}</Text>
+              <View class="flex-row gap-2"><Button label="查看说明" onPress={() => { void inspect(item()); installedView.set(false); }} /><Button label="移除…" variant="ghost" disabled={blocked()} onPress={() => void remove("removeSkill", item())} /></View>
+            </Card>}</Each>
+          </View>
+        </If>
+      </Scroll>
+    </Dialog>
   </View>;
 }
