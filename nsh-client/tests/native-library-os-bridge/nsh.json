@@ -1,0 +1,15 @@
+{
+  "name": "Codync Library OS Fixture",
+  "id": "dev.codync.nsh.library-os-fixture",
+  "version": "0.1.0",
+  "nsh": "=0.8.0",
+  "entry": "App.tsx",
+  "capabilities": {
+    "application": true,
+    "picker": true,
+    "windows": { "kinds": ["normal"], "max": 1 }
+  },
+  "dependencies": {
+    "codync-native": { "path": "../../ext/codync-native" }
+  }
+}

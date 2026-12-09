@@ -1,0 +1,16 @@
+{
+  "marker": "CODYNC-OS-FIXTURE-v1",
+  "botId": "os-fixture-bot",
+  "otherBotId": "os-fixture-other",
+  "artifactId": "6c123a40-d907-4bd9-ae65-6ad5c835085a",
+  "fileId": "db9308ca-976c-480c-923b-c1847b041ff6",
+  "emptyId": "fe4797ea-b0d5-4874-9730-1056c6c1b02b",
+  "entryId": "os-fixture-file-entry",
+  "emptyEntryId": "os-fixture-empty-entry",
+  "html": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'\"><title>CODYNC-OS-FIXTURE-v1</title></head><body><h1>CODYNC-OS-FIXTURE-v1</h1><p>Verified local artifact. No scripts, links, forms or external resources.</p></body></html>\n",
+  "fileLine": "CODYNC-OS-FIXTURE-v1 deterministic Bot file.\n",
+  "fileRepeats": 10000,
+  "fileName": "fixture-bot-file.txt",
+  "emptyName": "fixture-empty.txt",
+  "timestamp": 1700000000000
+}
