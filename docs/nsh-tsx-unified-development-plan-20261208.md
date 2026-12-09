@@ -4,6 +4,7 @@
 官方行为基线：`official-electron/`，desktop `2.56.0`，commit `4e24cd9faf3fdf8fffb6799e88dbc61d128b535b`。
 客户端框架基线：仓库锁定的 NSH `0.8.0`。
 续作核对起点（2026-12-09）：`codync/nsh-tsx`，当时 HEAD 与 `origin/codync/nsh-tsx` 均为 `40ca293bfa1ec3dfeb59f77acd698e6ec06166bd`（`feat(usage): add native drag ordering`）；之后实际推进提交见执行记录。工作树只保留未跟踪的 `docs/nsh-tsx-remote/` 交付审计材料，不读取或改动该目录。
+当前续作核对点（2026-12-09）：HEAD 与 upstream 为 `142141624617b11927f9d0085e94b5f532da1d12`；仅有未跟踪 `docs/nsh-tsx-remote/`，保持不读取、不暂存、不修改。前述 `40ca293` 保留为历史起点，不再代表当前基线。
 
 本文件是当前实施的统一调度与状态索引，不替代官方逐文件索引、功能 ID 矩阵、阶段证据和 frozen native contract。旧文档如有进度冲突，先以当前集成分支源码/提交、对应冻结交付物及原始验证日志核实，再更新状态；不得从 checkbox、页面存在或静态 patch 推导完成率。本计划不估算百分比或工期。
 
@@ -605,5 +606,19 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 | Library 系统保存/Open-in-browser 导出（官方 `ArtifactParts`/`LibraryView`） | `readArtifact/readUpload` 只读内容，不是系统保存/浏览器导出成功凭据 | **NSH platform/OS owner** 提供真实 save destination 与完成/取消/error seam；需要外部打开时提供受控 browser/openUrl 生命周期；之后 **TSX owner** 只在 adapter 成功后标记保存成功，并维持 HTML 安全边界 |
 
 **执行约束与退出门槛：**每个接口交付需含准确 schema/缺省/错误/副作用/生命周期、适用 parent 与 owner 隔离路径；有原生字段时还需预算、截断和身份规则。TSX 以单独阶段适配并静态 diff-check 后 commit/push。测试、build、check、fmt、Host、Remote、UI 仍受既有熔断/禁用约束；只有新的非等价验证授权或目标本身获得合法条件变化，才逐项重新评估。未满足门槛的项留在阻断状态，不以源码静态接线替代产品验收。
+
+### 待排序审批候选 — Bot capability read-only projection
+
+- **状态**：仅收到 e5 owner 的只读候选，尚未纳入已批准实施队列；不代表统一计划批准、native 实施授权或验证授权。本轮仅登记依赖与请求用户决定，不实现、不 cherry-pick、不测试。
+- **候选父基线/路径**：候选 parent `61c54266288e627c21ce5dddf406864b3cf25773`，父提交 `3fb761ae9193e84c7655ababad3c3cfed531a4d0`；建议隔离分支 `codync/native-bot-capabilities-u5-20261209`，隔离 worktree `/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/e5edd147-6819-4388-bfcd-748106e69d6c/.nsh/worktrees/native-bot-capabilities-u5-20261209` 当前不存在。Git 只读核对显示该 parent 不是当前集成 HEAD `142141624617b11927f9d0085e94b5f532da1d12` 的祖先；实施审批不等于批准将整分支合入，任何集成须另审精确路径差异及提交顺序。不得重放非祖先 queue commit `366a220851f2cc6c317ef931f9226b596f569709`；其与当前已集成路径的关系须按集成树实际内容审计，不以相似功能替代 ancestry 证明。
+- **候选范围**：只读审查/投影 `nshm/src/bridge/features/schema.rs` 的精确 allowlist hunk；新增 `nsh-client/ext/codync-native/bot-capabilities-projection-contract.md`；`nsh-client/ext/codync-native/feature-contract.md` 只加最小索引。禁止改命令、Runtime、Snapshot 生命周期、TSX、`BOT_FIELDS` 写白名单或其它 native 文件。官方源码行号/完整来源须在开工前从 e5 原始交接逐条复核，本计划不补猜行号。
+- **字段与缺省**：
+  - `hello.backends[].curated` 仅保留 Host 明确给出的 boolean；字段缺失不得满足 curated-only 资格。TSX 后续仍需使用官方 `available || installed === true || curated === true`，并保留旧/partial 快照语义。
+  - `poll.snapshot.bots[].config.gitRepo` 仅接受 Host 明确 boolean，绝不从 cwd/path 推断。线程 worktree 控件资格须同时满足官方完整门槛：无 `hello.projects` 能力、`gitRepo === true`、非 `managedWorkspace` 且 `threadWorktrees !== null`；截断/缺失值不能解锁。
+  - `config.fastModeSupport` 保留 `unknown | offered | unsupported | refused` 原状态，`fastModeIssue` 为 `string | null`；缺失不能被 TSX 解释为 unsupported。Fast mode 目录资格来自 `read('agentModels', …).value.fastMode` 显式 true，不在 `hello.agentModels` 伪造。
+  - 只读 `config.compaction`/`compactionTokens` 时保留 Host 实际值；token 窗口必须是有界完整 `{min,max,step,presets}` 整数对象且 presets 有序，异常或超预算时整对象省略，不造默认数值。现有写入 schema 接受的值需与只读投影分开：`nearLimit` 当前被写校验拒绝，`BOT_FIELDS` 是写白名单；本候选绝不新增 `BOT_FIELDS`，nearLimit 写入必须另经 schema 变更审批。
+- **预算/截断**：沿用每 Bot 16 KiB、最多 200 Bots、poll 2 MiB 和现有 `truncated` 标记；任何候选字段增加都不得将 partial 数据表述为完整。Computer `hello.name ?? computer.name` 与 name-event 是独立 Session 元数据依赖，不纳入本次 Bot capability seam。
+- **依赖顺序与 DoD**：先确认统一计划批准此节点及精确 native parent、owner 隔离 worktree/branch、文件/hunk 范围；native owner 再提供冻结 contract 与内容 hash；集成者基于实际 ancestry/路径差异审入，不 cherry-pick 整分支或 queue 历史；之后 TSX 分阶段接线 curated 过滤、worktree 门控、Fast mode 状态/拒绝提示和 compaction 输入。每一项单独静态审查与提交；运行验证仍由既有门禁清单逐批授权。name-event、nearLimit 写入、Host/Remote/UI 和完整 app 验收均不由本节点覆盖。
+- **待用户决定**：是否授权 native owner 仅在上述独立隔离树、候选 parent 与三路径范围内实施 read-only projection。若批准，仅授予源码/契约实现及静态审查，不包括测试/build/check/fmt/Host/Remote/UI、`BOT_FIELDS` 写入扩展、当前分支 cherry-pick/merge 或 TSX 接线；这些后续阶段仍需分别按计划审定。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。
