@@ -376,6 +376,13 @@
 - **契约/接线**：冻结 `skillDetails` read 接受且只接受 id/source 二选一；本入口仅使用 `skills.items[].id`，不传路径或 source。`features/schema.rs` 已提供 name/description 和 markdown。复用 `createRead` 的请求代次、离线清空及卸载保护，关闭详情时清空读取目标；错误单独显示并可显式重读，空字符串显示“没有指令”。正文使用既有 Markdown 组件与 HTTP(S) 链接门控，查看操作不调用 mutation、不修改 Bot 草稿。
 - **验证/门槛**：已静态核官方调用链、冻结字段、NSH 0.8 Dialog 文档及既有 Markdown/createRead；只运行 Git diff-check，不新增或运行测试，不运行 build/check/fmt/Host/Remote/UI。真实 Host 内容、弹层焦点/关闭、迟到响应与 Markdown 外观仍待合法运行验收，源码接线不构成产品验收。
 
+### U2f — Bot 网络可见性设置
+
+- **状态/范围**：静态接线待验收；基线 `d1b53f72a99bec06c6f1ffd5aa89afd82285c022`。补齐官方 Bot 编辑器的网络可见性与云端助手联系两个开关，不扩 Network 管理或启用 Remote。
+- **官方依据**：`renderer/views/bots/NetworkSwitches.tsx` 要求 Bot draft 字段受支持且 `network.joined` / `network.assistants` 为真，分别编辑 `offeredToNetwork` / `reachableByAssistants`；`shared/models.ts::draftOf` 将不支持的 null 转 undefined。TSX 原始投影以严格 boolean 区分支持与 null/缺省，不用 `assistantsAvailable` 代替 `assistants`，不根据网络条数推断 joined。
+- **现有契约与接线**：`networkView({})` 已冻结为全局读取（上游可能异步刷新 peer directory，但不创建/加入/离开网络），保留 joined/assistants；两个 Bot 字段已在 config 投影及 createBot/updateBot 白名单。只在非群聊且草稿含受支持字段时读取；显示条件来自返回字段，刷新/读取失败及 mutation blocked 时禁用开关。操作仅改草稿并使模板预览失效，保存仍沿既有身份核对与 terminal/Unknown 门控。缺省字段不补值、不自动打开权限。
+- **验证/剩余**：已静态核官方 NetworkSwitches、NetworkView 类型、字段归一和 schema，核 NSH 0.8 Switch 文档；只执行 Git diff-check，不新增或运行测试，build/check/fmt/Host/Remote/UI 均不运行。当前使用读取快照和显式刷新，未声称原版 network event 实时更新已接通；真实保存、外部可见性与 UI 待合法验收。未修改原生层、Remote 材料或18条保留路径。
+
 ### 节点状态
 
 | 子节点 | 状态与实际产出 | 证据 / 下一动作 |
@@ -406,6 +413,7 @@
 | U2c 自定义 Agent 入口 | 静态接线待验收 | 固定提供 custom 选项并直接显示 ACP command 输入，沿既有创建/保存契约；2项模型用例源码未运行，不代表 Host 能执行该命令 |
 | U2d Bot 权限/模式选择 | 静态接线待验收 | 依据已有 agentModels.modes 生成统一选项，保留未知 mode，选择询问/自动批准明确清空 mode；3项模型用例源码未运行，真实权限行为未验收 |
 | U2e Bot Skill 指令详情 | 静态接线待验收 | 按已安装 Skill id 读取名称/说明/正文；加载、空正文、离线与错误分离，不修改启用项或草稿；无新原生契约，无运行/视觉验收 |
+| U2f Bot 网络可见性 | 静态接线待验收 | 受支持的 Bot boolean 字段与 networkView.joined/assistants 双重门控；只改草稿，保存沿原契约；事件实时更新和真实可见性未验收 |
 | U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
 | U4a 分组投影与 TSX 接线 | U4a.3/4 已推送；静态接线待验收 | native `f488f167a5bdacbba05df39e2b8409e8385907cc`；TSX `8ac4ab4ad7d0adbd9ac25f6f285f42fdce24a114`。新增7项 TSX、3项 native 用例源码未运行；U4a.5 name-event/computer.name fallback 仍阻断 |
 | U2a Bot 用量保护设置 | 已接线待验收；入口提交 `ecd5c96` 已推送 | `BotEditor.tsx` 对已保存且当前投影 `slowNearLimit` 为 boolean 的 Bot 显示原版开关与说明；静态续审将能力门控绑定 `client.botConfig()` 的当前相同 ID，不使用打开编辑器时的旧快照。复用 draft 与既有 `updateBot` 提交，未新增 native 协议。类型/构建/Host/UI/截图和既有测试均未运行；真实保存行为待合法验收 |

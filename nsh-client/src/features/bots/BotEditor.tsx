@@ -1,4 +1,4 @@
-import { cleanup, effect, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, Scroll, signal, Text, View } from "nsh";
 import { array, object, string, type FeatureClient, type Json, type JsonObject } from "../contracts";
 import { createMutation, createRead } from "../requests";
 import { Button } from "../../ui/Button";
@@ -27,6 +27,9 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     return id ? { id } : null;
   });
   const models = createRead(props.client, "agentModels", () => draft().backend ? { backend: draft().backend ?? null, loginProfile: draft().loginProfile ?? null } : null);
+  const hasNetworkSettings = computed(() => !(props.group || props.bot?.kind === "group")
+    && (typeof draft().offeredToNetwork === "boolean" || typeof draft().reachableByAssistants === "boolean"));
+  const network = createRead(props.client, "networkView", () => hasNetworkSettings() ? {} : null);
   const mutation = createMutation(props.client);
   const notice = signal("");
   const advanced = signal(false);
@@ -122,6 +125,18 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
         </View>}</Each></Card>
         <Switch label="电脑操作权限" checked={draft().computer === true} onChange={value => change("computer", value)} />
         <If when={typeof draft().manageTeam === "boolean"}><Switch label="管理 Bot 团队" checked={draft().manageTeam === true} onChange={value => change("manageTeam", value)} /></If>
+        <If when={hasNetworkSettings()}><Card title="网络可见性">
+          <Button label={network.loading() ? "正在读取网络…" : "刷新网络状态"} disabled={network.loading() || !props.client.online()} onPress={() => void network.refresh()} />
+          <If when={network.error()}><Text role="alert" class="text-sm text-destructive">{network.error()}</Text></If>
+          <If when={typeof draft().offeredToNetwork === "boolean" && object(network.value()).joined === true}>
+            <Switch label="对网络中的 Bot 可见" checked={draft().offeredToNetwork === true} disabled={mutation.blocked() || network.loading() || !!network.error()} onChange={value => change("offeredToNetwork", value)} />
+            <Text class="text-xs text-muted-foreground">你其他电脑上的 Bot 可以看到此 Bot 并给它发消息。</Text>
+          </If>
+          <If when={typeof draft().reachableByAssistants === "boolean" && object(network.value()).assistants === true}>
+            <Switch label="允许云端助手联系" checked={draft().reachableByAssistants === true} disabled={mutation.blocked() || network.loading() || !!network.error()} onChange={value => change("reachableByAssistants", value)} />
+            <Text class="text-xs text-muted-foreground">你 Codync 账户中的 ChatGPT 或 Claude 可以看到此 Bot 并给它发消息。</Text>
+          </If>
+        </Card></If>
         <Switch label="通知" checked={draft().notify !== false} onChange={value => change("notify", value)} />
         <Field label="侧栏分组" value={string(draft().section)} onChange={value => change("section", value || null)} />
         <Button label="高级配置" variant="ghost" onPress={() => advanced.update(value => !value)} />
