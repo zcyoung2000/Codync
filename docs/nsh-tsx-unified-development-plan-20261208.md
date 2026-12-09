@@ -453,6 +453,7 @@
 
 ### U2p — Bot 头像色形配置
 
+- **静态续审**：主实现 `0dd3e666ceafbfe7dbfcc3a185fd52ba6801dd6e` 已推送；续审将 Select 值明确归一到 string/null，避免重复 signal getter 无法收窄 Json 类型；只对非群聊显示，回调重新核对当前 Bot 身份和 pending/Unknown/offline 门控，同值不改草稿。无运行验证。
 - **状态/范围**：静态接线待验收；parent `9af2530e99b9df28ec0f399aa7c0076ddd1b1f9e`。补 Bot 创建/设置中的头像色形选择，不触及自定义图片上传或系统文件操作。
 - **官方依据**：`renderer/views/bots/parts.tsx::AvatarPicker` 以 `theme.ts::AVATAR_COLORS/AVATAR_SHAPES` 提供11个固定颜色及8个形状；`drafts.ts::newDraft` 分别随机选择初始颜色与形状。值沿 avatarColor/avatarShape 保存。
 - **已有契约与接线**：字段已在 `BOT_FIELDS/public_config/config_field`、createBot/updateBot 白名单中，合法类型是有界字符串；新建草稿在组件初始化时独立随机选择官方值，编辑使用精确投影值，未知旧值保留且不在用户操作前归一。Select 只写用户选中的白名单值，复用原 mutation/Unknown 与模板失效行为。

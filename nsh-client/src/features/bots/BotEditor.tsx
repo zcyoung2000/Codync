@@ -90,6 +90,11 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     templatePreview.set(null);
   };
   const group = () => props.group || props.bot?.kind === "group";
+  const changeAvatar = (field: "avatarShape" | "avatarColor", value: string | null) => {
+    if (group() || mutation.blocked() || capturedId && props.client.botConfig().id !== capturedId || !value) return;
+    const allowed = field === "avatarShape" ? BOT_AVATAR_SHAPES.includes(value) : BOT_AVATAR_COLORS.some(color => color.value === value);
+    if (allowed && draft()[field] !== value) change(field, value);
+  };
   const savedSlowNearLimit = () => {
     const current = props.client.botConfig();
     return capturedId && current.id === capturedId && typeof current.slowNearLimit === "boolean" ? current.slowNearLimit : null;
@@ -170,14 +175,14 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     <Scroll class="max-h-[580px]" contentClass="gap-4">
       <Field label="名称" value={string(draft().name)} onChange={value => change("name", value)} onSubmit={() => void submit()} />
       <Field label="说明" value={string(draft().description)} onChange={value => change("description", value)} multiline />
-      <Card title="Bot 外观">
-        <Select label="头像形状" value={typeof draft().avatarShape === "string" ? draft().avatarShape : null}
+      <If when={!group()}><Card title="Bot 外观">
+        <Select label="头像形状" value={string(draft().avatarShape) || null} disabled={mutation.blocked()}
           items={BOT_AVATAR_SHAPES.map(shape => ({ value: shape, title: shape }))}
-          onChange={value => { if (value && BOT_AVATAR_SHAPES.includes(value)) change("avatarShape", value); }} />
-        <Select label="头像颜色" value={typeof draft().avatarColor === "string" ? draft().avatarColor : null}
+          onChange={value => changeAvatar("avatarShape", value)} />
+        <Select label="头像颜色" value={string(draft().avatarColor) || null} disabled={mutation.blocked()}
           items={BOT_AVATAR_COLORS.map(color => ({ value: color.value, title: color.title }))}
-          onChange={value => { if (value && BOT_AVATAR_COLORS.some(color => color.value === value)) change("avatarColor", value); }} />
-      </Card>
+          onChange={value => changeAvatar("avatarColor", value)} />
+      </Card></If>
       <If when={group()}>
         <Card title="群聊成员"><Each of={props.bots.filter(bot => bot.kind !== "group" && bot.plain !== true)}>{bot => <Checkbox label={string(bot().name)} checked={members().includes(string(bot().id))} onChange={checked => members.update(current => checked ? [...current, string(bot().id)] : current.filter(id => id !== bot().id))} />}</Each></Card>
       </If>
