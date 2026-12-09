@@ -18,7 +18,7 @@ import { advisorLoginChoices, withAdvisor, withAdvisorLogin, withAdvisorModel } 
 import { botCompaction } from "./compaction";
 import { botProjects, withDefaultBotProject, withoutBotProject } from "./projects";
 import { BOT_AVATAR_COLORS, BOT_AVATAR_SHAPES, newBotAvatar } from "./avatar";
-import { botSupportsTeamManagement } from "./capabilities";
+import { botSupportsTeamManagement, fastModeRefusal, fastModeVisible, fitCompactionSize, parseCompactionSize } from "./capabilities";
 
 const editableFields = ["name", "description", "backend", "command", "loginProfile", "cwd", "permission", "mode", "model", "modelOptions", "fastMode", "fallbacks", "selfFallbacks", "threadAgent", "threadFallbacks", "pinned", "section", "hidden", "notify", "connectors", "skills", "computer", "manageTeam", "offeredToNetwork", "reachableByAssistants", "sharedMemory", "harnessMemory", "compaction", "maxThreads", "threadWorktrees", "slowNearLimit", "projects", "worktreeMode", "sharedFolders", "avatarColor", "avatarShape"];
 
@@ -47,6 +47,7 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
   const mutation = createMutation(props.client);
   const notice = signal("");
   const customModelInput = signal("");
+  const customCompactionInput = signal("");
   const advisorCustomModelInput = signal("");
   const advisorModelIdentity = () => JSON.stringify([object(draft().threadAgent).backend ?? null, object(draft().threadAgent).loginProfile ?? null]);
   const advisorCustomModelInputIdentity = signal(advisorModelIdentity());
@@ -118,12 +119,21 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     return !!capturedId && current.id === capturedId && Object.prototype.hasOwnProperty.call(current, "maxThreads")
       && (current.maxThreads === null || typeof current.maxThreads === "number");
   };
+  const savedBot = () => {
+    const current = props.client.botConfig();
+    return capturedId && current.id === capturedId ? current : {};
+  };
+  const supportsThreadWorktrees = () => {
+    const current = savedBot();
+    return !hello.loading() && !hello.error() && object(hello.value()).projects !== true
+      && current.gitRepo === true && current.managedWorkspace !== true && typeof current.threadWorktrees === "boolean";
+  };
   const supportsFallbacks = () => {
     const current = props.client.botConfig();
     return !!capturedId && current.id === capturedId && typeof current.selfFallbacks === "boolean";
   };
   const compaction = () => {
-    const current = props.client.botConfig();
+    const current = savedBot();
     return capturedId && current.id === capturedId ? botCompaction(current, draft()) : null;
   };
   const supportsProjects = () => {
@@ -183,6 +193,7 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     if (capturedId && props.client.botConfig().id !== capturedId) { notice.set("当前 Bot 已变化，草稿保留，本次未保存。"); return; }
     const payload: JsonObject = {};
     for (const field of editableFields) if (draft()[field] !== undefined) payload[field] = draft()[field];
+    if (payload.compaction === "nearLimit") delete payload.compaction;
     if (capturedId) payload.id = capturedId;
     if (group()) { payload.kind = "group"; payload.members = members(); }
     if (payload.backend !== "custom") payload.command = null;
@@ -241,8 +252,8 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
         </Card></If>
         <Select label="权限" value={approvals().selected.id} items={approvals().choices.map(choice => ({ value: choice.id, title: choice.label }))} onChange={chooseApproval} />
         <Text class="text-xs text-muted-foreground">{[approvals().selected.note, approvals().selected.detail].filter(Boolean).join(" ")}</Text>
-        <Switch label="Fast mode" checked={draft().fastMode === true} onChange={value => change("fastMode", value)} />
-        <If when={draft().fastModeIssue}><Text class="text-xs text-muted-foreground">{string(draft().fastModeIssue)}</Text></If>
+        <If when={fastModeVisible(savedBot(), draft(), object(models.value()))}><Switch label="Fast mode" checked={draft().fastMode === true} disabled={mutation.blocked()} onChange={value => change("fastMode", value)} /></If>
+        <If when={fastModeRefusal(savedBot(), draft())}><Text class="text-xs text-muted-foreground">{fastModeRefusal(savedBot(), draft())}</Text></If>
         <If when={supportsMaxThreads()}>
           <Select label="并行线程" value={draft().maxThreads === null ? "unlimited" : String(draft().maxThreads ?? 1)} items={[1, 2, 3, 4, 5, 6].map(value => ({ value: String(value), title: String(value) })).concat([{ value: "unlimited", title: "不限制" }])} onChange={value => change("maxThreads", value === "unlimited" ? null : Number(value))} />
         </If>
@@ -250,6 +261,9 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
           <Switch label="接近用量上限时放慢" checked={(draft().slowNearLimit ?? savedSlowNearLimit()) === true} onChange={value => change("slowNearLimit", value)} />
           <Text class="text-xs text-muted-foreground">Agent 用量超过 75% 时一次只运行一个 thread；关闭后按并行线程设置运行。</Text>
         </If>
+        <If when={supportsThreadWorktrees()}><Switch label="每个线程使用独立 worktree" checked={(draft().threadWorktrees ?? savedBot().threadWorktrees) === true} disabled={mutation.blocked()} onChange={value => {
+          if (!mutation.blocked() && supportsThreadWorktrees()) change("threadWorktrees", value);
+        }} /><Text class="text-xs text-muted-foreground">此仓库中并行运行的线程各自使用独立分支。</Text></If>
         <Select label="Git worktree" value={string(draft().worktreeMode, "sideBySide")} items={[{ value: "off", title: "不使用" }, { value: "sideBySide", title: "并行时使用" }, { value: "always", title: "始终使用" }]} onChange={value => change("worktreeMode", value)} />
         <Card title="Connectors"><Each of={array(object(plugins.value()).items)}>{plugin => <Checkbox label={string(object(plugin()).name)} checked={array(draft().connectors).includes(object(plugin()).id ?? null)} onChange={checked => change("connectors", checked ? [...array(draft().connectors), object(plugin()).id ?? null] : array(draft().connectors).filter(id => id !== object(plugin()).id))} />}</Each></Card>
         <Card title="Skills"><Each of={array(object(skills.value()).items)}>{skill => <View class="flex-row items-center gap-3">
@@ -336,11 +350,31 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
         </Card></If>
         <If when={compaction()}><Card title="长聊天摘要">
           <Select label="摘要时机" value={compaction()?.value ?? null} items={compaction()?.choices ?? []} disabled={mutation.blocked()} onChange={value => {
-            if (mutation.blocked() || !compaction() || (value !== "off" && value !== "early")) return;
-            if (value !== compaction()?.value) change("compaction", value);
+            const current = compaction();
+            if (mutation.blocked() || !current || !current.choices.some(choice => choice.value === value && !choice.disabled)) return;
+            if (value === "off" || value === "early") change("compaction", value);
+            else if (value.startsWith("tokens:")) {
+              const tokens = Number(value.slice("tokens:".length));
+              if (current.sizes?.presets.includes(tokens)) change("compaction", tokens);
+            }
           }} />
           <Text class="text-xs text-muted-foreground">自动由 Agent 在聊天上下文满时生成摘要；提前由 Codync 更早生成摘要。</Text>
-          <Text class="text-xs text-muted-foreground">此版本尚不支持设置“接近上限”或自定义摘要阈值；已有阈值在更改前保留。</Text>
+          <If when={compaction()?.sizes}><View class="gap-2"><Field label="自定义摘要阈值（K tokens）" value={customCompactionInput()} disabled={mutation.blocked()} onChange={customCompactionInput.set} onSubmit={() => {
+            const current = compaction();
+            const typed = parseCompactionSize(customCompactionInput());
+            if (!mutation.blocked() && current?.sizes && typed !== null) {
+              change("compaction", fitCompactionSize(current.sizes, typed));
+              customCompactionInput.set("");
+            }
+          }} placeholder={`${Math.round((compaction()?.sizes?.min ?? 0) / 1000)}–${Math.round((compaction()?.sizes?.max ?? 0) / 1000)}`} /><Button label="应用自定义阈值" disabled={mutation.blocked() || !compaction()?.sizes || parseCompactionSize(customCompactionInput()) === null} onPress={() => {
+            const current = compaction();
+            const typed = parseCompactionSize(customCompactionInput());
+            if (current?.sizes && typed !== null) {
+              change("compaction", fitCompactionSize(current.sizes, typed));
+              customCompactionInput.set("");
+            }
+          }} /></View></If>
+          <If when={string(savedBot().compaction) === "nearLimit"}><Text class="text-xs text-muted-foreground">当前设置为“接近上限”。此只读状态不可由此编辑器写入。</Text></If>
         </Card></If>
         <Button label="高级配置" variant="ghost" onPress={() => advanced.update(value => !value)} />
         <If when={advanced()}>

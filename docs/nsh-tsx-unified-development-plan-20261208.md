@@ -593,12 +593,12 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 
 | 行为与官方来源 | 当前缺口 / 最小交付 | Owner 与 TSX 完成门槛 |
 | --- | --- | --- |
-| Bot 每个线程使用独立 worktree（`BotEditorView.tsx:287`） | `threadWorktrees` 已有读写字段，但缺可信 `gitRepo` 资格投影；官方还要求无 projects 能力、非 managedWorkspace，不能按路径推断仓库 | **等待新的计划批准**；本轮不开 native 节点。批准后由 native owner 冻结准确 Git 资格投影、parent/路径/预算，再由 TSX 按完整条件接线；已有字段不等于可安全开放开关 |
-| Bot Fast mode 显示资格与拒绝原因（`BotEditorView.tsx`、`shared/fast-mode.ts`） | 现有 config 只有可编辑 `fastMode`，public_config 未投影 `fastModeSupport/fastModeIssue`，agentModels 未投影目录 `fastMode`；不能区分明确 unsupported/refused 与缺字段 | **native projection owner** 先冻结状态/原因/目录能力的有界投影与缺省语义，获批独立实施；**TSX owner** 再按官方 `fastShown/fastModeRefusal` 接线。当前开关不等于支持/生效证明；本轮不改 Fast mode 或 native |
-| Bot `CompactionRow` 的 nearLimit 与自定义摘要阈值（`compaction-options.ts`） | U2m 仅接 off/early；config_field 拒绝 nearLimit，public_config 不投 compactionTokens，故无法提供合法 min/max/step/presets | **native projection/schema owner** 冻结 nearLimit 读写及有界 compactionTokens 投影（含缺省/null/动态窗口语义）；**TSX owner** 随后按原 fitSize/parseTypedSize 接大小选择。需独立批准的 parent/范围，不能用任意数字输入绕过缺失边界 |
+| Bot 每个线程使用独立 worktree（`BotEditorView.tsx:287`） | U5 投影现提供显式 `gitRepo`；TSX 现按 `!hello.projects && gitRepo === true && !managedWorkspace && threadWorktrees` 为 boolean 显示同 ID Bot 开关，缺字段不推断 | **静态接线待验收**；见 U5.1。运行/Host/UI 验收仍受门禁限制 |
+| Bot Fast mode 显示资格与拒绝原因（`BotEditorView.tsx`、`shared/fast-mode.ts`） | U5 投影现提供 `fastModeSupport/fastModeIssue`，agentModels 返回的 `fastMode` 可供所选 Agent 目录能力判断；TSX 已门控显示并保留拒绝信息 | **静态接线待验收**；缺字段不推断 unsupported；见 U5.1。开关不证明 Fast mode 运行成功 |
+| Bot `CompactionRow` 的 nearLimit 与自定义摘要阈值（`compaction-options.ts`） | U5 现只读投影 `nearLimit` 与严格 `compactionTokens`；TSX 展示只读 nearLimit、可信预设和有界自定义大小，写入仅沿已有 compaction 字段；不增加 native `BOT_FIELDS` | **静态接线待验收**；近上限值不可编辑/保存；见 U5.1。 |
 | Routine Folder 字段由官方 `RoutineEditorView.tsx` 的 `FolderPicker` 选择、清空或保留；保存仅提交选择结果 | 当前 TSX 只有路径文本输入，`saveRoutine.folder` 不等于系统目录选择。既有搜索已停止，不复查猜测 API | **NSH 平台/OS owner** 提供受支持的目录选择器与取消/错误/平台能力契约；之后 **TSX owner** 接真实选择器、清空与旧路径展示，不把手输路径标为 Picker 验收 |
 | 线程列表电脑分组用官方 store `hostName`，来源 `hello.name ?? computer.name` 并由 name event 更新 | 当前只读到 Session `hello.name`；缺 `computer.name` fallback 及实时 name-event 更新 | **native Session owner** 冻结当前 Session computer 元数据、fallback 与事件/身份生命周期；之后 **TSX owner** 按同 Session 更新分组并在缺失时不造名字 |
-| Marketplace Agent 官方资格为 `available || installed === true || curated === true`（`MarketplaceView.tsx`） | native hello sanitizer 当前未投影 `curated`；TSX 不能识别 curated-only Agent | **native projection owner** 增加受限 boolean 白名单字段并保留预算/截断语义；之后 **TSX owner** 纳入谓词并在缺失时兼容旧快照，静态与真实 catalog 验收分开 |
+| Marketplace Agent 官方资格为 `available || installed === true || curated === true`（`MarketplaceView.tsx`） | U5 hello 投影现保留显式 boolean `curated`；TSX 按官方谓词筛选，缺失时不满足 curated-only 资格 | **静态接线待验收**；U5.1。真实 catalog/UI 仍未验收 |
 | 官方 `ChatWindow` 接收 openBot/openAlert/reviewApprovals/refresh/stopBot 等桌面命令；`WorkingIndicator` 按偏好展开真实 trace steps | 当前 NSH desktop 类型/单窗 TSX 未提供等价命令事件；`Conversation.activity()` 没有官方 steps/activity 明细，普通消息投影不可冒充 trace stream | **NSH desktop/runtime owner** 冻结逐命令事件目标、身份、生命周期与回执；**native projection owner** 只在确有缺失时交付 bounded steps/event；之后 **TSX owner** 接命令分派和 WorkingIndicator，逐命令验证，不造 window event |
 | 官方 Workflows 页面集成同屏 Bot chat，并持续展示真实运行/审批步骤（`WorkflowsView.tsx`） | TSX 以 workflow route 和显式 refresh 为主；accepted 仅代表受理，不能替代运行事件/终态 | **native/runtime owner** 明确现有 workflow run/step 更新事件或冻结最小可读增量；**TSX owner** 在保持 workflow/bot/task 目标隔离的情况下接同屏布局、审批和状态；必须以真实 event/terminal evidence 验收，不能加推测性轮询 |
 | 官方 `UpdateSettings` 显示支持状态、最后检查、版本/进度/错误并写 auto-check/auto-download（`SettingsView.tsx::UpdateSettings`） | NSH `nsh/updater` 有手动 check/download/install/prompt/shellInfo，但生成声明无等价设置读写/活动状态订阅；单纯加 TSX Switch 会是假偏好 | **NSH updater/runtime owner** 提供同语义 preference/state/change stream 或明确不支持策略；**TSX owner** 只映射真实状态和 setter，保持 Unsupported/Development build 状态准确 |
@@ -609,7 +609,7 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 
 ### 待排序审批候选 — Bot capability read-only projection
 
-- **状态**：三路径 read-only projection 已按精确内容审入 `7ad3d075cf574050406393c1913dde4e5491b490`；TSX 资格/设置接线尚未完成，任何运行或产品验收仍未进行。U5 projection 本身不扩写白名单或协议，不代表完整 Bot capability parity。
+- **状态**：三路径 read-only projection 已按精确内容审入 `7ad3d075cf574050406393c1913dde4e5491b490`；TSX 接线由 U5.1 单独追踪，当前源码已实现但尚未提交，任何运行或产品验收仍未进行。U5 projection 本身不扩写白名单或协议，不代表完整 Bot capability parity。
 - **候选父基线/路径**：候选 parent `61c54266288e627c21ce5dddf406864b3cf25773`，父提交 `3fb761ae9193e84c7655ababad3c3cfed531a4d0`；建议隔离分支 `codync/native-bot-capabilities-u5-20261209`，隔离 worktree `/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/e5edd147-6819-4388-bfcd-748106e69d6c/.nsh/worktrees/native-bot-capabilities-u5-20261209` 当前不存在。Git 只读核对显示该 parent 不是当前集成 HEAD `142141624617b11927f9d0085e94b5f532da1d12` 的祖先；实施审批不等于批准将整分支合入，任何集成须另审精确路径差异及提交顺序。不得重放非祖先 queue commit `366a220851f2cc6c317ef931f9226b596f569709`；其与当前已集成路径的关系须按集成树实际内容审计，不以相似功能替代 ancestry 证明。
 - **候选范围**：只读审查/投影 `nshm/src/bridge/features/schema.rs` 的精确 allowlist hunk；新增 `nsh-client/ext/codync-native/bot-capabilities-projection-contract.md`；`nsh-client/ext/codync-native/feature-contract.md` 只加最小索引。禁止改命令、Runtime、Snapshot 生命周期、TSX、`BOT_FIELDS` 写白名单或其它 native 文件。官方源码行号/完整来源须在开工前从 e5 原始交接逐条复核，本计划不补猜行号。
 - **审入证据**：owner 隔离 worktree HEAD=`61c54266288e627c21ce5dddf406864b3cf25773`、parent=`3fb761ae9193e84c7655ababad3c3cfed531a4d0` 与授权相符；owner 仅有三项获批路径变更。三文件 SHA256 分别为 schema `81c25c02cbffeeed7bb01ead4b121cb8ce70012ae3f867fffb5626b859e32878`、新契约 `5e5b9b7798f665f4fdefff7ac8370b988ed32629202a7b4f1b74cb82589f3113`、索引 `1c77b845a7260bc13bd092553707706c5fc70262cdf4d4490c4e81c9bfa46ceb`；集成树重算完全一致。因 native parent 不是集成分支祖先，使用精确三路径内容审查/应用，未 cherry-pick 或合并整分支。仅执行静态 diff/哈希审计；无新增测试源码；测试/build/check/fmt/Host/Remote/UI 均未运行。
@@ -621,5 +621,13 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **预算/截断**：沿用每 Bot 16 KiB、最多 200 Bots、poll 2 MiB 和现有 `truncated` 标记；任何候选字段增加都不得将 partial 数据表述为完整。Computer `hello.name ?? computer.name` 与 name-event 是独立 Session 元数据依赖，不纳入本次 Bot capability seam。
 - **依赖顺序与 DoD**：先确认统一计划批准此节点及精确 native parent、owner 隔离 worktree/branch、文件/hunk 范围；native owner 再提供冻结 contract 与内容 hash；集成者基于实际 ancestry/路径差异审入，不 cherry-pick 整分支或 queue 历史；之后 TSX 分阶段接线 curated 过滤、worktree 门控、Fast mode 状态/拒绝提示和 compaction 输入。每一项单独静态审查与提交；运行验证仍由既有门禁清单逐批授权。name-event、nearLimit 写入、Host/Remote/UI 和完整 app 验收均不由本节点覆盖。
 - **用户授权记录**：用户在 2026-12-09 明确选择“批准仅限 native 三路径实现与静态审查”。本阶段按批准边界完成并精确审入；授权不包含测试/build/check/fmt/Host/Remote/UI、`BOT_FIELDS` 写入扩展或 TSX 接线。任何后续 Host/产品验收仍须单独审批。
+
+### U5.1 — Bot capability TSX 接线
+
+- **状态**：静态接线待验收；TSX 实现已在当前分支工作树完成，尚未提交。当前工作树含未跟踪 `docs/nsh-tsx-remote/`，必须保持不读取、不暂存、不修改。
+- **范围**：消费已集成的 `bot-capabilities-projection-contract.md`：Extensions Agent 官方资格；同 ID Bot 的 threadWorktrees 完整能力门控；Fast mode 目录/Host 支持与拒绝理由；nearLimit 只读呈现及完整 compactionTokens 的预设/有界自定义输入。
+- **兼容/安全**：缺失、无效或截断字段不满足资格；`gitRepo` 不从路径推断；fastModeSupport 缺失不当 unsupported；compactionTokens 仅接受 exact bounded object；nearLimit 不加入可写逻辑，原 `editableFields`/native `BOT_FIELDS` 不改；只读字段不进入 mutate body。
+- **静态交付定义**：官方谓词与字段映射逐项对照；diff 仅含 TSX 功能文件与本计划；静态检查无空白错误后独立 commit/push。测试/build/check/fmt/Host/Remote/UI 全未运行，不以源码接线视为可运行或产品验收。
+- **前置/风险**：U5 native projection 已精确审入 `7ad3d075cf574050406393c1913dde4e5491b490`，底层能力仍未通过当前生成 bindings/Host/build 验收。具体验证门禁只在用户逐批授权后重审。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。
