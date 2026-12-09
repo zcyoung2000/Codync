@@ -20,13 +20,13 @@ This contract defines bounded, read-only fields added to the existing native pro
 | `poll.snapshot.bots[].config.fastModeSupport` | Exactly `unknown`, `offered`, `unsupported`, or `refused`. | Omit missing or unrecognized values; do not turn absence into `unsupported`. |
 | `poll.snapshot.bots[].config.fastModeIssue` | `null` or a UTF-8 string of at most 4096 bytes. | Preserve explicit `null`; omit missing, non-string, or over-limit values. |
 | `read('agentModels', ...).value.fastMode` | An explicit boolean. | Omit missing or non-boolean values; do not copy this catalog capability into `hello`. |
-| `poll.snapshot.bots[].config.compaction` | Existing accepted values remain unchanged; additionally preserve the exact read-only string `nearLimit`. | Preserve explicit `null` through the existing projection. Do not broaden write validation to accept `nearLimit`. |
+| `poll.snapshot.bots[].config.compaction` | Preserve the exact Host value, including the symbolic string `nearLimit`. | `BOT_FIELDS` is unchanged and already includes `compaction`; `config_field` accepts exactly `null`, `off`, `early`, `nearLimit`, or the existing positive integer form. No other string alias is admitted. |
 | `poll.snapshot.bots[].config.compactionTokens` | `null`, or an exact object with `min`, `max`, `step`, and `presets`; numeric fields are positive safe integers, `max >= min`, and `presets` is an array of at most 100 strictly increasing safe integers within `[min,max]`. | Preserve Host `null`; omit missing. Omit the whole object if it has extra/missing keys, unsafe/non-integer values, invalid bounds, unsorted/out-of-range presets, or too many presets. Never synthesize a window or repair/reorder Host data. |
 
 The safe-integer ceiling is `Number.MAX_SAFE_INTEGER` so JavaScript consumers do not lose token-count precision. The projection preserves a valid preset order and does not infer step alignment or additional menu options.
 
 ## Boundaries
 
-These fields remain response-only. `BOT_FIELDS`, `config_field`, mutation schemas, and Host request bodies are unchanged; read-only values are not added to the writable allowlist. The existing per-Bot 16 KiB, 200-Bot, and 2 MiB poll budgets and truncation behavior remain in force. `hello` keeps its existing public-result ceiling. Missing, omitted, or truncated fields cannot establish a capability.
+The capability fields remain response-only; `BOT_FIELDS` is unchanged and no capability field is made writable. The existing per-Bot 16 KiB, 200-Bot, and 2 MiB poll budgets and truncation behavior remain in force. `hello` keeps its existing public-result ceiling. Missing, omitted, or truncated fields cannot establish a capability. `nearLimit` is the one explicit `compaction` write literal, not a capability field or a guessed numeric threshold; the Host owns its dynamic calculation.
 
-Session `hello.name ?? computer.name` and `name`-event lifecycle are a separate Session projection contract, not Bot configuration fields, and are not changed here.
+Session `hello.name ?? computer.name` and `name`-event lifecycle are defined in [`session-computer-name-contract.md`](session-computer-name-contract.md), not in Bot configuration fields.
