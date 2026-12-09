@@ -16,6 +16,7 @@ import { addBotFallback, botFallbackChoices, moveBotFallback, removeBotFallback 
 import { FallbackEditor } from "./FallbackEditor";
 import { advisorLoginChoices, withAdvisor, withAdvisorLogin, withAdvisorModel } from "./advisor";
 import { botCompaction } from "./compaction";
+import { botProjects, withDefaultBotProject, withoutBotProject } from "./projects";
 
 const editableFields = ["name", "description", "backend", "command", "loginProfile", "cwd", "permission", "mode", "model", "modelOptions", "fastMode", "fallbacks", "selfFallbacks", "threadAgent", "threadFallbacks", "pinned", "section", "hidden", "notify", "connectors", "skills", "computer", "manageTeam", "offeredToNetwork", "reachableByAssistants", "sharedMemory", "harnessMemory", "compaction", "maxThreads", "threadWorktrees", "slowNearLimit", "projects", "worktreeMode", "sharedFolders", "avatarColor", "avatarShape"];
 
@@ -102,6 +103,17 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     const current = props.client.botConfig();
     return capturedId && current.id === capturedId ? botCompaction(current, draft()) : null;
   };
+  const supportsProjects = () => {
+    if (hello.loading() || hello.error() || object(hello.value()).projects !== true) return false;
+    const current = props.client.botConfig();
+    return !capturedId || current.id === capturedId && botProjects(current) !== null;
+  };
+  const editProject = (path: string, makeDefault: boolean) => {
+    if (mutation.blocked() || !supportsProjects()) return;
+    const next = makeDefault ? withDefaultBotProject(draft(), path) : withoutBotProject(draft(), path);
+    const projects = botProjects(next);
+    if (next !== draft() && projects !== null) change("projects", projects);
+  };
   const modelPicker = () => botModels(draft(), object(models.value()));
   const advisorPicker = () => botModels(object(draft().threadAgent), object(advisorModels.value()));
   const advisorFallbackDraft = () => {
@@ -158,7 +170,19 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
         <Each of={modelPicker().options}>{option => <Select label={option().name} value={option().value} items={option().items}
           onChange={value => { if (value !== null) changeModel(withBotModelOption(draft(), option(), value)); }} />}</Each>
         <Field label="工作目录" value={string(draft().cwd)} onChange={value => change("cwd", value)} placeholder="由 Host 创建独立目录" />
-        <Field label="项目目录（每行一个）" value={array(draft().projects).map(value => string(value)).join("\n")} onChange={value => change("projects", value.split("\n").map(path => path.trim()).filter(Boolean))} multiline />
+        <If when={supportsProjects()}><Card title="项目目录">
+          <Text class="text-xs text-muted-foreground">线程从默认项目开始工作；你仍可要求 Bot 在其他目录工作。</Text>
+          <Each of={(botProjects(draft()) ?? []).map((path, index) => ({ path, index }))} key={row => row.index}>{row => <View class="gap-2">
+            <Text class="text-sm">{row().path}</Text>
+            <View class="flex-row gap-2">
+              <If when={row().index === 0} else={<Button label="设为默认" variant="ghost" disabled={mutation.blocked()} onPress={() => editProject(row().path, true)} />}><Text class="text-xs text-muted-foreground">默认项目</Text></If>
+              <Button label="移除项目" variant="ghost" disabled={mutation.blocked()} onPress={() => editProject(row().path, false)} />
+            </View>
+          </View>}</Each>
+          <Field label="项目路径（手动输入，每行一个）" value={(botProjects(draft()) ?? []).join("\n")} onChange={value => {
+            if (!mutation.blocked() && supportsProjects()) change("projects", value.split("\n").map(path => path.trim()).filter(Boolean));
+          }} multiline />
+        </Card></If>
         <Select label="权限" value={approvals().selected.id} items={approvals().choices.map(choice => ({ value: choice.id, title: choice.label }))} onChange={chooseApproval} />
         <Text class="text-xs text-muted-foreground">{[approvals().selected.note, approvals().selected.detail].filter(Boolean).join(" ")}</Text>
         <Switch label="Fast mode" checked={draft().fastMode === true} onChange={value => change("fastMode", value)} />

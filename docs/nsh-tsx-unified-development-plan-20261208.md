@@ -437,6 +437,13 @@
 - **具体依赖**：官方 `nearLimit` 当前被 config_field 拒绝且不会投影，不能提交或将它当 off；官方 compactionTokens `{min,max,step,presets}` 也未投影，因此不造预设大小、范围或承诺“下次回复后就可编辑”。完整迁移需 native owner 单独冻结 nearLimit 读写和受预算约束的 compactionTokens 投影，在批准 parent/文件范围后实施；本阶段不改 native。
 - **验证**：新增2项测试源码覆盖可信能力门控/缺失与无效值、已有阈值保留及禁用选项；执行0。只做源码/schema/NSH Select 文档静态核对与 `git diff --check`。测试/build/check/fmt/Host/Remote/UI 门禁不变，真实保存、Agent 摘要效果与视觉均未验收。
 
+### U2n — 项目默认顺序与移除
+
+- **状态/范围**：静态接线待验收；parent `0986616ecd6ade0cf04f076d0fab13af1e6006b1`。承接 U2 的项目配置范围，补齐项目行的“默认项目”“设为默认”“移除项目”，保留既有手动路径编辑且明确其不是目录选择器。
+- **官方依据**：`renderer/views/bots/ProjectsRows.tsx::ProjectsRow` 和 `projects.ts::withDefaultProject/withoutProject`：首项是默认项目，设为默认把准确路径移至首位并保留其余顺序，移除按准确路径过滤，末项移除提交空数组。按 Electron 实现仅修改 projects，不清 sharedFolders、不改 cwd/worktreeMode，不把移除配置当成删除目录。
+- **已有合同/门控**：`hello.projects === true` 已在 read 白名单；`projects` 在 BOT_FIELDS/public_config/createBot/updateBot 中是完整字符串数组。读取中/失败不开放新增操作；已保存 Bot 还要求当前同 ID 投影含合法 projects 数组，缺省/null/预算截断不当空数组。操作前复核 capability、身份、pending/Unknown/offline 门控与准确路径仍在草稿，只写草稿并使模板预览失效，沿既有提交/回执保存。
+- **边界与验证**：新增2项模型回归源码，执行0；静态核官方行为、冻结 schema 和 NSH 0.8 Each/Button 文档，执行 `git diff --check`。不增 native/OS 接口；FolderPicker、projectGitRepos/worktreeFill 及共享目录专用编辑仍不补造，原有工作目录/高级配置不在本阶段重写。测试/build/check/fmt/Host/Remote/UI 门禁保持，真实保存、线程起始目录与视觉未验收。
+
 ### 节点状态
 
 | 子节点 | 状态与实际产出 | 证据 / 下一动作 |
@@ -475,6 +482,7 @@
 | U2k Advisor 线程降级链编辑 | 静态接线待验收 | 复用冻结字段及 U2i 行编辑规则，链身份以 threadAgent 为头，至多3项；不增加协议；当前阶段未新增/运行测试，保存与 UI 未验收 |
 | U2l Advisor 线程登录与链去重 | 静态接线待验收 | 现有 loginProfiles/草稿写入支持线程主 Agent 登录选择；同 Agent 保参、跨 Agent 清参并移除准确重复身份；修正 U2k 添加缺参，新增2项测试源码执行0；运行状态/switchBack 仍阻断 |
 | U2m 长聊天摘要时机 | 部分静态接线待验收；完整阈值依赖阻断 | 已有 compaction 合同支持自动/提前，保留原数值；nearLimit 写入和 compactionTokens 投影尚缺，2项测试源码未运行，真实摘要行为未验收 |
+| U2n 项目默认顺序与移除 | 静态接线待验收 | hello.projects 与当前 Bot 完整 projects 门控；默认项目置首/准确路径移除及空数组提交，保留其余配置；2项测试源码执行0，目录选择器和真实 Host/UI 不计作已验收 |
 | U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
 | U4a 分组投影与 TSX 接线 | U4a.3/4 已推送；静态接线待验收 | native `f488f167a5bdacbba05df39e2b8409e8385907cc`；TSX `8ac4ab4ad7d0adbd9ac25f6f285f42fdce24a114`。新增7项 TSX、3项 native 用例源码未运行；U4a.5 name-event/computer.name fallback 仍阻断 |
 | U2a Bot 用量保护设置 | 已接线待验收；入口提交 `ecd5c96` 已推送 | `BotEditor.tsx` 对已保存且当前投影 `slowNearLimit` 为 boolean 的 Bot 显示原版开关与说明；静态续审将能力门控绑定 `client.botConfig()` 的当前相同 ID，不使用打开编辑器时的旧快照。复用 draft 与既有 `updateBot` 提交，未新增 native 协议。类型/构建/Host/UI/截图和既有测试均未运行；真实保存行为待合法验收 |
