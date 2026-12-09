@@ -14,6 +14,7 @@ import { botApprovals, withBotApproval } from "./approvals";
 import { botModels, withBotModel, withBotModelOption } from "./models";
 import { addBotFallback, botFallbackChoices, moveBotFallback, removeBotFallback } from "./fallbacks";
 import { FallbackEditor } from "./FallbackEditor";
+import { withAdvisor, withAdvisorModel } from "./advisor";
 
 const editableFields = ["name", "description", "backend", "command", "loginProfile", "cwd", "permission", "mode", "model", "modelOptions", "fastMode", "fallbacks", "selfFallbacks", "threadAgent", "threadFallbacks", "pinned", "section", "hidden", "notify", "connectors", "skills", "computer", "manageTeam", "offeredToNetwork", "reachableByAssistants", "sharedMemory", "harnessMemory", "compaction", "maxThreads", "threadWorktrees", "slowNearLimit", "projects", "worktreeMode", "sharedFolders", "avatarColor", "avatarShape"];
 
@@ -30,6 +31,10 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     return id ? { id } : null;
   });
   const models = createRead(props.client, "agentModels", () => draft().backend ? { backend: draft().backend ?? null, loginProfile: draft().loginProfile ?? null } : null);
+  const advisorModels = createRead(props.client, "agentModels", () => {
+    const agent = object(draft().threadAgent);
+    return string(agent.backend) && agent.backend !== "custom" ? { backend: agent.backend, loginProfile: agent.loginProfile ?? null } : null;
+  });
   const hasNetworkSettings = computed(() => !(props.group || props.bot?.kind === "group")
     && (typeof draft().offeredToNetwork === "boolean" || typeof draft().reachableByAssistants === "boolean"));
   const network = createRead(props.client, "networkView", () => hasNetworkSettings() ? {} : null);
@@ -83,6 +88,11 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     return !!capturedId && current.id === capturedId && typeof current.selfFallbacks === "boolean";
   };
   const modelPicker = () => botModels(draft(), object(models.value()));
+  const advisorPicker = () => botModels(object(draft().threadAgent), object(advisorModels.value()));
+  const supportsAdvisor = () => {
+    const current = props.client.botConfig();
+    return !!capturedId && current.id === capturedId && Array.isArray(current.threadFallbacks);
+  };
   const changeModel = (next: JsonObject) => {
     if (next === draft()) return;
     draft.set(next);
@@ -169,6 +179,22 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
           <Button label="添加降级 Agent" disabled={mutation.blocked() || array(draft().fallbacks).length >= 3 || botFallbackChoices(object(hello.value()), draft(), array(draft().fallbacks).length).length === 0} onPress={() => changeModel(addBotFallback(draft(), object(hello.value())))} />
           <Switch label="允许 Bot 调整降级链" checked={draft().selfFallbacks !== false} disabled={mutation.blocked()} onChange={value => change("selfFallbacks", value)} />
           <Text class="text-xs text-muted-foreground">Bot 可以自行修改此列表，例如按你的要求调整。</Text>
+        </Card></If>
+        <If when={supportsAdvisor()}><Card title="Advisor mode">
+          <Text class="text-xs text-muted-foreground">聊天由 Agent 规划并分派工作；线程使用独立 Agent 及降级链。</Text>
+          <Switch label="启用 Advisor mode" checked={!!draft().threadAgent} disabled={mutation.blocked()}
+            onChange={enabled => changeModel(withAdvisor(draft(), enabled, object(hello.value())))} />
+          <If when={draft().threadAgent}>
+            <Select label="线程 Agent" value={string(object(draft().threadAgent).backend)} items={botAgentChoices(object(hello.value()), string(object(draft().threadAgent).backend)).filter(item => item.value !== "custom")} disabled={mutation.blocked()} onChange={backend => {
+              const current = object(draft().threadAgent);
+              if (backend && backend !== current.backend) changeModel(withAdvisorModel(draft(), { backend, loginProfile: null, model: null, modelOptions: {} }));
+            }} />
+            <Select label="线程模型" value={advisorPicker().value} items={advisorPicker().choices} disabled={mutation.blocked() || string(object(draft().threadAgent).backend) === "custom"}
+              onChange={value => { if (value !== null) changeModel(withAdvisorModel(draft(), withBotModel(object(draft().threadAgent), object(advisorModels.value()), value))); }} />
+            <Each of={advisorPicker().options}>{option => <Select label={option().name} value={option().value} items={option().items} disabled={mutation.blocked()}
+              onChange={value => { if (value !== null) changeModel(withAdvisorModel(draft(), withBotModelOption(object(draft().threadAgent), option(), value))); }} />}</Each>
+            <Text class="text-xs text-muted-foreground">已配置 {array(draft().threadFallbacks).length} 个线程降级 Agent。线程降级链在此版本中只读，沿用启用时复制的配置。</Text>
+          </If>
         </Card></If>
         <Button label="高级配置" variant="ghost" onPress={() => advanced.update(value => !value)} />
         <If when={advanced()}>
