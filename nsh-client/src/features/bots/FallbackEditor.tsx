@@ -10,11 +10,19 @@ export function FallbackEditor(props: {
   client: FeatureClient;
   draft: () => JsonObject;
   hello: () => JsonObject;
+  field?: "fallbacks" | "threadFallbacks";
   index: number;
   blocked: () => boolean;
   onChange: (expected: JsonObject, next: JsonObject) => void;
 }) {
-  const current = () => object(array(props.draft().fallbacks)[props.index]);
+  const field = () => props.field ?? "fallbacks";
+  const current = () => object(array(props.draft()[field()])[props.index]);
+  const fallbackDraft = () => {
+    const draft = props.draft();
+    if (field() === "fallbacks") return draft;
+    const head = object(draft.threadAgent);
+    return { ...draft, backend: head.backend ?? null, loginProfile: head.loginProfile ?? null, fallbacks: array(draft.threadFallbacks) };
+  };
   const own = signal<JsonObject | null>(null);
   let expected = current();
   effect(() => {
@@ -35,10 +43,10 @@ export function FallbackEditor(props: {
   };
   return <View class="gap-2">
     <Select label={`降级 Agent ${props.index + 1}`} value={login()} disabled={props.blocked()}
-      items={botFallbackChoices(props.hello(), props.draft(), props.index, own()).map(choice => ({ value: choice.value, title: choice.title }))}
+      items={botFallbackChoices(props.hello(), fallbackDraft(), props.index, own()).map(choice => ({ value: choice.value, title: choice.title }))}
       onChange={value => {
         if (!value || value === login() || props.blocked()) return;
-        const result = pickBotFallback(props.draft(), props.hello(), props.index, value, own());
+        const result = pickBotFallback(fallbackDraft(), props.hello(), props.index, value, own());
         if (result) { own.set(result.own); update(result.step); }
       }} />
     <Select label="降级模型" value={picker().value} items={picker().choices} disabled={props.blocked()}

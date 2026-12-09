@@ -411,8 +411,15 @@
 - **状态/范围**：静态接线待验收；基线 `e71a1d183c885b9119e62b24dd8a1028bb526046`。补 Bot 设置中的 Advisor 启停、启用时的线程 Agent 默认和专属模型参数；不重复普通 fallback editor，也不接运行中状态/switchBack。
 - **官方依据**：`shared/fallbacks.ts::withAdvisor` 关闭会清 `threadAgent:null/threadFallbacks:[]`；开启普通 Agent 时复制本体 backend/login/model/options 与 fallback 链；主 Agent 是 custom 时选首个 available backend（否则首个目录项），采用默认登录和空模型/参数、线程 fallback 空链。`BotEditorView` 只在已保存 Bot 的 `threadFallbacks !== null` 时提供 Advisor 控件。
 - **契约与接线**：当前同 ID config 必须 `threadFallbacks` 是数组才显示（空数组也是可信支持），并沿既有 `updateBot` 字段白名单保存 `threadAgent/threadFallbacks`。线程模型读取沿 `agentModels({backend,loginProfile})`，复用 U2g 的已投影 models[].options；改线程 Agent 时清模型/参数，模型选项变更只改 threadAgent。没有额外 command/Session/native 接口。
-- **范围限制**：目前线程 Agent rail 只允许选 Agent 默认登录，不做多 loginProfiles 选择/缓存；已复制的 `threadFallbacks` 只读显示数量，没有接入线程链编辑器；不显示/推断 `threadAgent` 运行状态、agentStep/resting 或 switchBack。完成这两组产品差异需按原版 FallbacksRow/ThreadsAgentRow 分别评估，不能把本节点当完整 Advisor parity。
+- **范围限制**：目前线程 Agent rail 只允许选 Agent 默认登录，不做多 loginProfiles 选择/缓存；线程链编辑后续由 U2k 承接。不显示/推断 `threadAgent` 运行状态、agentStep/resting 或 switchBack。不能把本节点当完整 Advisor parity。
 - **验证**：新增3项模型测试源码覆盖普通 Agent 初始化/关闭清空/custom 默认 backend/线程模型替换，执行0。静态核官方 helper/路由门控、schema 白名单和 agentModels 投影；仅 Git diff-check，不运行测试/build/check/fmt/Host/Remote/UI。真实保存、线程运行及 UI 未验收。
+
+### U2k — Advisor 线程降级链编辑
+
+- **状态/范围**：静态接线待验收；基于 U2j 已有 `threadAgent/threadFallbacks` 投影与 `updateBot` 白名单，仅复用普通 fallback 链的身份选择、最多三项、模型/参数编辑、排序/移除及逐行临时缓存语义；不增加 native 方法。
+- **官方依据**：`official-electron/apps/desktop/src/renderer/views/bots/BotEditorView.tsx` 将 Advisor `FallbacksRow` 作为 `threads` 模式展示；`Fallbacks.tsx` 以 `threadAgent` 为首个占用身份、对 `threadFallbacks` 复用同一 `stepAgents/stepOn/moveFallback/FallbackRow` 逻辑。threads 链选择必须排除 threadAgent 与其它行的相同 backend/login，支持已登录 profile 和当前已退出身份保留；同 Agent 换登录保留模型/参数，跨 Agent 按 U2i 规则临时缓存原完整行。
+- **接线**：`FallbackEditor` 接受独立 `threadFallbacks` 字段并将 threadAgent 映射为链头；`BotEditor` 为 Advisor 链使用独立位置/顺序 key、编辑回调和缓存生命周期。添加只追加不重建既有行；移动/移除、Advisor 开关或切换线程主 Agent 时重建行缓存；所有更改只写对应草稿字段并失效模板预览，最终仍经既有 `updateBot` 与 Unknown 门控保存。
+- **边界/验证**：不接 `agentStep/resting`、运行状态、`switchBack` 或多登录事件；`threadFallbacks` 缺失仍不推断 Advisor 能力。新增测试源码未添加，既有测试/build/check/fmt/Host/Remote/UI 熔断不运行；本阶段仅静态审查与 `git diff --check`，真实保存、身份选择、缓存生命周期和 UI 未验收。
 
 ### 节点状态
 
@@ -448,7 +455,8 @@
 | U2g Bot 模型专属参数 | 静态实现待验收 | 所选 models[].options、切模型清参、默认/未知模型及 effort 默认语义已接线；3项测试源码未运行；defaultModelOptions 等未投影能力不推断 |
 | U2h Bot 降级链基础编辑 | 静态实现待验收 | 已保存且支持的 Bot 可添加空闲登录、排序和移除；保持原模型/命令字段，3项测试源码未运行；行内编辑后续见 U2i，真实降级行为未验收 |
 | U2i 降级链行内编辑/缓存 | 静态实现待验收 | 身份/模型/参数、原 Agent 临时缓存及可信 selfFallbacks 开关已接；新增2项测试源码未运行；Host 保存/降级及 UI 生命周期未验收 |
-| U2j Advisor mode 基础配置 | 静态接线待验收 | 已有 threadAgent/threadFallbacks 合同支持启停、默认线程 Agent 与模型设置；线程 fallback 链只读、多登录档案/状态/switchBack 未接；3项测试源码未运行 |
+| U2j Advisor mode 基础配置 | 静态接线待验收 | 已有 threadAgent/threadFallbacks 合同支持启停、默认线程 Agent 与模型设置；Advisor 线程 fallback 链编辑由 U2k 承接；运行状态/switchBack 未接；3项测试源码未运行 |
+| U2k Advisor 线程降级链编辑 | 静态接线待验收 | 复用冻结字段及 U2i 行编辑规则，链身份以 threadAgent 为头，至多3项；不增加协议；当前阶段未新增/运行测试，保存与 UI 未验收 |
 | U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
 | U4a 分组投影与 TSX 接线 | U4a.3/4 已推送；静态接线待验收 | native `f488f167a5bdacbba05df39e2b8409e8385907cc`；TSX `8ac4ab4ad7d0adbd9ac25f6f285f42fdce24a114`。新增7项 TSX、3项 native 用例源码未运行；U4a.5 name-event/computer.name fallback 仍阻断 |
 | U2a Bot 用量保护设置 | 已接线待验收；入口提交 `ecd5c96` 已推送 | `BotEditor.tsx` 对已保存且当前投影 `slowNearLimit` 为 boolean 的 Bot 显示原版开关与说明；静态续审将能力门控绑定 `client.botConfig()` 的当前相同 ID，不使用打开编辑器时的旧快照。复用 draft 与既有 `updateBot` 提交，未新增 native 协议。类型/构建/Host/UI/截图和既有测试均未运行；真实保存行为待合法验收 |

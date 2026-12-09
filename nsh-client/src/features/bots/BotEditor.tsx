@@ -42,6 +42,7 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
   const notice = signal("");
   const advanced = signal(false);
   const fallbackOrder = signal(0);
+  const threadFallbackOrder = signal(0);
   const templateOpen = signal(false);
   const templateSource = signal("");
   const templatePreview = signal<JsonObject | null>(null);
@@ -63,6 +64,15 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     const fallbacks = [...array(draft().fallbacks)];
     fallbacks[index] = next;
     draft.update(current => ({ ...current, fallbacks }));
+    templateGeneration.update(value => value + 1);
+    templatePreview.set(null);
+  };
+  const editThreadFallback = (index: number, expected: JsonObject, next: JsonObject) => {
+    const current = array(draft().threadFallbacks);
+    if (mutation.blocked() || current[index] !== expected || next === expected) return;
+    const threadFallbacks = [...current];
+    threadFallbacks[index] = next;
+    draft.update(value => ({ ...value, threadFallbacks }));
     templateGeneration.update(value => value + 1);
     templatePreview.set(null);
   };
@@ -89,6 +99,10 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
   };
   const modelPicker = () => botModels(draft(), object(models.value()));
   const advisorPicker = () => botModels(object(draft().threadAgent), object(advisorModels.value()));
+  const advisorFallbackDraft = () => {
+    const threadAgent = object(draft().threadAgent);
+    return { ...draft(), backend: threadAgent.backend ?? null, loginProfile: threadAgent.loginProfile ?? null, fallbacks: array(draft().threadFallbacks) };
+  };
   const supportsAdvisor = () => {
     const current = props.client.botConfig();
     return !!capturedId && current.id === capturedId && Array.isArray(current.threadFallbacks);
@@ -183,17 +197,40 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
         <If when={supportsAdvisor()}><Card title="Advisor mode">
           <Text class="text-xs text-muted-foreground">聊天由 Agent 规划并分派工作；线程使用独立 Agent 及降级链。</Text>
           <Switch label="启用 Advisor mode" checked={!!draft().threadAgent} disabled={mutation.blocked()}
-            onChange={enabled => changeModel(withAdvisor(draft(), enabled, object(hello.value())))} />
+            onChange={enabled => { threadFallbackOrder.update(value => value + 1); changeModel(withAdvisor(draft(), enabled, object(hello.value()))); }} />
           <If when={draft().threadAgent}>
             <Select label="线程 Agent" value={string(object(draft().threadAgent).backend)} items={botAgentChoices(object(hello.value()), string(object(draft().threadAgent).backend)).filter(item => item.value !== "custom")} disabled={mutation.blocked()} onChange={backend => {
               const current = object(draft().threadAgent);
-              if (backend && backend !== current.backend) changeModel(withAdvisorModel(draft(), { backend, loginProfile: null, model: null, modelOptions: {} }));
+              if (backend && backend !== current.backend) {
+                threadFallbackOrder.update(value => value + 1);
+                changeModel(withAdvisorModel(draft(), { backend, loginProfile: null, model: null, modelOptions: {} }));
+              }
             }} />
             <Select label="线程模型" value={advisorPicker().value} items={advisorPicker().choices} disabled={mutation.blocked() || string(object(draft().threadAgent).backend) === "custom"}
               onChange={value => { if (value !== null) changeModel(withAdvisorModel(draft(), withBotModel(object(draft().threadAgent), object(advisorModels.value()), value))); }} />
             <Each of={advisorPicker().options}>{option => <Select label={option().name} value={option().value} items={option().items} disabled={mutation.blocked()}
               onChange={value => { if (value !== null) changeModel(withAdvisorModel(draft(), withBotModelOption(object(draft().threadAgent), option(), value))); }} />}</Each>
-            <Text class="text-xs text-muted-foreground">已配置 {array(draft().threadFallbacks).length} 个线程降级 Agent。线程降级链在此版本中只读，沿用启用时复制的配置。</Text>
+            <If when={array(draft().threadFallbacks).length === 0}><Text class="text-sm text-muted-foreground">尚未配置线程降级 Agent。</Text></If>
+            <Each of={array(draft().threadFallbacks).map((_, index) => ({ id: `${threadFallbackOrder()}:${index}`, index }))} key={row => row.id}>{row => <View class="gap-2">
+              <FallbackEditor client={props.client} draft={draft} hello={() => object(hello.value())} field="threadFallbacks" index={row().index} blocked={mutation.blocked} onChange={(expected, next) => editThreadFallback(row().index, expected, next)} />
+              <View class="flex-row gap-2"><Button label="上移" variant="ghost" disabled={mutation.blocked() || row().index === 0} onPress={() => {
+                const next = moveBotFallback(advisorFallbackDraft(), row().index, -1).fallbacks;
+                if (next) { threadFallbackOrder.update(value => value + 1); change("threadFallbacks", next); }
+              }} />
+                <Button label="下移" variant="ghost" disabled={mutation.blocked() || row().index === array(draft().threadFallbacks).length - 1} onPress={() => {
+                  const next = moveBotFallback(advisorFallbackDraft(), row().index, 1).fallbacks;
+                  if (next) { threadFallbackOrder.update(value => value + 1); change("threadFallbacks", next); }
+                }} />
+                <Button label="移除" variant="ghost" disabled={mutation.blocked()} onPress={() => {
+                  const next = removeBotFallback(advisorFallbackDraft(), row().index).fallbacks;
+                  if (next) { threadFallbackOrder.update(value => value + 1); change("threadFallbacks", next); }
+                }} /></View>
+            </View>}</Each>
+            <Button label="添加线程降级 Agent" disabled={mutation.blocked() || array(draft().threadFallbacks).length >= 3 || botFallbackChoices(object(hello.value()), advisorFallbackDraft(), array(draft().threadFallbacks).length).length === 0} onPress={() => {
+              const next = addBotFallback(advisorFallbackDraft()).fallbacks;
+              if (next) change("threadFallbacks", next);
+            }} />
+            <Text class="text-xs text-muted-foreground">线程用量耗尽或无法回答时，按顺序尝试下一个 Agent。</Text>
           </If>
         </Card></If>
         <Button label="高级配置" variant="ghost" onPress={() => advanced.update(value => !value)} />
