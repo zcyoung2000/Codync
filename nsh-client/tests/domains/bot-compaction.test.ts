@@ -8,7 +8,9 @@ test("Compaction requires a supported saved projection rather than a draft defau
   expect(botCompaction({}, { compaction: "off" })).toBe(null);
   expect(botCompaction({ compaction: "off" }, {})?.value).toBe("off");
   expect(botCompaction({ compaction: "early" }, { compaction: "off" })?.value).toBe("off");
-  expect(botCompaction({ compaction: "nearLimit" }, { compaction: "nearLimit" })?.value).toBe("nearLimit");
+  const nearLimit = botCompaction({ compaction: "nearLimit" }, { compaction: "nearLimit" });
+  expect(nearLimit?.value).toBe("nearLimit");
+  expect(nearLimit?.choices.find(choice => choice.value === "nearLimit")?.disabled).toBe(undefined);
 });
 
 test("Compaction preserves an existing threshold without inventing editable sizes", () => {
@@ -19,7 +21,7 @@ test("Compaction preserves an existing threshold without inventing editable size
     { value: "tokens:125000", title: "125K（当前设置）", disabled: true },
     { value: "off", title: "自动（默认）" },
     { value: "early", title: "提前" },
-    { value: "nearLimit", title: "接近上限", disabled: true },
+    { value: "nearLimit", title: "接近上限" },
   ]);
   expect(draft).toEqual({ compaction: 125000 });
 });

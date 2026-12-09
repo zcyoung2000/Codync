@@ -44,6 +44,7 @@ export function createStore(native: NativeSession) {
   const pollListeners = new Set<() => void>();
   const pendingScopes = new Set<string>();
   let closed = false;
+  const pollBusy = signal(false);
   let timer: ReturnType<typeof setInterval> | undefined;
   let domainMutation: DomainMutation | undefined;
   let sessionId = "";
@@ -78,12 +79,13 @@ export function createStore(native: NativeSession) {
     if (closed) return;
     try {
       const next = object(native.poll());
-      if (next.busy === true) return;
+      if (next.busy === true) { pollBusy.set(true); return; }
       if (next.contract !== 1 || !string(next.sessionId)) throw new Error("原生会话协议不匹配。");
       if (sessionId && next.sessionId !== sessionId) throw new Error("原生会话身份已变化，未接收新投影。");
       sessionId = string(next.sessionId);
       if (next.error) throw new Error(string(object(next.error).message, "原生会话投影不可用。"));
       if (object(object(next.snapshot).truncated).budget === true) throw new Error("原生会话投影超过传输预算；该次投影未接收，已保留上次视图，投影恢复前暂停操作。");
+      pollBusy.set(false);
       fault.set("");
       state.set(next);
       roster.set(array(object(next.snapshot).bots).map(object));
@@ -98,6 +100,7 @@ export function createStore(native: NativeSession) {
         }
       }
     } catch (error) {
+      pollBusy.set(true);
       fault.set(error instanceof Error ? error.message : String(error));
       notify(error instanceof Error ? error.message : String(error));
     }
@@ -403,6 +406,7 @@ export function createStore(native: NativeSession) {
   const close = () => {
     if (closed) return;
     closed = true;
+    pollBusy.set(true);
     state.set({ ...state(), closed: true });
     for (const listener of pollListeners) listener();
     pollListeners.clear();
@@ -430,8 +434,14 @@ export function createStore(native: NativeSession) {
   };
   const openThread = (target: { botId: string; taskId: string; threadId: string }) => selectionAction() === null ? threadNavigation.open(target) : Promise.resolve(false);
   const retryThreadOpen = () => selectionAction() === null ? threadNavigation.retry() : Promise.resolve(false);
+  const computer = computed(() => {
+    if (closed || pollBusy() || state().closed === true || !sessionId) return null;
+    const value = object(object(state().snapshot).computer);
+    return typeof value.id === "string" && value.id && typeof value.name === "string" && value.name
+      ? { id: value.id, name: value.name } : null;
+  });
   return {
-    state: () => state(), snapshot, bots, bot, botId, generation, identity, online, notice: () => notice(), notify, fault: () => fault(), connectionAction: () => connectionAction(), selectionAction: () => selectionAction(), mutationReceipts: () => mutationReceipts(),
+    state: () => state(), snapshot, bots, bot, botId, generation, identity, computer, online, notice: () => notice(), notify, fault: () => fault(), connectionAction: () => connectionAction(), selectionAction: () => selectionAction(), mutationReceipts: () => mutationReceipts(),
     feature, command, submit, complete, acknowledge, wait, tick, close, page, chatSession, startThread,
     mutateWorkQueue: (method: WorkQueueMethod, body: JsonObject, label: string, expected: SubmissionFence) => mutate(method, body, label, expected),
     subscribePoll: (listener: () => void) => { pollListeners.add(listener); return () => { pollListeners.delete(listener); }; },

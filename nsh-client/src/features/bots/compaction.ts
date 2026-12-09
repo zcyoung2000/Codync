@@ -11,7 +11,7 @@ export function botCompaction(saved: JsonObject, draft: JsonObject) {
   const choices: { value: string; title: string; disabled?: boolean }[] = [
     { value: "off", title: "自动（默认）" },
     { value: "early", title: "提前" },
-    { value: "nearLimit", title: "接近上限", disabled: true },
+    { value: "nearLimit", title: "接近上限" },
   ];
   if (sizes) choices.push(...sizes.presets.map(tokens => ({ value: `tokens:${tokens}`, title: `${Math.round(tokens / 1000)}K` })));
   if (!choices.some(choice => choice.value === value)) {

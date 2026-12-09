@@ -193,7 +193,6 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     if (capturedId && props.client.botConfig().id !== capturedId) { notice.set("当前 Bot 已变化，草稿保留，本次未保存。"); return; }
     const payload: JsonObject = {};
     for (const field of editableFields) if (draft()[field] !== undefined) payload[field] = draft()[field];
-    if (payload.compaction === "nearLimit") delete payload.compaction;
     if (capturedId) payload.id = capturedId;
     if (group()) { payload.kind = "group"; payload.members = members(); }
     if (payload.backend !== "custom") payload.command = null;
@@ -352,7 +351,7 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
           <Select label="摘要时机" value={compaction()?.value ?? null} items={compaction()?.choices ?? []} disabled={mutation.blocked()} onChange={value => {
             const current = compaction();
             if (mutation.blocked() || !current || typeof value !== "string" || !current.choices.some(choice => choice.value === value && !choice.disabled)) return;
-            if (value === "off" || value === "early") change("compaction", value);
+            if (value === "off" || value === "early" || value === "nearLimit") change("compaction", value);
             else if (value.startsWith("tokens:")) {
               const tokens = Number(value.slice("tokens:".length));
               if (current.sizes?.presets.includes(tokens)) change("compaction", tokens);
@@ -374,7 +373,7 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
               customCompactionInput.set("");
             }
           }} /></View></If>
-          <If when={string(savedBot().compaction) === "nearLimit"}><Text class="text-xs text-muted-foreground">当前设置为“接近上限”。此只读状态不可由此编辑器写入。</Text></If>
+          <If when={string(savedBot().compaction) === "nearLimit"}><Text class="text-xs text-muted-foreground">当前设置为“接近上限”，由 Host 根据当前模型窗口计算。</Text></If>
         </Card></If>
         <Button label="高级配置" variant="ghost" onPress={() => advanced.update(value => !value)} />
         <If when={advanced()}>
