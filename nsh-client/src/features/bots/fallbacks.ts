@@ -5,7 +5,7 @@ type Choice = { value: string; title: string; backend: string; loginProfile: str
 const key = (login: Login) => JSON.stringify([login.backend, login.loginProfile]);
 const fallbackLogin = (value: unknown): Login => ({ backend: string(object(value).backend), loginProfile: string(object(value).loginProfile) || null });
 
-export function botFallbackChoices(hello: JsonObject, draft: JsonObject, index: number): Choice[] {
+export function botFallbackChoices(hello: JsonObject, draft: JsonObject, index: number, own: JsonObject | null = null): Choice[] {
   const fallbacks = array(draft.fallbacks).map(object);
   const current = fallbacks[index] ?? {};
   const currentLogin = fallbackLogin(current);
@@ -29,7 +29,26 @@ export function botFallbackChoices(hello: JsonObject, draft: JsonObject, index: 
     choices.unshift({ value: key(currentLogin), title: `${string(backend?.name, currentLogin.backend)} · ${string(profile?.name, "默认身份")}（保留当前身份）`, ...currentLogin });
     if (!profile && currentLogin.loginProfile) choices[0].title = `${string(backend?.name, currentLogin.backend)} · ${currentLogin.loginProfile}（保留当前身份）`;
   }
+  const cached = fallbackLogin(own);
+  if (cached.backend && !taken.some(item => key(item) === key(cached)) && !choices.some(choice => choice.value === key(cached))) {
+    const backend = backends.find(row => row.id === cached.backend);
+    const profile = array(backend?.loginProfiles).map(object).find(row => row.id === cached.loginProfile);
+    choices.push({ value: key(cached), title: `${string(backend?.name, cached.backend)} · ${string(profile?.name, cached.loginProfile ?? "默认身份")}（先前身份）`, ...cached });
+  }
   return choices;
+}
+
+export function pickBotFallback(draft: JsonObject, hello: JsonObject, index: number, value: string, own: JsonObject | null) {
+  const fallbacks = array(draft.fallbacks).map(object);
+  const current = fallbacks[index];
+  if (!current) return null;
+  const choice = botFallbackChoices(hello, draft, index, own).find(item => item.value === value);
+  const taken = [fallbackLogin(draft), ...fallbacks.filter((_, row) => row !== index).map(fallbackLogin)];
+  if (!choice || taken.some(item => key(item) === choice.value)) return null;
+  if (current.backend === choice.backend) return { step: { ...current, loginProfile: choice.loginProfile }, own };
+  const restore = own?.backend === choice.backend && !taken.some(item => key(item) === key(fallbackLogin(own)));
+  const step = restore ? own! : { backend: choice.backend, model: null, modelOptions: {} };
+  return { step: { ...step, loginProfile: choice.loginProfile }, own: restore ? null : own ?? current };
 }
 
 export function addBotFallback(draft: JsonObject, hello: JsonObject): JsonObject {

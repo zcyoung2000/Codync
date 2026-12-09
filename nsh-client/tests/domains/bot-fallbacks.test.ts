@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { addBotFallback, botFallbackChoices, moveBotFallback, removeBotFallback } from "../../src/features/bots/fallbacks";
+import { addBotFallback, botFallbackChoices, moveBotFallback, pickBotFallback, removeBotFallback } from "../../src/features/bots/fallbacks";
 
 const hello = { backends: [
   { id: "missing", name: "Missing", available: false },
@@ -36,4 +36,30 @@ test("Fallback move and removal keep model options and custom commands on their 
   expect(removeBotFallback(draft, 1).fallbacks).toEqual([first]);
   expect(moveBotFallback(draft, 0, -1)).toEqual(draft);
   expect(draft.fallbacks).toEqual([first, second]);
+});
+
+test("Fallback agent round trip restores the original command and model while login changes keep settings", () => {
+  const original = { backend: "custom", command: "agent --acp", model: "x", modelOptions: { effort: "high" } };
+  const draft = { backend: "claude", fallbacks: [original] };
+  const away = pickBotFallback(draft, hello, 0, JSON.stringify(["codex", null]), null)!;
+  expect(away.step).toEqual({ backend: "codex", loginProfile: null, model: null, modelOptions: {} });
+  expect(away.own).toEqual(original);
+  const changed = { ...draft, fallbacks: [away.step] };
+  expect(botFallbackChoices(hello, changed, 0, away.own).some(choice => choice.backend === "custom")).toBe(true);
+  const restored = pickBotFallback(changed, hello, 0, JSON.stringify(["custom", null]), away.own)!;
+  expect(restored.step).toEqual({ ...original, loginProfile: null });
+  expect(restored.own).toBe(null);
+  const loginDraft = { backend: "codex", fallbacks: [{ backend: "claude", model: "x", modelOptions: { effort: "high" } }] };
+  expect(pickBotFallback(loginDraft, hello, 0, JSON.stringify(["claude", "work"]), null)!.step)
+    .toEqual({ ...loginDraft.fallbacks[0], loginProfile: "work" });
+});
+
+test("Fallback cached logins cannot be restored over another row or the main login", () => {
+  const own = { backend: "claude", loginProfile: "old", model: "saved", modelOptions: { effort: "high" } };
+  const draft = { backend: "missing", fallbacks: [{ backend: "codex" }, { backend: "claude", loginProfile: "old" }] };
+  expect(botFallbackChoices(hello, draft, 0, own).some(choice => choice.backend === "claude" && choice.loginProfile === "old")).toBe(false);
+  expect(pickBotFallback(draft, hello, 0, JSON.stringify(["claude", "old"]), own)).toBe(null);
+  expect(pickBotFallback(draft, hello, 0, JSON.stringify(["missing", null]), own)).toBe(null);
+  const changed = pickBotFallback(draft, hello, 0, JSON.stringify(["claude", "work"]), own)!;
+  expect(changed.step).toEqual({ backend: "claude", loginProfile: "work", model: null, modelOptions: {} });
 });

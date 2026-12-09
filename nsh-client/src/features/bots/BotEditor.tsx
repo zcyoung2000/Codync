@@ -13,6 +13,7 @@ import { botAgentChoices, botLoginChoices, withBotLogin } from "./logins";
 import { botApprovals, withBotApproval } from "./approvals";
 import { botModels, withBotModel, withBotModelOption } from "./models";
 import { addBotFallback, botFallbackChoices, moveBotFallback, removeBotFallback } from "./fallbacks";
+import { FallbackEditor } from "./FallbackEditor";
 
 const editableFields = ["name", "description", "backend", "command", "loginProfile", "cwd", "permission", "mode", "model", "modelOptions", "fastMode", "fallbacks", "selfFallbacks", "threadAgent", "threadFallbacks", "pinned", "section", "hidden", "notify", "connectors", "skills", "computer", "manageTeam", "offeredToNetwork", "reachableByAssistants", "sharedMemory", "harnessMemory", "compaction", "maxThreads", "threadWorktrees", "slowNearLimit", "projects", "worktreeMode", "sharedFolders", "avatarColor", "avatarShape"];
 
@@ -35,6 +36,7 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
   const mutation = createMutation(props.client);
   const notice = signal("");
   const advanced = signal(false);
+  const fallbackOrder = signal(0);
   const templateOpen = signal(false);
   const templateSource = signal("");
   const templatePreview = signal<JsonObject | null>(null);
@@ -49,8 +51,16 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     draft.update(value => rebaseDraft(value, previous, current));
     previous = current;
   });
-  const change = (key: string, value: Json) => { draft.update(current => ({ ...current, [key]: value })); templateGeneration.update(value => value + 1); templatePreview.set(null); };
-  const chooseLogin = (backend: string, login: string | null) => { draft.update(current => withBotLogin(current, backend, login)); templateGeneration.update(value => value + 1); templatePreview.set(null); };
+  const change = (key: string, value: Json) => { if (key === "fallbacks") fallbackOrder.update(value => value + 1); draft.update(current => ({ ...current, [key]: value })); templateGeneration.update(value => value + 1); templatePreview.set(null); };
+  const chooseLogin = (backend: string, login: string | null) => { fallbackOrder.update(value => value + 1); draft.update(current => withBotLogin(current, backend, login)); templateGeneration.update(value => value + 1); templatePreview.set(null); };
+  const editFallback = (index: number, expected: JsonObject, next: JsonObject) => {
+    if (mutation.blocked() || array(draft().fallbacks)[index] !== expected || next === expected) return;
+    const fallbacks = [...array(draft().fallbacks)];
+    fallbacks[index] = next;
+    draft.update(current => ({ ...current, fallbacks }));
+    templateGeneration.update(value => value + 1);
+    templatePreview.set(null);
+  };
   const approvals = () => botApprovals(draft(), object(models.value()));
   const chooseApproval = (id: string | null) => {
     if (!id || !approvals().choices.some(choice => choice.id === id)) return;
@@ -150,13 +160,15 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
           <Text class="text-xs text-muted-foreground">当前 Agent 用量耗尽、受限或无法启动时，按顺序尝试下一个 Agent；聊天、记忆和工作目录保持不变。</Text>
           <Text class="text-xs text-muted-foreground">使用 API key 的降级 Agent 可能产生费用。</Text>
           <If when={array(draft().fallbacks).length === 0}><Text class="text-sm text-muted-foreground">尚未配置降级 Agent。</Text></If>
-          <Each of={array(draft().fallbacks)}>{(fallback, index) => <View class="gap-2">
-            <Text class="text-sm text-foreground">{index() + 1}. {botFallbackChoices(object(hello.value()), draft(), index()).find(choice => choice.value === JSON.stringify([string(object(fallback()).backend), string(object(fallback()).loginProfile) || null]))?.title ?? string(object(fallback()).backend)}</Text>
-            <View class="flex-row gap-2"><Button label="上移" variant="ghost" disabled={index() === 0} onPress={() => change("fallbacks", moveBotFallback(draft(), index(), -1).fallbacks ?? [])} />
-              <Button label="下移" variant="ghost" disabled={index() === array(draft().fallbacks).length - 1} onPress={() => change("fallbacks", moveBotFallback(draft(), index(), 1).fallbacks ?? [])} />
-              <Button label="移除" variant="ghost" onPress={() => change("fallbacks", removeBotFallback(draft(), index()).fallbacks ?? [])} /></View>
+          <Each of={array(draft().fallbacks).map((_, index) => ({ id: `${fallbackOrder()}:${index}`, index }))} key={row => row.id}>{(row, index) => <View class="gap-2">
+            <FallbackEditor client={props.client} draft={draft} hello={() => object(hello.value())} index={row().index} blocked={mutation.blocked} onChange={(expected, next) => editFallback(row().index, expected, next)} />
+            <View class="flex-row gap-2"><Button label="上移" variant="ghost" disabled={mutation.blocked() || index() === 0} onPress={() => change("fallbacks", moveBotFallback(draft(), index(), -1).fallbacks ?? [])} />
+              <Button label="下移" variant="ghost" disabled={mutation.blocked() || index() === array(draft().fallbacks).length - 1} onPress={() => change("fallbacks", moveBotFallback(draft(), index(), 1).fallbacks ?? [])} />
+              <Button label="移除" variant="ghost" disabled={mutation.blocked()} onPress={() => change("fallbacks", removeBotFallback(draft(), index()).fallbacks ?? [])} /></View>
           </View>}</Each>
-          <Button label="添加降级 Agent" disabled={array(draft().fallbacks).length >= 3 || botFallbackChoices(object(hello.value()), draft(), array(draft().fallbacks).length).length === 0} onPress={() => change("fallbacks", addBotFallback(draft(), object(hello.value())).fallbacks ?? [])} />
+          <Button label="添加降级 Agent" disabled={mutation.blocked() || array(draft().fallbacks).length >= 3 || botFallbackChoices(object(hello.value()), draft(), array(draft().fallbacks).length).length === 0} onPress={() => changeModel(addBotFallback(draft(), object(hello.value())))} />
+          <Switch label="允许 Bot 调整降级链" checked={draft().selfFallbacks !== false} disabled={mutation.blocked()} onChange={value => change("selfFallbacks", value)} />
+          <Text class="text-xs text-muted-foreground">Bot 可以自行修改此列表，例如按你的要求调整。</Text>
         </Card></If>
         <Button label="高级配置" variant="ghost" onPress={() => advanced.update(value => !value)} />
         <If when={advanced()}>
