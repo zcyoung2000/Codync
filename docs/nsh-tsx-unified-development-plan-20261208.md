@@ -632,9 +632,16 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 
 ### U5.2 — Workflows 画布撤销/重做快捷键
 
-- **状态**：实现完成、静态接线待验收；源码与计划修改尚未提交。
+- **状态**：静态接线待验收；提交 `d354b2658dd47edb821d9d35fd5e449f90d2af55` 已推送，测试与真实键盘/焦点未验收。
 - **官方依据**：`official-electron/apps/desktop/src/renderer/views/workflows/keys.ts` 定义画布聚焦且不在输入框时 `mod+z` 撤销、`mod+shift+z` 重做；本阶段不扩展其它快捷键。
 - **现有能力与实现**：NSH 0.8.0 custom View 的 `captureKeys/onKeyDown` 已用于同一画布的集合编辑，且键盘文档明确捕获规则不会抢夺 Input 自身编辑键。只在现有 `collectionEditable()` 条件下捕获两个组合键，并委托页面既有 `travel()`/GraphHistory；依赖当前 selected workflow 且保持只读、pending/Unknown 等既有 graphEditable/mutation 门控。
 - **边界/验证**：不改 native、工作流保存/API 或历史模型；只静态对照官方快捷键、NSH `captureKeys` 语义与页面 GraphHistory。`git diff --check` 可执行；测试/build/check/fmt/Host/Remote/UI 仍禁止，实际键盘焦点与撤销重做未验收。
+
+### U5.3 — Workflows 画布缩放/适配快捷键
+
+- **状态**：代码已实现；静态审查与阶段提交待完成，运行/焦点未验收。
+- **官方依据**：同一官方 `workflows/keys.ts` 定义 `mod+=` 放大、`mod+-` 缩小、`mod+0` 复位比例、`shift+1` 适配画布。
+- **现有能力与实现**：NSH 0.8.0 `View.captureKeys` 使用 canonical keystrokes；复用 WorkflowCanvas 现有 `zoom()`/`fit()` 及 camera transform，仅画布可编辑且已聚焦时处理快捷键，保留当前 pointer/gesture 防并发条件。没有新增状态或协议。
+- **验证/边界**：只做静态官方映射与 `git diff --check`；快捷键/窗口实际焦点、跨平台按键和视觉未验收，测试/build/check/fmt/Host/Remote/UI 保持关闭。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。
