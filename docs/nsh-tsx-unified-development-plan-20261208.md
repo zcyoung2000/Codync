@@ -11,7 +11,7 @@
 
 2026-12-10 当前续作：从 `6038b5421ace099c1dd086a25df0a9e35a051e8b` 建干净集成分支 `codync/nsh-library-io-integration-20261210`，隔离树为 c39 同级 `library-integrate-20261210`。用户后续明确授权“继续执行，给你全部权限”，主会话确认可运行必要测试/check/build/package；下文历史熔断记录保留作历史，不覆盖此次新授权。生产 Host/凭据/Keychain、真实 Remote、旧 native owner 树、18 个保留路径与未跟踪 `docs/nsh-tsx-remote/` 仍不触碰。此次 U7.3 状态及实际验证以文末为准。
 
-2026-12-10 当前整合核验：主集成 `codync/nsh-tsx` 从 `3308512537996006916c0c05d16b0639da533796` 快进到产品代码提交 `fe2ca8a720daab458735ca27c7b0017c798de7bb`，逐提交接入 computer-name / nearLimit native seams 与 TSX；再精确挑选 fixture 单提交 `4ada27e97ee6d44c3e69a2a15b7f9b247b34e11f`（原父 `d122f5e5edfbe04b2ee6d8390a98f84365e758b6`，仅 11 个 fixture 路径，不合并 owner 分支），以 `7fb5ce3fd9a1706dc1ccc29ce8d3370e72536ce8` 修复并验证。当前 HEAD 与 upstream 同为 `5e54c53e0682587187e44d41b4b88d9afe121e8a`；未跟踪 `docs/nsh-tsx-remote/` 保持原样。当前准确测试、包与 OS 限制见文末“当前整合验收”。
+2026-12-10 当前整合核验：主集成 `codync/nsh-tsx` 从 `3308512537996006916c0c05d16b0639da533796` 快进到产品代码提交 `fe2ca8a720daab458735ca27c7b0017c798de7bb`，逐提交接入 computer-name / nearLimit native seams 与 TSX；再精确挑选 fixture 单提交 `4ada27e97ee6d44c3e69a2a15b7f9b247b34e11f`（原父 `d122f5e5edfbe04b2ee6d8390a98f84365e758b6`，仅 11 个 fixture 路径，不合并 owner 分支），以 `7fb5ce3fd9a1706dc1ccc29ce8d3370e72536ce8` 修复并验证，随后更新安全 test harness 与验收记录。当前 HEAD 与 upstream 同为 `3b7a8f8fe81608a42dbb42e13c60ade8b33983ce`；未跟踪 `docs/nsh-tsx-remote/` 保持原样。当前准确测试、包与 OS 限制见文末“当前整合验收”。
 
 ## 状态规则
 
