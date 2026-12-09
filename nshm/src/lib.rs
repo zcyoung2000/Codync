@@ -85,6 +85,9 @@ pub struct UploadFile {
 pub struct Snapshot {
     pub host_status: String,
     pub host_version: String,
+    pub computer_id: Option<String>,
+    pub computer_name: Option<String>,
+    pub computer_identity_generation: u64,
     /// Only true for the child spawned by this Runtime; an existing service is never owned.
     pub host_owned: bool,
     /// None means an external/unknown Host. Phone mode is an explicit, session-only choice.
@@ -192,6 +195,9 @@ impl Default for Snapshot {
         Self {
             host_status: "正在连接 Codync Host…".into(),
             host_version: String::new(),
+            computer_id: None,
+            computer_name: None,
+            computer_identity_generation: 0,
             host_owned: false,
             host_bind: None,
             remote: RemoteSnapshot::default(),
@@ -1442,6 +1448,11 @@ fn event_loop(
         .timeout(Duration::from_secs(45))
         .build()
         .expect("build Codync HTTP client");
+    let hello_client = Client::builder()
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(10))
+        .build()
+        .ok();
     let mut backoff = Duration::from_secs(1);
 
     loop {
@@ -1526,6 +1537,31 @@ fn event_loop(
                         reconnect =
                             apply_event_with_store(&state, &event, Some(&send_receipt_store))
                                 || reconnect;
+                        if event["type"] == "hello"
+                            && let Some(client) = hello_client.as_ref()
+                        {
+                            let identity = {
+                                let current = state.lock().expect("Codync NSH state lock");
+                                current.computer_id.clone().map(|id| {
+                                    (current.computer_identity_generation, id)
+                                })
+                            };
+                            if let Some((generation, computer_id)) = identity
+                                && !shutdown.load(Ordering::SeqCst)
+                                && let Ok(hello) =
+                                    api_call(client, &config, &token, "hello", json!({}))
+                                && !shutdown.load(Ordering::SeqCst)
+                            {
+                                let mut current =
+                                    state.lock().expect("Codync NSH state lock");
+                                apply_computer_hello(
+                                    &mut current,
+                                    generation,
+                                    Some(&computer_id),
+                                    &hello,
+                                );
+                            }
+                        }
                         if event["type"] == "resync" {
                             break;
                         }
@@ -1583,6 +1619,10 @@ fn refresh(config: &Config, state: &Arc<Mutex<Snapshot>>) {
             return;
         }
     };
+    let identity_generation = state
+        .lock()
+        .expect("Codync NSH state lock")
+        .computer_identity_generation;
     match client.get(format!("{}/health", config.base_url)).send() {
         Ok(response) if response.status().is_success() => {
             let version = response
@@ -1601,6 +1641,7 @@ fn refresh(config: &Config, state: &Arc<Mutex<Snapshot>>) {
                             .or(Some(version.as_str()))
                             .unwrap_or_default()
                             .to_owned();
+                        apply_computer_hello(&mut current, identity_generation, None, &hello);
                     }
                     Err(error) => set_offline(
                         state,
@@ -3404,6 +3445,48 @@ fn save_page_data(snapshot: &mut Snapshot, page: &str, value: &Value) {
     }
 }
 
+const COMPUTER_NAME_FALLBACK: &str = "This computer";
+const COMPUTER_NAME_MAX_BYTES: usize = 4096;
+const COMPUTER_ID_MAX_BYTES: usize = 256;
+
+fn computer_id(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= COMPUTER_ID_MAX_BYTES && !id.contains('\0'))
+        .map(str::to_owned)
+}
+
+fn computer_name(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|name| {
+            !name.trim().is_empty() && name.len() <= COMPUTER_NAME_MAX_BYTES && !name.contains('\0')
+        })
+        .map(str::to_owned)
+}
+
+fn apply_computer_hello(
+    current: &mut Snapshot,
+    expected_generation: u64,
+    expected_computer_id: Option<&str>,
+    hello: &Value,
+) {
+    if current.computer_identity_generation != expected_generation {
+        return;
+    }
+    let Some(id) = computer_id(&hello["computerId"]) else {
+        return;
+    };
+    if expected_computer_id.is_some_and(|expected| expected != id) {
+        return;
+    }
+    current.computer_id = Some(id);
+    current.computer_name = Some(
+        computer_name(&hello["name"]).unwrap_or_else(|| COMPUTER_NAME_FALLBACK.to_owned()),
+    );
+    current.computer_identity_generation = current.computer_identity_generation.wrapping_add(1);
+}
+
 #[cfg(test)]
 fn apply_event(state: &Arc<Mutex<Snapshot>>, event: &Value) -> bool {
     apply_event_with_store(state, event, None)
@@ -3420,6 +3503,13 @@ fn apply_event_with_store(
     project_library_event(&mut current, event);
     match event["type"].as_str().unwrap_or_default() {
         "hello" => {
+            current.computer_id = computer_id(&event["computerId"]);
+            current.computer_name = current
+                .computer_id
+                .as_ref()
+                .map(|_| COMPUTER_NAME_FALLBACK.to_owned());
+            current.computer_identity_generation =
+                current.computer_identity_generation.wrapping_add(1);
             current.pending_revision = event["rev"].as_i64().unwrap_or(current.revision);
             current.catch_up_remaining = event["catchUp"].as_i64().unwrap_or(0).max(0);
             save_page_data(&mut current, "usage", &event["usage"]);
@@ -3566,6 +3656,15 @@ fn apply_event_with_store(
         "pairingRequests" => save_page_data(&mut current, "pairing", &event["requests"]),
         "artifact" => save_page_data(&mut current, "library", &event["artifact"]),
         "workflow" => save_page_data(&mut current, "workflows", event),
+        "name" => {
+            if current.computer_id.is_some()
+                && let Some(name) = computer_name(&event["name"])
+            {
+                current.computer_name = Some(name);
+                current.computer_identity_generation =
+                    current.computer_identity_generation.wrapping_add(1);
+            }
+        }
         "resync" => return true,
         _ => {}
     }
@@ -5580,6 +5679,64 @@ mod tests {
             &json!({"type":"entry","rev":15,"entry":{"id":"e1","botId":"b1","seq":1,"kind":"user","data":{"text":"hi"}}}),
         );
         assert_eq!(state.lock().unwrap().revision, 20);
+    }
+
+    #[test]
+    fn computer_name_follows_session_identity_and_fences_stale_hello_results() {
+        let state = Arc::new(Mutex::new(Snapshot::default()));
+        apply_event(
+            &state,
+            &json!({"type":"hello","rev":1,"catchUp":0,"computerId":"computer-a"}),
+        );
+        let (generation, revision) = {
+            let current = state.lock().unwrap();
+            assert_eq!(current.computer_id.as_deref(), Some("computer-a"));
+            assert_eq!(current.computer_name.as_deref(), Some(COMPUTER_NAME_FALLBACK));
+            (current.computer_identity_generation, current.revision)
+        };
+
+        apply_event(&state, &json!({"type":"name","name":"Workshop"}));
+        assert_eq!(state.lock().unwrap().computer_name.as_deref(), Some("Workshop"));
+        {
+            let mut current = state.lock().unwrap();
+            apply_computer_hello(
+                &mut current,
+                generation,
+                Some("computer-a"),
+                &json!({"computerId":"computer-a","name":"stale name"}),
+            );
+            assert_eq!(current.computer_name.as_deref(), Some("Workshop"));
+            assert_eq!(current.revision, revision);
+        }
+
+        apply_event(
+            &state,
+            &json!({"type":"hello","rev":1,"catchUp":0,"computerId":"computer-b"}),
+        );
+        let current = state.lock().unwrap();
+        assert_eq!(current.computer_id.as_deref(), Some("computer-b"));
+        assert_eq!(current.computer_name.as_deref(), Some(COMPUTER_NAME_FALLBACK));
+    }
+
+    #[test]
+    fn computer_name_rejects_unbounded_or_unowned_name_events() {
+        let state = Arc::new(Mutex::new(Snapshot::default()));
+        apply_event(&state, &json!({"type":"name","name":"orphan"}));
+        assert!(state.lock().unwrap().computer_id.is_none());
+
+        apply_event(
+            &state,
+            &json!({"type":"hello","rev":1,"catchUp":0,"computerId":"computer-a"}),
+        );
+        let long_name = "x".repeat(COMPUTER_NAME_MAX_BYTES + 1);
+        apply_event(&state, &json!({"type":"name","name":long_name}));
+        assert_eq!(
+            state.lock().unwrap().computer_name.as_deref(),
+            Some(COMPUTER_NAME_FALLBACK)
+        );
+        apply_event(&state, &json!({"type":"name","name":"Known name"}));
+        apply_event(&state, &json!({"type":"name","name":""}));
+        assert_eq!(state.lock().unwrap().computer_name.as_deref(), Some("Known name"));
     }
 
     #[test]
