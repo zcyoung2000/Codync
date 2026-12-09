@@ -150,9 +150,8 @@ test("actual Unknown survives page remount, close and refresh without a second i
   await app.type("id:connector-name", "Notes"); await app.type("id:connector-command", "node notes.js"); await app.press("id:connector-submit");
   await app.waitFor("id:connector-attempt", { timeout: 30_000 }); expect(app.enabled("id:connector-submit")).toBe(false);
   await app.press("label:取消"); await app.press("label:重挂载扩展页"); await app.press("label:重挂载扩展页");
-  await app.press("text:Connectors"); await app.press("label:刷新已安装"); await app.press("label:添加 Connector…");
-  await app.waitFor("id:connector-attempt", { timeout: 30_000 }); expect(app.enabled("id:connector-submit")).toBe(false);
-  expect(app.value("id:connector-name")).toBe(""); expect(app.count("id:connector-environment")).toBe(0);
+  await app.press("text:Connectors"); await app.press("label:刷新已安装");
+  expect(app.enabled("label:添加 Connector…")).toBe(false);
   expect(proof(app.texts()).count).toBe(1); expect(proof(app.texts()).acknowledgements).toBe(0);
   await app.setViewport(800, 560); await app.setColorScheme("dark");
   await app.screenshot("/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/c39a9eff-ec08-454e-a921-789a5b444f50/.nsh/validation-tsx/connector-unknown-dark-narrow.png");

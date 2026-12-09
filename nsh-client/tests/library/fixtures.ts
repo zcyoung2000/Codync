@@ -64,7 +64,7 @@ export class FakeClient implements FeatureClient {
   mutateReply: ((method: string, body: JsonObject) => Promise<MutationResult> | MutationResult) | null = null;
   constructor() { this.projectReads(); }
   projectReads(mainChat = true): void {
-    receiveLibraryReadState(this, { sessionId: SESSION, generation: this.generation, contextKey: JSON.stringify([SESSION, this.generation, this.selected, mainChat]), mainChat, readArtifact: "whole-v1", readUpload: "whole-v1", readFile: "loaded-entry-chunks-v1" });
+    receiveLibraryReadState(this, { sessionId: SESSION, generation: this.generation, contextKey: JSON.stringify([SESSION, this.generation, this.selected, mainChat]), mainChat, readArtifact: "whole-v1", readUpload: "whole-v1", readFile: "library-entry-chunks-v1" });
   }
   online(): boolean { return this.connected; }
   botId(): string | null { return this.selected; }

@@ -61,12 +61,14 @@ export function RoutinesPage(props: { client: FeatureClient; language?: "zh" | "
     <If when={!props.client.botId()}><Empty title="先选择一个 Bot" description="Routine 与这个 Bot 关联，按设定时间在独立线程运行。" /></If>
     <If when={props.client.botId()}>
       <If when={listing.error() || mutation.error()}><Text role="alert" class="px-5 py-3 text-sm text-destructive">{listing.error() || mutation.error()}</Text></If>
-      <List each={array(object(listing.value()).followUps)} keyExtractor={item => string(object(item).id)} estimatedItemSize={72} class="max-h-40" empty={<View />}>
-        {item => <View class="flex-row items-center gap-3 border-b border-border px-5 py-3">
-          <View class="flex-1 gap-1"><Text class="text-sm text-foreground">{string(object(item()).note)}</Text><Text class="text-xs text-muted-foreground">{formatFollowUp(number(object(item()).at))}</Text></View>
-          <Button label="取消后续任务" variant="ghost" disabled={mutation.blocked()} onPress={() => void act("cancelFollowUp", object(item()))} />
-        </View>}
-      </List>
+      <If when={array(object(listing.value()).followUps).length > 0}>
+        <Scroll class="max-h-40"><View class="gap-1">
+          <Each of={array(object(listing.value()).followUps)} key={item => string(object(item).id)}>{item => <View class="flex-row items-center gap-3 border-b border-border px-5 py-3">
+            <View class="flex-1 gap-1"><Text class="text-sm text-foreground">{string(object(item()).note)}</Text><Text class="text-xs text-muted-foreground">{formatFollowUp(number(object(item()).at))}</Text></View>
+            <Button label="取消后续任务" variant="ghost" disabled={mutation.blocked()} onPress={() => void act("cancelFollowUp", object(item()))} />
+          </View>}</Each>
+        </View></Scroll>
+      </If>
       <List each={array(object(listing.value()).routines)} keyExtractor={item => string(object(item).id)} estimatedItemSize={112} class="flex-1" contentClass="p-5 gap-3"
         empty={<Empty title={listing.loading() ? "正在读取 Routine…" : props.client.online() ? "还没有 Routine" : "Host 未连接"} description="新建排程，或在聊天中让 Bot 设定任务。" />}>
         {item => <Card title={string(object(item()).name)}>

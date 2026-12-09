@@ -1,21 +1,21 @@
 import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { object, string, type FeatureClient, type Json, type JsonObject, type MutationResult } from "../../src/features/contracts";
+import { array, object, string, type FeatureClient, type Json, type JsonObject, type MutationResult } from "../../src/features/contracts";
 import { RoutinesPage } from "../../src/features/routines/RoutinesPage";
 import { ExtensionsPage } from "../../src/features/extensions/ExtensionsPage";
 import { UsagePage } from "../../src/features/settings/UsagePage";
 import { WorkflowsPage } from "../../src/features/workflows/WorkflowsPage";
 import { Button } from "../../src/ui/Button";
 
-function DomainFixture() {
+export function DomainFixture(props: { failFirstSchedule?: boolean } = {}) {
   const page = signal("routines");
   const request = signal<JsonObject>({});
   const notice = signal("");
-  let failScheduleLoad = false;
-  let recoveredSchedule = false;
-  let followUpNote = "检查构建";
-  let showExistingInterval = false;
-  let workflowGraph: JsonObject = { nodes: [{ id: "prompt-a", kind: "prompt", at: { x: 48, y: 48 }, locked: false, fields: { title: "Prompt", text: "Original prompt" } }], edges: [], strokes: [] };
+  const failScheduleLoad = signal(props.failFirstSchedule === true);
+  const recoveredSchedule = signal(false);
+  const followUpNote = signal("检查构建");
+  const showExistingInterval = signal(false);
+  let workflowGraph: JsonObject = { nodes: [{ id: "prompt-a", kind: "prompt", at: { x: 48, y: 48 }, locked: false, fields: { text: "Original prompt" } }], edges: [], strokes: [] };
   let workflowRevision = 7;
   const workflow = () => ({ id: "workflow-a", title: "Review", source: "graph", graph: workflowGraph, revision: workflowRevision, enabled: true });
   const client: FeatureClient = {
@@ -25,15 +25,15 @@ function DomainFixture() {
       if (method === "routineSchedule") {
         if (body.draft && object(body.draft).kind === "keep") return { draft: body.draft, triggers: [{ type: "interval", intervalSeconds: 1800 }], summary: "保留 Bot 的每 30 分钟排程" };
         if (!body.draft && array(body.triggers).some(trigger => object(trigger).type === "interval")) return { draft: { kind: "interval", original: body.triggers }, triggers: body.triggers, summary: "保留 Bot 的每 30 分钟排程" };
-        if (!body.draft && failScheduleLoad) {
-          failScheduleLoad = false;
-          recoveredSchedule = true;
+        if (!body.draft && failScheduleLoad()) {
+          failScheduleLoad.set(false);
+          recoveredSchedule.set(true);
           throw new Error("fixture：首次排程读取失败");
         }
-        const draft = body.draft ? object(body.draft) : { kind: "cron", calendarStyle: "daily", hour: recoveredSchedule ? 17 : 9, minute: 0, zone: "UTC", original: [] };
+        const draft = body.draft ? object(body.draft) : { kind: "cron", calendarStyle: "daily", hour: recoveredSchedule() ? 17 : 9, minute: 0, zone: "UTC", original: [] };
         return { draft, triggers: [{ type: "cron", expression: `${Number(draft.minute)} ${Number(draft.hour)} * * *`, timeZone: string(draft.zone) }], summary: "隔离 fixture 排程预览" };
       }
-      if (method === "routines") return { routines: showExistingInterval ? [{ id: "interval-routine", botId: "fixture-bot", name: "Existing interval", instruction: "Keep original trigger", triggers: [{ type: "interval", intervalSeconds: 1800 }] }] : [], runs: [], followUps: [{ id: "follow-up", botId: "fixture-bot", at: Date.now() - 1, note: followUpNote }] };
+      if (method === "routines") return { routines: showExistingInterval() ? [{ id: "interval-routine", botId: "fixture-bot", name: "Existing interval", instruction: "Keep original trigger", triggers: [{ type: "interval", intervalSeconds: 1800 }] }] : [], runs: [], followUps: [{ id: "follow-up", botId: "fixture-bot", at: Date.now() - 1, note: followUpNote() }] };
       if (method === "workflows") return { workflows: [workflow()] };
       if (method === "workflow") return { workflow: workflow() };
       if (method === "workflowVersions") return { versions: [] };
@@ -51,9 +51,9 @@ function DomainFixture() {
     },
   };
   return <View class="flex-1 bg-background">
-    <Button label="模拟下次排程加载失败" onPress={() => { failScheduleLoad = true; }} />
-    <Button label="模拟后台跟进变更" onPress={() => { followUpNote = "后台新增的跟进内容"; }} />
-    <Button label="模拟已有 interval Routine" onPress={() => { showExistingInterval = true; }} />
+    <Button testID="fixture-fail-next-schedule" label={failScheduleLoad() ? "已设置下次排程读取失败" : "模拟下次排程加载失败"} onPress={() => failScheduleLoad.set(true)} />
+    <Button label="模拟后台跟进变更" onPress={() => followUpNote.set("后台新增的跟进内容")} />
+    <Button label="模拟已有 interval Routine" onPress={() => showExistingInterval.set(true)} />
     <View class="flex-row gap-2 p-2"><Text class="text-xs text-muted-foreground">隔离领域页面 · 无 Host 网络</Text><Each of={["routines", "workflows", "extensions", "usage"]}>{name => <Button label={`展示 ${name()}`} onPress={() => page.set(name())} />}</Each></View>
     <If when={page() === "routines"}><RoutinesPage client={client} /></If>
     <If when={page() === "extensions"}><ExtensionsPage client={client} /></If>

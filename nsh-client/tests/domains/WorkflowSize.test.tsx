@@ -11,7 +11,7 @@ test("workflow node width uses official bounds and graph save payload", async ()
   const app = await open("./DomainFixture.tsx", { width: 1400, height: 900, platform: "macos" });
   await app.press("label:展示 workflows");
   await app.press("label:Review");
-  await app.press("label:编辑 Prompt");
+  await app.press("id:workflow-canvas-edit-prompt-a");
   expect(app.value("id:workflow-node-width")).toBe("296");
   await app.clear("id:workflow-node-width");
   await app.type("id:workflow-node-width", "700");

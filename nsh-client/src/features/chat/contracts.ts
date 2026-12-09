@@ -93,7 +93,7 @@ export interface ReactionObservation {
   source: "canonical" | "freshRead" | "event";
 }
 
-export interface ReactionResult extends MutationResult {
+export interface ReactionResult extends Omit<MutationResult, "target"> {
   target: EntryTarget;
   observation?: ReactionObservation;
 }
@@ -130,7 +130,7 @@ export type EntryAction =
   | { kind: "decision"; entry: EntryTarget; choice: string }
   | { kind: "steer" | "unqueue"; entry: EntryTarget };
 
-export interface ActionReceipt extends MutationResult {
+export interface ActionReceipt extends Omit<MutationResult, "target"> {
   target: ChatTarget;
   entry?: EntryTarget;
 }

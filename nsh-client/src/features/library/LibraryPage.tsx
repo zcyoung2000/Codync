@@ -76,7 +76,7 @@ function ItemRow(props: { item: () => Item; store: LibraryStore; state: State })
   const title = () => { const item = props.item(); return item.kind === "artifact" ? item.artifact.title : item.name; };
   const kind = () => props.item().kind === "artifact" ? "产物" : props.item().kind === "file" ? "Bot 文件" : "用户附件";
   const picture = () => { const item = props.item(); const image = props.state().image; return item.kind !== "artifact" && image && sameFile(item, image.target) ? image : null; };
-  const canOpen = () => { const item = props.item(); return item.kind === "artifact" || item.kind === "file" && !!item.sha256 && item.size > 0 && item.size <= 20 * 1048576 || item.kind === "attachment" && isImage(item); };
+  const canOpen = () => { const item = props.item(); return item.kind === "artifact" || item.kind === "file" && !!item.sha256 && item.size <= 20 * 1048576 || item.kind === "attachment" && isImage(item); };
   const open = () => {
     const item = props.item();
     if (item.kind === "artifact") props.store.open(item.artifact); else props.store.preview(item);

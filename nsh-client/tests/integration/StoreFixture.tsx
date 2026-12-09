@@ -6,6 +6,7 @@ import { object, string, type JsonObject } from "../../src/features/contracts";
 import { Button } from "../../src/ui/Button";
 
 class ScriptedSession implements NativeSession {
+  readonly generation = "1";
   selected: string | null = null;
   busy = false;
   pollError = false;

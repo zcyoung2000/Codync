@@ -29,7 +29,7 @@ export class WorkflowInkGesture {
   private active = true;
   private readonly camera: Camera;
 
-  constructor(readonly workflowId: string, readonly graph: JsonObject, readonly tool: WorkflowDrawingTool, camera: Camera, at: Point, private readonly color = "#1c1c1e", private readonly id = crypto.randomUUID()) {
+  constructor(readonly workflowId: string, readonly graph: JsonObject, readonly tool: WorkflowDrawingTool, camera: Camera, at: Point, private readonly color = "#1c1c1e", private readonly id: string = crypto.randomUUID()) {
     this.camera = { ...camera };
     this.next = graph;
     this.problem = workflowDrawingProblem(graph);

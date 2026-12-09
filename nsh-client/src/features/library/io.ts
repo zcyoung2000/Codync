@@ -15,7 +15,7 @@ export function check(current: Guard, started: number): void {
 
 function decoded(value: unknown, size: number, length: number): Uint8Array {
   const reply = record(value);
-  if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_IMAGE || length <= 0 || reply.size !== size || typeof reply.data !== "string"
+  if (!Number.isSafeInteger(size) || size < 0 || size > MAX_IMAGE || length < 0 || reply.size !== size || typeof reply.data !== "string"
     || reply.data.length !== 4 * Math.ceil(length / 3) || !/^[A-Za-z0-9+/]*={0,2}$/.test(reply.data)) throw new Error("文件分块 size、offset 或 base64 长度不匹配");
   const bytes = Buffer.from(reply.data, "base64");
   if (bytes.length !== length || bytes.toString("base64") !== reply.data) throw new Error("文件 base64 内容或解码长度无效");
@@ -85,7 +85,7 @@ export function dimensions(bytes: Uint8Array): { mime: string; width: number; he
 }
 
 export async function readFileBytes(client: FeatureClient, target: FileItem, current: Guard): Promise<Uint8Array> {
-  if (!Number.isSafeInteger(target.size) || target.size <= 0 || target.size > MAX_IMAGE || target.kind === "attachment" && !isImage(target)
+  if (!Number.isSafeInteger(target.size) || target.size < 0 || target.size > MAX_IMAGE || target.kind === "attachment" && (target.size === 0 || !isImage(target))
     || target.kind === "file" && !target.sha256) throw new Error("只支持 20 MiB 内的可校验 Bot 文件或位图附件");
   const started = Date.now();
   const method = target.kind === "attachment" ? "readUpload" : "readFile";
@@ -106,7 +106,7 @@ export async function readFileBytes(client: FeatureClient, target: FileItem, cur
   check(active, started);
   if (!list.some(item => item.kind !== "artifact" && sameFile(item, target))) throw new Error("Library 文件来源 entry/file/version 已变化");
   const bytes = new Uint8Array(target.size);
-  for (let offset = 0; offset < bytes.length;) {
+  for (let offset = 0; offset < bytes.length || offset === 0 && bytes.length === 0;) {
     check(active, started);
     const value = record(await client.read("readFile", { botId: target.botId, entryId: target.entryId, fileId: target.id, offset }));
     check(active, started);
@@ -114,7 +114,9 @@ export async function readFileBytes(client: FeatureClient, target: FileItem, cur
     if (value.integrity !== "chunk-only-verify-whole-file-sha256" || source.entryId !== target.entryId || source.fileId !== target.id
       || source.name !== target.name || source.size !== target.size || source.sha256 !== target.sha256 || source.offset !== offset) throw new Error("Bot 文件分块目标、版本或 offset 不匹配");
     const part = chunk(value, target.size, offset);
-    bytes.set(part, offset); offset += part.length;
+    bytes.set(part, offset);
+    if (part.length === 0) break;
+    offset += part.length;
   }
   if (createHash("sha256").update(bytes).digest("hex") !== target.sha256) throw new Error("Bot 文件 SHA-256 不匹配");
   check(active, started);

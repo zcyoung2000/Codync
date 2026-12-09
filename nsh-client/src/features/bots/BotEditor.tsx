@@ -351,7 +351,7 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
         <If when={compaction()}><Card title="长聊天摘要">
           <Select label="摘要时机" value={compaction()?.value ?? null} items={compaction()?.choices ?? []} disabled={mutation.blocked()} onChange={value => {
             const current = compaction();
-            if (mutation.blocked() || !current || !current.choices.some(choice => choice.value === value && !choice.disabled)) return;
+            if (mutation.blocked() || !current || typeof value !== "string" || !current.choices.some(choice => choice.value === value && !choice.disabled)) return;
             if (value === "off" || value === "early") change("compaction", value);
             else if (value.startsWith("tokens:")) {
               const tokens = Number(value.slice("tokens:".length));

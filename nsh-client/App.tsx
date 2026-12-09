@@ -33,7 +33,7 @@ function DesktopApp() {
     const mainChat = store.snapshot().selectedThread == null;
     untracked(() => receiveLibraryReadState(store.feature, ready ? {
       sessionId: String(state.sessionId), generation, contextKey, mainChat,
-      readArtifact: "whole-v1", readUpload: "whole-v1", readFile: "loaded-entry-chunks-v1",
+      readArtifact: "whole-v1", readUpload: "whole-v1", readFile: "library-entry-chunks-v1",
     } : null));
   });
   effect(() => {

@@ -49,7 +49,7 @@ export function deleteWorkflowNodes(graph: JsonObject, selected: readonly string
   return { ...graph, nodes: nodes(graph).filter(node => !dropped.has(string(node.id))), edges: array(graph.edges).filter(raw => !dropped.has(string(object(raw).from)) && !dropped.has(string(object(raw).to))) };
 }
 
-export function duplicateWorkflowNodes(graph: JsonObject, selected: readonly string[], makeId = () => crypto.randomUUID()): { graph: JsonObject; ids: string[] } {
+export function duplicateWorkflowNodes(graph: JsonObject, selected: readonly string[], makeId: () => string = () => crypto.randomUUID()): { graph: JsonObject; ids: string[] } {
   const originals = nodes(graph).filter(node => selected.includes(string(node.id)));
   if (!originals.length) return { graph, ids: [] };
   const ids = new Map<string, string>();

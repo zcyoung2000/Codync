@@ -4,13 +4,14 @@ export function withAdvisor(draft: JsonObject, enabled: boolean, hello: JsonObje
   if (!enabled) return { ...draft, threadAgent: null, threadFallbacks: [] };
   if (draft.threadAgent) return draft;
   if (draft.backend !== "custom") {
-    const agent = { backend: draft.backend, loginProfile: draft.loginProfile ?? null, model: draft.model ?? null, modelOptions: object(draft.modelOptions) };
+    const agent: JsonObject = { backend: draft.backend, loginProfile: draft.loginProfile ?? null, model: draft.model ?? null, modelOptions: object(draft.modelOptions) };
     return { ...draft, threadAgent: agent, threadFallbacks: array(draft.fallbacks) };
   }
   const backends = array(hello.backends).map(object);
   const first = backends.find(backend => backend.available === true) ?? backends[0];
   if (!first || !string(first.id)) return draft;
-  return { ...draft, threadAgent: { backend: first.id, loginProfile: null, model: null, modelOptions: {} }, threadFallbacks: [] };
+  const threadAgent: JsonObject = { backend: first.id, loginProfile: null, model: null, modelOptions: {} };
+  return { ...draft, threadAgent, threadFallbacks: [] };
 }
 
 export function withAdvisorModel(draft: JsonObject, next: JsonObject): JsonObject {
@@ -33,7 +34,7 @@ export function withAdvisorLogin(draft: JsonObject, backend: string, loginProfil
   if (!draft.threadAgent) return draft;
   const current = object(draft.threadAgent);
   if (current.backend === backend && (current.loginProfile ?? null) === loginProfile) return draft;
-  const threadAgent = current.backend === backend ? { ...current, loginProfile } : { backend, loginProfile, model: null, modelOptions: {} };
+  const threadAgent: JsonObject = current.backend === backend ? { ...current, loginProfile } : { backend, loginProfile, model: null, modelOptions: {} };
   const next: JsonObject = { ...draft, threadAgent };
   if (draft.threadFallbacks !== undefined) next.threadFallbacks = array(draft.threadFallbacks).filter(raw => {
     const row = object(raw);

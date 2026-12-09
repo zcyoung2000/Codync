@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { object } from "../../src/features/contracts";
 import { createUsageProviderList, usageHasNoReading, usageOutOfDate, usageResetLine, usageWindowTitle } from "../../src/features/settings/usage-model";
 import { followUpLine } from "../../src/features/routines/follow-up";
 
@@ -78,11 +79,11 @@ test("Usage clears first-seen ordering when the read state is cleared", () => {
 });
 
 test("Usage chooser marks shown services without readings across all login profiles", () => {
-  const usage = { providers: [
+  const usage = object({ providers: [
     { id: "default-reading", windows: [{ id: "one", percent: 10 }] },
     { id: "profile-reading", windows: [], loginProfiles: [{ id: "work", windows: [{ id: "two", percent: 20 }] }] },
     { id: "empty", windows: [], loginProfiles: [{ id: "work", windows: [] }] },
-  ] };
+  ] });
   expect(usageHasNoReading({ id: "missing", shown: true }, usage)).toBe(true);
   expect(usageHasNoReading({ id: "empty", shown: true }, usage)).toBe(true);
   expect(usageHasNoReading({ id: "default-reading", shown: true }, usage)).toBe(false);
@@ -92,14 +93,14 @@ test("Usage chooser marks shown services without readings across all login profi
 
 test("Routine editor submits previewed triggers and a numeric bounded timeout", async () => {
   const app = await open("./DomainFixture.tsx", { width: 1200, height: 800, platform: "macos" });
-  await app.waitFor("text:检查构建");
+  await app.waitUntil(() => app.texts().includes("检查构建"), { timeout: 5_000 });
   await app.waitFor("text:即将跟进");
   await app.press("label:新建 Routine…");
   await app.waitFor("text:隔离 fixture 排程预览");
   await app.type("label:名称", "Morning review");
   await app.type("label:任务指令", "Review the notes");
   await app.press("label:保存");
-  await app.waitFor("text:隔离 fixture：保存 Routine");
+  await app.waitUntil(() => app.texts().some(text => text.includes('"method":"saveRoutine"')), { timeout: 5_000 });
   const request = JSON.parse(app.texts().find(text => text.startsWith("request:"))!.slice(8));
   expect(request.method).toBe("saveRoutine");
   expect(request.body.triggers).toEqual([{ type: "cron", expression: "0 9 * * *", timeZone: "UTC" }]);
@@ -110,7 +111,7 @@ test("Routine editor submits previewed triggers and a numeric bounded timeout", 
 
 test("Routine listing refreshes background changes without a manual refresh or mutation", async () => {
   const app = await open("./DomainFixture.tsx", { width: 1200, height: 800, platform: "macos" });
-  await app.waitFor("text:检查构建");
+  await app.waitUntil(() => app.texts().includes("检查构建"), { timeout: 5_000 });
   await app.press("label:模拟后台跟进变更");
   await app.waitFor("text:后台新增的跟进内容");
   expect(app.texts()).not.toContain("检查构建");
@@ -130,10 +131,9 @@ test("Routine editor keeps Bot-defined interval triggers instead of offering uns
 }, 30_000);
 
 test("Routine initial-load retry recovers the Host schedule and retains entered text", async () => {
-  const app = await open("./DomainFixture.tsx", { width: 1200, height: 800, platform: "macos" });
-  await app.press("label:模拟下次排程加载失败");
+  const app = await open("./RoutineRecoveryFixture.tsx", { width: 1200, height: 800, platform: "macos" });
   await app.press("label:新建 Routine…");
-  await app.waitFor("text:Error: fixture：首次排程读取失败");
+  await app.waitUntil(() => app.texts().includes("Error: fixture：首次排程读取失败"), { timeout: 5_000 });
   await app.type("label:名称", "Recovered routine");
   await app.type("label:任务指令", "Retain these instructions");
   expect(app.texts()).not.toContain("触发方式");
@@ -141,7 +141,7 @@ test("Routine initial-load retry recovers the Host schedule and retains entered 
   await app.press("label:重试加载排程");
   await app.waitFor("text:隔离 fixture 排程预览");
   await app.press("label:保存");
-  await app.waitFor("text:隔离 fixture：保存 Routine");
+  await app.waitUntil(() => app.texts().some(text => text.includes('"method":"saveRoutine"')), { timeout: 5_000 });
   const request = JSON.parse(app.texts().find(text => text.startsWith("request:"))!.slice(8));
   expect(request.body.name).toBe("Recovered routine");
   expect(request.body.instruction).toBe("Retain these instructions");
@@ -156,7 +156,7 @@ test("Extensions tabs open the custom connector form and preserve its official p
   await app.type("label:名称", "Fixture connector");
   await app.type("label:启动命令", "fixture-server --stdio");
   await app.press("label:安装");
-  await app.waitFor("text:隔离 fixture：安装扩展");
+  await app.waitUntil(() => app.texts().some(text => text.includes('"method":"installConnector"')), { timeout: 5_000 });
   const request = JSON.parse(app.texts().find(text => text.startsWith("request:"))!.slice(8));
   expect(request.method).toBe("installConnector");
   expect(request.body.name).toBe("Fixture connector");
@@ -179,7 +179,7 @@ test("Workflow prompt fields save the official text key and base revision", asyn
   await app.press("label:展示 workflows");
   await app.waitFor("text:Review");
   await app.press("label:Review");
-  await app.press("label:编辑 Prompt");
+  await app.press("id:workflow-canvas-edit-prompt-a");
   await app.clear("label:内容");
   await app.type("label:内容", "Updated prompt");
   await app.press("label:保存");
@@ -194,7 +194,7 @@ test("Workflow graph undo and redo preserve the actual field editor value", asyn
   const app = await open("./DomainFixture.tsx", { width: 1400, height: 900, platform: "macos" });
   await app.press("label:展示 workflows");
   await app.press("label:Review");
-  await app.press("label:编辑 Prompt");
+  await app.press("id:workflow-canvas-edit-prompt-a");
   await app.clear("label:内容");
   await app.type("label:内容", "New prompt");
   await app.press("label:撤销图编辑");

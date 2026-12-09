@@ -14,8 +14,9 @@ const hasInput = (kind: string) => ["agent", "condition", "approval", "output"].
 const hasOutput = (kind: string) => ["trigger", "prompt", "agent", "condition", "approval"].includes(kind);
 const annotation = (kind: string) => ["text", "note", "shape"].includes(kind);
 const objectValue = (value: unknown) => value !== null && typeof value === "object" && !Array.isArray(value);
+const cloneJson = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-export function makeWorkflowNode(kind: string, at: { x: number; y: number }, id = crypto.randomUUID()): JsonObject {
+export function makeWorkflowNode(kind: string, at: { x: number; y: number }, id: string = crypto.randomUUID()): JsonObject {
   if (!isKind(kind)) throw new Error("此节点类型尚不支持编辑。");
   const fields: JsonObject = {};
   if (kind === "trigger") fields.trigger = "manual";
@@ -35,12 +36,12 @@ export function copyWorkflowTitle(title: string): string {
   return (next.length > 160 ? next.slice(0, 160).trim() : next) || "Workflow";
 }
 
-export function cloneWorkflowGraphWithNewIds(graph: JsonObject, makeId = () => crypto.randomUUID()): JsonObject {
+export function cloneWorkflowGraphWithNewIds(graph: JsonObject, makeId: () => string = () => crypto.randomUUID()): JsonObject {
   const nodes = array(graph.nodes).map(object);
   const edges = array(graph.edges).map(object);
   const strokes = array(graph.strokes).map(object);
   const nodeIds = new Map(nodes.map(node => [string(node.id), makeId()]));
-  const copiedNodes = nodes.map(node => ({ ...structuredClone(node), id: nodeIds.get(string(node.id))! }));
+  const copiedNodes = nodes.map(node => ({ ...cloneJson(node), id: nodeIds.get(string(node.id))! }));
   const copiedEdges = edges.map(edge => {
     const from = nodeIds.get(string(edge.from)) ?? string(edge.from);
     const to = nodeIds.get(string(edge.to)) ?? string(edge.to);
@@ -49,8 +50,8 @@ export function cloneWorkflowGraphWithNewIds(graph: JsonObject, makeId = () => c
     const port = order ? "order" : "text";
     return { ...edge, id: branch ? `${from}.${branch}>${to}:${port}` : `${from}>${to}:${port}`, from, to };
   });
-  const copiedStrokes = strokes.map(stroke => ({ ...structuredClone(stroke), id: makeId() }));
-  return { ...structuredClone(graph), nodes: copiedNodes, edges: copiedEdges, strokes: copiedStrokes };
+  const copiedStrokes = strokes.map(stroke => ({ ...cloneJson(stroke), id: makeId() }));
+  return { ...cloneJson(graph), nodes: copiedNodes, edges: copiedEdges, strokes: copiedStrokes };
 }
 
 export function workflowNodeTitle(node: JsonObject): string {

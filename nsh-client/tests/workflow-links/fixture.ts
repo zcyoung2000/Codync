@@ -1,4 +1,4 @@
-import { object, type FeatureClient, type JsonObject } from "../../src/features/contracts";
+import { object, type FeatureClient, type Json, type JsonObject } from "../../src/features/contracts";
 import { validate } from "../../../official-electron/apps/desktop/src/renderer/views/workflows/validate";
 import type { Graph } from "../../../official-electron/apps/desktop/src/renderer/views/workflows/workflow";
 
@@ -17,11 +17,11 @@ export function linkClient(changed: (request: JsonObject) => void): FeatureClien
     { id: "links", title: "Release routing" },
     { id: "readonly", title: "Read only routing", editMode: "readOnly" },
     { id: "unknown", title: "Unconfirmed routing" },
-  ].map(row => ({ ...row, graph: copy(linkGraph), revision: 31, source: "graph", enabled: true }));
+  ].map(row => ({ ...row, graph: copy(linkGraph), revision: 31, source: "graph", enabled: true }) as JsonObject);
   let count = 0;
   return {
     online: () => true, botId: () => null, botConfig: () => ({}), notify: () => {},
-    async read(method, body) {
+    async read(method, body): Promise<Json> {
       if (method === "workflows") return { workflows: copy(rows) };
       if (method === "workflow") return { workflow: copy(rows.find(row => row.id === body.id)!) };
       if (method === "workflowVersions") return { versions: [] };

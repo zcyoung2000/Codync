@@ -1,16 +1,16 @@
 import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { array, object, type FeatureClient, type JsonObject } from "../../src/features/contracts";
+import { array, object, type FeatureClient, type Json, type JsonObject } from "../../src/features/contracts";
 import { WorkflowsPage } from "../../src/features/workflows/WorkflowsPage";
 
 const copy = <Value,>(value: Value): Value => JSON.parse(JSON.stringify(value));
 const originalGraph: JsonObject = {
   nodes: [
-    { id: "prompt-a", kind: "prompt", at: { x: 32, y: 32 }, locked: false, fields: { title: "Prompt", text: "Review the release notes and preserve the existing fields." } },
-    { id: "note-a", kind: "note", at: { x: 32, y: 300 }, size: { width: 220, height: 224 }, locked: false, fields: { title: "Note", text: "Keep this note's stored height." } },
-    { id: "locked-a", kind: "agent", at: { x: 760, y: 32 }, size: { width: 350, height: 240 }, locked: true, fields: { title: "Locked", task: "Locked node" } },
+    { id: "prompt-a", kind: "prompt", at: { x: 32, y: 32 }, locked: false, fields: { text: "Review the release notes and preserve the existing fields." } },
+    { id: "note-a", kind: "note", at: { x: 32, y: 300 }, size: { width: 220, height: 224 }, locked: false, fields: { text: "Keep this note's stored height." } },
+    { id: "locked-a", kind: "agent", at: { x: 760, y: 32 }, size: { width: 350, height: 240 }, locked: true, fields: { task: "Locked node" } },
   ],
-  edges: [{ id: "prompt-note", from: "prompt-a", to: "note-a", type: "text" }],
+  edges: [],
   strokes: [],
 };
 
@@ -23,7 +23,7 @@ function Fixture() {
   }]));
   const client: FeatureClient = {
     online: () => true, botId: () => null, botConfig: () => ({}), notify: () => {},
-    async read(method, body) {
+    async read(method, body): Promise<Json> {
       if (method === "workflows") return { workflows: [...workflows.values()].map(value => copy(value)) };
       if (method === "workflow") return { workflow: copy(workflows.get(String(body.id))!) };
       if (method === "workflowVersions") return { versions: [] };

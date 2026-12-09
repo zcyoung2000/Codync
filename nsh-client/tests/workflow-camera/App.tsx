@@ -1,6 +1,6 @@
 import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import type { FeatureClient } from "../../src/features/contracts";
+import type { FeatureClient, Json } from "../../src/features/contracts";
 import { WorkflowsPage } from "../../src/features/workflows/WorkflowsPage";
 import { copy, graph } from "./fixture";
 
@@ -12,7 +12,7 @@ function Fixture() {
   ];
   const client: FeatureClient = {
     online: () => true, botId: () => null, botConfig: () => ({}), notify: () => {},
-    async read(method, body) {
+    async read(method, body): Promise<Json> {
       if (method === "workflows") return { workflows: copy(workflows) };
       if (method === "workflow") return { workflow: copy(workflows.find(value => value.id === body.id)!) };
       if (method === "workflowVersions") return { versions: [] };

@@ -3,6 +3,7 @@ import { createPreferences, type PreferencesStorage } from "../../src/app/prefer
 
 const flush = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 const saved = { appearance: "light", language: "en", textSize: "large", groupBots: false, notifyReplies: false, activityWindow: true };
+const restoredSaved = { ...saved, foldedThreadSections: [], threadFilter: "all", threadGrouping: "bot", threadOrder: "status", threadActive: false };
 
 test("changes before restoration wait for the original settings and preserve every untouched field", async () => {
   let resolve!: (value: string | null) => void;
@@ -18,7 +19,7 @@ test("changes before restoration wait for the original settings and preserve eve
     expect(preferences.error()).toContain("仍在读取");
     resolve(JSON.stringify(saved));
     await flush();
-    const expected = { ...saved, appearance: "dark", notifyReplies: true };
+    const expected = { ...restoredSaved, appearance: "dark", notifyReplies: true };
     expect(preferences.value()).toEqual(expected);
     expect(writes.map(value => JSON.parse(value))).toEqual([expected]);
     expect(appearances).toEqual(["dark", "dark", "dark"]);
@@ -76,7 +77,7 @@ test("a failed write stays unconfirmed with no automatic replay until a new expl
     expect(preferences.error()).toContain("保存结果未确认");
     preferences.update({ notifyReplies: true });
     await flush();
-    expect(writes.map(value => JSON.parse(value))).toEqual([{ ...saved, appearance: "dark" }, { ...saved, appearance: "dark", notifyReplies: true }]);
+    expect(writes.map(value => JSON.parse(value))).toEqual([{ ...restoredSaved, appearance: "dark" }, { ...restoredSaved, appearance: "dark", notifyReplies: true }]);
     expect(preferences.error()).toBe("");
   } finally { preferences.close(); }
 });

@@ -8,7 +8,7 @@ export type LibraryReadState = Readonly<{
   mainChat: boolean;
   readArtifact: "whole-v1" | null;
   readUpload: "whole-v1" | null;
-  readFile: "loaded-entry-chunks-v1" | null;
+  readFile: "library-entry-chunks-v1" | null;
 }>;
 
 const states = new WeakMap<FeatureClient, LibraryReadState>();
@@ -20,7 +20,7 @@ export function receiveLibraryReadState(client: FeatureClient, value: LibraryRea
     && typeof value.contextKey === "string" && value.contextKey.length > 0 && value.contextKey.length <= 2048
     && typeof value.mainChat === "boolean" && (value.readArtifact === null || value.readArtifact === "whole-v1")
     && (value.readUpload === null || value.readUpload === "whole-v1")
-    && (value.readFile === null || value.readFile === "loaded-entry-chunks-v1");
+    && (value.readFile === null || value.readFile === "library-entry-chunks-v1");
   const next = value && valid ? Object.freeze({ sessionId: value.sessionId, generation: value.generation, contextKey: value.contextKey, mainChat: value.mainChat,
     readArtifact: value.readArtifact, readUpload: value.readUpload, readFile: value.readFile }) : null;
   if ((previous && next && JSON.stringify(previous) === JSON.stringify(next)) || (!previous && !next)) return;

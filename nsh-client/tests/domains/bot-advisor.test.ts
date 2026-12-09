@@ -1,4 +1,5 @@
 import { expect, test } from "nsh/test";
+import { object } from "../../src/features/contracts";
 import { advisorLoginChoices, withAdvisor, withAdvisorLogin, withAdvisorModel } from "../../src/features/bots/advisor";
 
 test("Advisor mode starts from the bot agent and copies its model and fallback chain", () => {
@@ -47,12 +48,12 @@ test("Advisor login changes preserve same-agent settings and remove only the mat
 });
 
 test("Advisor login choices keep the current signed-out identity without conflating named profiles with the default", () => {
-  const hello = { backends: [{ id: "claude", loginProfiles: [
+  const hello = object({ backends: [{ id: "claude", loginProfiles: [
     { id: "default", name: "Work", signedIn: true },
     { id: "null", name: "Other", signedIn: true },
     { id: "old", name: "Old", signedIn: false },
     { id: "unused", signedIn: false },
-  ] }] };
+  ] }] });
   expect(advisorLoginChoices(hello, { backend: "claude", loginProfile: "old" })).toEqual([
     { value: "null", title: "默认身份", loginProfile: null },
     { value: '"default"', title: "Work", loginProfile: "default" },

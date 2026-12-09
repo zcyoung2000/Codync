@@ -247,7 +247,7 @@ export function createStore(native: NativeSession) {
       const epoch = generation();
       const captured = scoped ? identity() : JSON.stringify([sessionId, epoch]);
       const context = readContext(snapshot(), scoped);
-      const request = scoped ? { ...body, botId: selected, generation: epoch } : { ...body, generation: epoch };
+      const request: JsonObject = scoped ? { ...body, botId: selected, generation: epoch } : { ...body, generation: epoch };
       const answer = object(await native.read(method, request));
       tick();
       if (closed || !online() || captured !== (scoped ? identity() : JSON.stringify([sessionId, generation()]))) throw new Error("读取期间目标已变化，已丢弃结果。");

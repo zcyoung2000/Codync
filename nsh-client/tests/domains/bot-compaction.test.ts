@@ -2,12 +2,13 @@ import { expect, test } from "nsh/test";
 import { botCompaction } from "../../src/features/bots/compaction";
 
 test("Compaction requires a supported saved projection rather than a draft default", () => {
-  for (const compaction of [null, true, "nearLimit", "unknown", 0, -1, 1.5]) {
+  for (const compaction of [null, true, "unknown", 0, -1, 1.5]) {
     expect(botCompaction({ compaction }, { compaction: "early" })).toBe(null);
   }
   expect(botCompaction({}, { compaction: "off" })).toBe(null);
   expect(botCompaction({ compaction: "off" }, {})?.value).toBe("off");
   expect(botCompaction({ compaction: "early" }, { compaction: "off" })?.value).toBe("off");
+  expect(botCompaction({ compaction: "nearLimit" }, { compaction: "nearLimit" })?.value).toBe("nearLimit");
 });
 
 test("Compaction preserves an existing threshold without inventing editable sizes", () => {
@@ -18,7 +19,7 @@ test("Compaction preserves an existing threshold without inventing editable size
     { value: "tokens:125000", title: "125K（当前设置）", disabled: true },
     { value: "off", title: "自动（默认）" },
     { value: "early", title: "提前" },
-    { value: "nearLimit", title: "接近上限（尚未支持）", disabled: true },
+    { value: "nearLimit", title: "接近上限", disabled: true },
   ]);
   expect(draft).toEqual({ compaction: 125000 });
 });

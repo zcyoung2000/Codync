@@ -1,4 +1,5 @@
 import { expect, test } from "nsh/test";
+import { object } from "../../src/features/contracts";
 import { createStopFixture, flush } from "./fixture";
 
 test("an exact late stop receipt unlocks only after explicit review and is acknowledged after Session consumes it", async () => {
@@ -28,7 +29,7 @@ test("Unknown or foreign-target stop results stay locked and unacknowledged", as
   try {
     const target = conversation.target()!;
     await unknownStop();
-    for (const changes of [{ outcome: "Unknown" }, { botId: "bot-other" }, { label: "startThread" }]) {
+    for (const changes of [{ outcome: "Unknown" }, { botId: "bot-other" }, { label: "startThread" }].map(value => object(value))) {
       native.publish("Succeeded", changes); store.tick();
       await session.reviewStop(conversation, target, true);
       expect(session.stopState(target)?.unknown).toBe(true);

@@ -96,10 +96,21 @@ test("Bot files keep chunk mode, exact entry/file metadata and whole SHA-256", a
   const client = new FakeClient(); const bytes = Buffer.alloc(CHUNK + 7, 1);
   const target = { ...attachment(bytes), kind: "file" as const, id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", key: "file:loaded_entry:dddddddd-dddd-4ddd-8ddd-dddddddddddd", entryId: "loaded_entry", name: "notes.txt", sha256: createHash("sha256").update(bytes).digest("hex") };
   client.readReply = (method, body) => method === "library" ? json({ items: [fileRow(target)] }) : fileReply(target, bytes, Number(body.offset));
-  expect(Array.from(await readFileBytes(client, target, () => true))).toEqual(Array.from(bytes));
+  const received = await readFileBytes(client, target, () => true);
+  expect(received.length).toBe(bytes.length);
+  expect(createHash("sha256").update(received).digest("hex")).toBe(target.sha256);
   expect(client.reads[2]).toEqual({ method: "readFile", body: { botId: target.botId, entryId: "loaded_entry", fileId: target.id, offset: CHUNK } });
   target.sha256 = "0".repeat(64);
   await expect(readFileBytes(client, target, () => true)).rejects.toThrow();
+});
+
+test("an empty Bot file is authorized at offset zero and verified as the empty SHA-256", async () => {
+  const client = new FakeClient();
+  const target = { ...attachment(new Uint8Array()), kind: "file" as const, id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", key: "file:loaded_entry:dddddddd-dddd-4ddd-8ddd-dddddddddddd", entryId: "loaded_entry", name: "empty.txt", sha256: createHash("sha256").update(new Uint8Array()).digest("hex") };
+  client.readReply = (method, body) => method === "library" ? json({ items: [fileRow(target)] }) : fileReply(target, new Uint8Array(), Number(body.offset));
+  expect((await readFileBytes(client, target, () => true)).length).toBe(0);
+  expect(client.reads.map(read => read.method)).toEqual(["library", "readFile"]);
+  expect(client.reads[1].body.offset).toBe(0);
 });
 
 test("readFile rejects a shifted chunk target without treating it as content", async () => {

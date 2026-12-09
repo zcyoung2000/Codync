@@ -41,7 +41,7 @@ export function UsagePage(props: { client: FeatureClient; language: "zh" | "en" 
     for (const [target, measurement] of measurements) {
       if (!measurement || target === id) continue;
       const { y } = measurement.pagePosition;
-      const height = measurement.bounds.height;
+      const height = measurement.bounds.size.height;
       if (pageY < y || pageY > y + height) continue;
       const down = moving.indexOf(target) > moving.indexOf(id);
       if (down ? pageY <= y + height / 2 : pageY >= y + height / 2) continue;

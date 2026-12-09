@@ -1,4 +1,4 @@
-import { object, string, type FeatureClient, type JsonObject } from "../../src/features/contracts";
+import { object, string, type FeatureClient, type Json, type JsonObject } from "../../src/features/contracts";
 import { validate } from "../../../official-electron/apps/desktop/src/renderer/views/workflows/validate";
 import type { Graph } from "../../../official-electron/apps/desktop/src/renderer/views/workflows/workflow";
 
@@ -18,11 +18,11 @@ export function authoringClient(changed: (request: JsonObject) => void): Feature
     { id: "branches", title: "Conditional authoring", graph: copy(authoredGraph) },
     { id: "legacy", title: "Invalid fields preserved", graph: { nodes: [{ id: "legacy-node", kind: "prompt", at: { x: 0, y: 0 }, fields: { text: "Original content is preserved", title: "Invalid old client field" }, locked: false }], edges: [], strokes: [] } },
     { id: "readonly", title: "Read only source", graph: { nodes: [], edges: [], strokes: [] }, editMode: "readOnly" },
-  ].map(row => ({ revision: 7, source: "graph", enabled: true, ...row }));
+  ].map(row => ({ revision: 7, source: "graph", enabled: true, ...row }) as JsonObject);
   let sequence = 0;
   return {
     online: () => true, botId: () => null, botConfig: () => ({}), notify: () => {},
-    async read(method, body) {
+    async read(method, body): Promise<Json> {
       if (method === "workflows") return { workflows: copy(workflows) };
       if (method === "workflow") return { workflow: copy(workflows.find(row => row.id === body.id)!) };
       if (method === "workflowVersions") return { versions: [] };
