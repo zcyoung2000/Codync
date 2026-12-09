@@ -164,10 +164,34 @@ fn execute(shared: &Shared, job: &Job) -> Result<Value, String> {
         let file = string(&job.body, "fileId")?;
         let target = if before.selected_thread.is_some() {
             crate::shared_files::Target::resolve_thread(&before, &entry, &file)
+                .ok_or("file not present in the selected thread entry; no arbitrary file read")?
         } else {
-            crate::shared_files::Target::resolve(&before, &entry, &file)
-        }
-        .ok_or("file not present in current owner entry/version; no arbitrary file read")?;
+            if let Some(target) = crate::shared_files::Target::resolve(&before, &entry, &file) {
+                target
+            } else if let Some(target) = runtime.cached_library_file_target(&before, &entry, &file)
+            {
+                target
+            } else {
+                if job.body["offset"].as_u64().expect("validated offset") != 0 {
+                    return Err(
+                        "Library file read must begin at offset 0; no active authorization".into(),
+                    );
+                }
+                let catalog = bounded_call(
+                    &config,
+                    "library",
+                    json!({"botId":job.body["botId"]}),
+                    job.deadline,
+                )?;
+                let metadata = super::library::listed_shared_file(&catalog, &entry, &file)?;
+                let current = checked_snapshot(shared, job, &runtime)?;
+                let target =
+                    crate::shared_files::Target::resolve_library(&current, &entry, metadata)
+                        .ok_or("Library file target changed; no read performed")?;
+                runtime.cache_library_file_target(target.clone())?;
+                target
+            }
+        };
         let file = target.file();
         let identity = json!({"entryId":entry,"fileId":file.id,"name":file.name,"size":file.size,"sha256":file.sha256,"offset":job.body["offset"]});
         let pending = runtime.read_shared_file(

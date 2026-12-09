@@ -118,6 +118,10 @@ Remote `scope/revision`, durable old-scope receipts, account/SSH/Cloud wrappers 
 
 Official NSH v0.8.0 `docs/dev/rust-classes.md` supports `Vec<u8>` as `Uint8Array`; `nsh-js/src/web/blob.rs` implements `File` through Blob `slice` and `arrayBuffer`. The existing path-based Runtime upload worker is not a File capability. A future byte uploader must use chunks at most 384 KiB, total at most 20 MiB, exact Bot/task/epoch and upload identity, a fixed worker, sequential offsets, final official `attachment` proof and no arbitrary path. This extension does not export that uploader: `stageUpload` and `saveAttachment` remain unsupported. Artifact Save as HTML uses the separate native `Session.saveArtifact` seam below; clipboard and Remote saves remain unsupported.
 
+## Native Bot-file reads
+
+The existing `readFile` request/response shape is unchanged. An unloaded main-chat Bot FileRow is now authorized only from one exact current `library {botId}` `kind:'file'` row, then read through the official `{entryId,fileId,offset}` Host method. The first Library-only chunk must start at offset zero; a bounded native target lease avoids refetching the full Library for each following chunk. Whole-file SHA, cache/fencing, error and cancellation limits are frozen in [`library-file-read-contract.md`](library-file-read-contract.md). This read extension does not add a file-save API or authorize Library attachments, thread files absent from the selected transcript, or `openInBrowser`.
+
 ## Native Library artifact save
 
 `Session.saveArtifact(body)` and `Session.cancelArtifactSave(requestId, generation)` are local native file-save capabilities, not Host mutations or generic filesystem access. Their exact bodies, results, cancellation/picker lifecycle, overwrite policy, limits, error categories and generated declaration examples are frozen in [`save-bridge-contract.md`](save-bridge-contract.md). This stage does not change `nsh.json`, permissions, TSX or Remote.

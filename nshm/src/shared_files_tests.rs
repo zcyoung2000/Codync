@@ -161,6 +161,46 @@ fn shared_files_thread_targets_keep_parent_and_thread_scope_separate() {
     assert!(!thread_target.current(&main_only));
 }
 
+#[test]
+fn library_only_targets_are_bound_to_main_bot_generation_and_online_state() {
+    let current = snapshot();
+    let file = shared_files::SharedFile::parse(&file_entry("")["data"]["files"][0]).unwrap();
+    let target = shared_files::Target::resolve_library(&current, "older-entry", file).unwrap();
+    assert!(target.current(&current));
+
+    let mut changed = current.clone();
+    changed.selected_bot = Some("other".into());
+    assert!(!target.current(&changed));
+
+    let mut changed = current.clone();
+    changed.history_request_generation += 1;
+    assert!(!target.current(&changed));
+
+    let mut changed = current.clone();
+    changed.selected_thread = Some(ThreadSelection {
+        bot_id: "owner".into(),
+        task_id: "task".into(),
+        thread_id: "thread".into(),
+    });
+    assert!(!target.current(&changed));
+
+    let mut changed = current.clone();
+    changed.online = false;
+    assert!(!target.current(&changed));
+
+    let mut changed = current.clone();
+    changed.bots.clear();
+    assert!(!target.current(&changed));
+
+    let mut changed = current.clone();
+    changed.library_updates["through"] = 1.into();
+    assert!(!target.current(&changed));
+
+    let mut changed = current;
+    changed.library_updates["session"] = "new-session".into();
+    assert!(!target.current(&changed));
+}
+
 struct Observed {
     path: String,
     body: Value,
