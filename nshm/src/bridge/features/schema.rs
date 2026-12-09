@@ -739,7 +739,7 @@ fn config_field(key: &str, value: &Value) -> Result<(), String> {
             }
         }
         "compaction" => {
-            if value.is_null() || value == "early" || value == "off" {
+            if value.is_null() || value == "early" || value == "off" || value == "nearLimit" {
                 Ok(())
             } else {
                 integer(value, 1, i64::MAX)

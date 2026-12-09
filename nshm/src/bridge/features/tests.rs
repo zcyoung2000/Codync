@@ -241,7 +241,63 @@ fn validators_reject_raw_routes_extra_fields_side_effect_reads_and_malformed_nes
     ] {
         assert!(validate_action(method, &body).is_err(), "{method}");
     }
+    assert!(validate_action(
+        "updateBot",
+        &json!({"id":"owner","compaction":"nearLimit"})
+    )
+    .is_ok());
+    assert!(validate_action(
+        "updateBot",
+        &json!({"id":"owner","compaction":"near-limit"})
+    )
+    .is_err());
     assert!(validate_action("updateBot",&json!({"id":"owner","sharedMemory":null,"harnessMemory":null,"notify":null,"sharedFolders":{"/project":["node_modules"]},"fallbacks":[{"backend":"codex","model":null,"loginProfile":null,"modelOptions":{}}]})).is_ok());
+}
+
+#[test]
+fn hello_read_preserves_the_host_computer_id_and_name() {
+    let result = super::schema::read_value(
+        "hello",
+        &json!({}),
+        &json!({
+            "computerId":"computer-fixture",
+            "version":"2.56.0",
+            "name":"Fixture computer",
+            "backends":[]
+        }),
+    )
+    .unwrap();
+    assert_eq!(result["computerId"], "computer-fixture");
+    assert_eq!(result["name"], "Fixture computer");
+}
+
+#[test]
+fn update_bot_sends_the_exact_near_limit_literal_and_checks_canonical_owner() {
+    let (address, seen, reply, server) = fixture();
+    let session = Session::new().unwrap();
+    let (_directory, _commands, _state) = attach(&session, address);
+    let id = action(
+        &session,
+        "updateBot",
+        json!({"id":"owner","compaction":"nearLimit"}),
+    );
+    assert_eq!(
+        seen.recv_timeout(Duration::from_secs(3)).unwrap(),
+        (
+            "/api/updateBot".into(),
+            json!({"id":"owner","compaction":"nearLimit"})
+        )
+    );
+    reply
+        .send(json!({"bot":{"id":"owner","name":"Fixture","backend":"fixture","compaction":"nearLimit"}}))
+        .unwrap();
+    let receipt = completion(&session, &id);
+    assert_eq!(receipt["outcome"], "succeeded");
+    assert_eq!(receipt["evidence"]["kind"], "canonical");
+    assert_eq!(receipt["target"]["id"], "owner");
+    assert_eq!(receipt["value"]["bot"]["compaction"], "nearLimit");
+    server.join().unwrap();
+    session.close();
 }
 
 #[test]

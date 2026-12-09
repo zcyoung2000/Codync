@@ -136,7 +136,11 @@ The public projection retains the BotEditor editable fields listed in `BOT_FIELD
 
 Read-only capability fields for Bot snapshots, backend catalogs, and the `agentModels` catalog are specified in [`bot-capabilities-projection-contract.md`](bot-capabilities-projection-contract.md); they do not expand the writable `BOT_FIELDS` set.
 
+The writable `compaction` field accepts the exact string `nearLimit` in addition to its existing `null`, `off`, `early`, and positive-integer forms. `BOT_FIELDS` is unchanged and already contains `compaction`; the schema accepts no other new field or string alias. `nearLimit` is a symbolic Host policy, not a numeric token count: the Host computes it from the active model window and its compaction headroom. `updateBot` remains bound to its exact `id`, captured bridge generation and existing canonical-owner receipt. See [`bot-capabilities-projection-contract.md`](bot-capabilities-projection-contract.md) for official semantics.
+
 The read-only task fields projected inside `config.work[]` are defined in [`work-projection-contract.md`](work-projection-contract.md). They do not extend `BOT_FIELDS`, action admission or any writable Host body.
+
+Current-local-computer identity, fallback, `name` events and Session fencing are defined in [`session-computer-name-contract.md`](session-computer-name-contract.md); they are not Bot configuration fields or Remote account data.
 
 | Field | Actual official representation / absence |
 | --- | --- |
