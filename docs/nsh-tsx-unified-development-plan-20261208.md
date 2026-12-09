@@ -355,6 +355,14 @@
 - **官方依据与实现**：`official-electron/apps/desktop/src/renderer/lib/usage-order.ts::hasNoReading` 只对 `shown` 服务判断，并检查同 ID provider 的默认登录和所有 `loginProfiles` 是否至少有一个 window。TSX `usage-model.ts::usageHasNoReading` 与之相同；`UsagePage.tsx` 在对应服务行显示“尚无读数”。已关闭服务不显示该提示，profile 有读数即可视为有读数。
 - **验证/风险**：沿用已读 `usage` projection 的 `providers/services` 字段和 NSH 0.8 `Each/If/Text`；新增1项纯模型回归源码覆盖无 provider、空 profiles、默认登录读数、profile 读数及关闭服务，执行0。仅静态审查/diff-check；测试/build/check/fmt/Host/Remote/UI不运行，配置区真实外观与Host数据仍待验收。
 
+### U8d — Usage 重置时间与文本回退
+
+- **状态/范围**：静态接线待验收；parent `81b51ee24035ec67c5b1a7e122411ff509a73730`。推进 U8a 明列尚未移植的重置时间行为：此前只展示真值 `resetsAt` 的绝对时间，只有 `resetsText` 的窗口没有任何重置说明。本节点只消费现有读数，不新增服务调用、计时器或事件契约。
+- **官方依据/合同**：`official-electron/apps/desktop/src/renderer/views/usage/usage-model.ts::parseReset/resetDate/untilText/resetDescription` 和 `settings/UsageLimits.tsx::WindowLimit`；`shared/models.ts::UsageWindow` 定义 `resetsAt/resetsText/text`。现有 `schema.rs::read_value("usage")` 保留 providers/services 内的窗口字段。时间戳优先；文本支持月份/日期/12小时制/可选 IANA 时区，缺年份沿官方规则选下次日期；无日期且时间已过则加一天。无法解析时保留原描述并按原版去掉末尾括号时区，不自造日期。
+- **实现/完成定义**：`usage-model.ts::usageResetLine` 按官方 48小时转天、小时/分钟及到期归零规则格式化，中文省略零单位、英文保留原紧凑时间格式；默认与命名登录都通过 `UsageWindows` 消费。`MainWindow` 传应用语言；无文本时区时使用 NSH `localeSettings().timeZone`，无效时区沿官方降级到系统本地时间。非额度 `text` 读数不显示重置行或进度条；无重置信息不造说明。仅在现有读数/语言/时区响应式更新时重算，不把本节点称为实时 usage event 或持续倒计时。
+- **验证/边界**：新增3项既有 Domain 回归用例源码（时间戳与时长边界、时区/跨日/跨年、文本回退），执行0；fixture 补语言 prop。只做官方与冻结 contract/NSH 0.8 文档静态核对及 `git diff --check`；测试/build/check/fmt/Host/Remote/UI 均未运行。Intl 的目标平台行为、真实读数与视觉仍未验收，不解除任何门禁。
+- **记忆恢复**：本轮已通过实际记忆目录找到并读取 `codync/feedback/advisor-modeling.md`；此前 `reference/advisor-modeling.md` 是错误路径。其规则是 Select 值可逆地区分 null 默认登录和任意字符串 profile（含 default/null），不因本节点改动或忽略该约束。
+
 ### U2c — 自定义 Agent 创建/编辑入口
 
 - **状态/范围**：静态接线待验收；基线 `2399ca720e236fd18d914c374800cea3bc7c8f05`。Bot 编辑器过去只从 hello.backends 生成 Agent 选项，即使已有 custom 分支和 command 提交字段，新建时也无法主动选择自定义命令；命令输入还被藏在高级配置中。
@@ -539,6 +547,8 @@
 | U4a.1 官方语义/TSX 兼容矩阵 | 静态审查完成；仅计划更新 | 基于当前 HEAD `e16314296b0963203a33c55162493a4f0cae0a82`、official `shared/work.ts` 与 `ThreadsPage.tsx`、owner `CONTRACT-REVIEW` 输入；见 U4a 字段矩阵。未改 TSX/native 实现，未运行验证 |
 | U4a.2 native 分组/排序投影 | 已冻结 `61c5426`，三个新增测试执行 0 | parent 固定 `3fb761ae9193e84c7655ababad3c3cfed531a4d0`；三路径 SHA 实核一致，独立审入 `f488f16`；旧树 18 个脏路径未改动 |
 
+U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新增3项用例源码未运行，真实 Intl/Host/UI 仍待合法验收。
+
 ## 当前下一步顺序
 
 1. U0a 已收束当前状态冲突；U0b 仍按官方 renderer 文件与现有路由逐步交叉核验，已完成的 Threads/Memory/Network/Usage/Routine Follow-up/Computers 映射不得重复；全量 inventory 未审部分保留原状态。U2a 源码入口已接线，需在合法验证条件改变后验收。
@@ -559,6 +569,7 @@
 
 | 行为与官方来源 | 当前缺口 / 最小交付 | Owner 与 TSX 完成门槛 |
 | --- | --- | --- |
+| Bot 每个线程使用独立 worktree（`BotEditorView.tsx:287`） | `threadWorktrees` 已有读写字段，但缺可信 `gitRepo` 资格投影；官方还要求无 projects 能力、非 managedWorkspace，不能按路径推断仓库 | **等待新的计划批准**；本轮不开 native 节点。批准后由 native owner 冻结准确 Git 资格投影、parent/路径/预算，再由 TSX 按完整条件接线；已有字段不等于可安全开放开关 |
 | Bot Fast mode 显示资格与拒绝原因（`BotEditorView.tsx`、`shared/fast-mode.ts`） | 现有 config 只有可编辑 `fastMode`，public_config 未投影 `fastModeSupport/fastModeIssue`，agentModels 未投影目录 `fastMode`；不能区分明确 unsupported/refused 与缺字段 | **native projection owner** 先冻结状态/原因/目录能力的有界投影与缺省语义，获批独立实施；**TSX owner** 再按官方 `fastShown/fastModeRefusal` 接线。当前开关不等于支持/生效证明；本轮不改 Fast mode 或 native |
 | Bot `CompactionRow` 的 nearLimit 与自定义摘要阈值（`compaction-options.ts`） | U2m 仅接 off/early；config_field 拒绝 nearLimit，public_config 不投 compactionTokens，故无法提供合法 min/max/step/presets | **native projection/schema owner** 冻结 nearLimit 读写及有界 compactionTokens 投影（含缺省/null/动态窗口语义）；**TSX owner** 随后按原 fitSize/parseTypedSize 接大小选择。需独立批准的 parent/范围，不能用任意数字输入绕过缺失边界 |
 | Routine Folder 字段由官方 `RoutineEditorView.tsx` 的 `FolderPicker` 选择、清空或保留；保存仅提交选择结果 | 当前 TSX 只有路径文本输入，`saveRoutine.folder` 不等于系统目录选择。既有搜索已停止，不复查猜测 API | **NSH 平台/OS owner** 提供受支持的目录选择器与取消/错误/平台能力契约；之后 **TSX owner** 接真实选择器、清空与旧路径展示，不把手输路径标为 Picker 验收 |

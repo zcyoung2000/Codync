@@ -148,7 +148,7 @@ export function MainWindow(props: { store: AppStore; preferences: AppPreferences
       <If when={page() === "remote"}><View class="flex-row items-center border-b border-border p-3"><Button label="返回 Computers" variant="ghost" onPress={() => page.set("computers")} /></View><RemotePage client={unavailableRemote} unavailable="此版本尚未接通账户、SSH、Cloud 与手机配对。你仍可通过 Computers 连接本机 Host。" /></If>
       <If when={page() === "network"}><NetworkPage client={props.store.feature} /></If>
       <If when={page() === "extensions"}><ExtensionsPage client={props.store.feature} /></If>
-      <If when={page() === "usage"}><UsagePage client={props.store.feature} /></If>
+      <If when={page() === "usage"}><UsagePage client={props.store.feature} language={props.preferences.value().language} /></If>
       <If when={page() === "settings"}><SettingsPage store={props.store} preferences={props.preferences} /></If>
       <If when={page() === "memory" || page() === "library" || page() === "routines"}><View class="flex-row items-center gap-3 border-b border-border px-4 py-2"><Button label="返回聊天" variant="ghost" onPress={() => page.set("bots")} /><Text class="text-sm text-muted-foreground">{string(props.store.bot().name)}</Text></View></If>
       <If when={page() === "memory"}><MemoryPage client={props.store.feature} /></If>

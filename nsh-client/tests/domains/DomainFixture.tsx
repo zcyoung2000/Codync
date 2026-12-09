@@ -57,7 +57,7 @@ function DomainFixture() {
     <View class="flex-row gap-2 p-2"><Text class="text-xs text-muted-foreground">隔离领域页面 · 无 Host 网络</Text><Each of={["routines", "workflows", "extensions", "usage"]}>{name => <Button label={`展示 ${name()}`} onPress={() => page.set(name())} />}</Each></View>
     <If when={page() === "routines"}><RoutinesPage client={client} /></If>
     <If when={page() === "extensions"}><ExtensionsPage client={client} /></If>
-    <If when={page() === "usage"}><UsagePage client={client} /></If>
+    <If when={page() === "usage"}><UsagePage client={client} language="zh" /></If>
     <If when={page() === "workflows"}><WorkflowsPage client={client} /></If>
     <Text class="text-xs text-muted-foreground" testID="domain-request">{`request:${JSON.stringify(request())}`}</Text>
     <Text class="text-xs text-muted-foreground">{notice()}</Text>

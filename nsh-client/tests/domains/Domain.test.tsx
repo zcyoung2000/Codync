@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { createUsageProviderList, usageHasNoReading, usageOutOfDate, usageWindowTitle } from "../../src/features/settings/usage-model";
+import { createUsageProviderList, usageHasNoReading, usageOutOfDate, usageResetLine, usageWindowTitle } from "../../src/features/settings/usage-model";
 import { followUpLine } from "../../src/features/routines/follow-up";
 
 test("Routine follow-ups distinguish due, same-day, and another-day times", () => {
@@ -27,6 +27,32 @@ test("Usage marks failed checks only when a login has retained readings", () => 
   expect(usageOutOfDate({ windows })).toBe(false);
   expect(usageOutOfDate({ windows: [], failedAt: 123 })).toBe(false);
   expect(usageOutOfDate({ windows, failedAt: "invalid" })).toBe(false);
+});
+
+test("Usage reset countdown prefers the timestamp and keeps the official duration boundaries", () => {
+  const now = new Date(Date.UTC(2026, 8, 25, 10));
+  const window = { resetsAt: now.getTime() + 12_000_000, resetsText: "tomorrow" };
+  expect(usageResetLine(window, "en", "UTC", now)).toBe("resets in 3h 20m");
+  expect(usageResetLine(window, "zh", "UTC", now)).toBe("3小时20分后重置");
+  expect(usageResetLine({ resetsAt: now.getTime() + 48 * 3_600_000 }, "en", "UTC", now)).toBe("resets in 2d");
+  expect(usageResetLine({ resetsAt: now.getTime() - 1 }, "zh", "UTC", now)).toBe("0分后重置");
+});
+
+test("Usage reset text uses its named zone, local zone and the official day or year rollover", () => {
+  const now = new Date(Date.UTC(2026, 8, 25, 10));
+  expect(usageResetLine({ resetsText: "Sep 26 at 12pm (Asia/Taipei)" }, "en", "UTC", now)).toBe("resets in 18h 0m");
+  expect(usageResetLine({ resetsText: "7:30pm (Asia/Taipei)" }, "en", "UTC", now)).toBe("resets in 1h 30m");
+  expect(usageResetLine({ resetsText: "9am" }, "en", "UTC", now)).toBe("resets in 23h 0m");
+  expect(usageResetLine({ resetsText: "7:30pm" }, "en", "Asia/Taipei", now)).toBe("resets in 1h 30m");
+  expect(usageResetLine({ resetsText: "Jan 1 at 12pm (UTC)" }, "en", "UTC", new Date(Date.UTC(2026, 11, 31, 10)))).toBe("resets in 26h 0m");
+});
+
+test("Usage reset text preserves unparsed Host descriptions without inventing a date", () => {
+  const now = new Date(Date.UTC(2026, 8, 25, 10));
+  expect(usageResetLine({ resetsText: "after next billing cycle (UTC)" }, "en", "UTC", now)).toBe("resets after next billing cycle");
+  expect(usageResetLine({ resetsText: "after next billing cycle" }, "zh", "UTC", now)).toBe("重置于 after next billing cycle");
+  expect(usageResetLine({ resetsAt: 0, resetsText: "12pm (UTC)" }, "en", "UTC", now)).toBe("resets in 2h 0m");
+  expect(usageResetLine({}, "en", "UTC", now)).toBe(null);
 });
 
 test("Usage readings follow services order without inventing or hiding provider membership", () => {
