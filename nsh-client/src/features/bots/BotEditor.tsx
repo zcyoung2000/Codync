@@ -46,6 +46,9 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
   const mutation = createMutation(props.client);
   const notice = signal("");
   const customModelInput = signal("");
+  const advisorCustomModelInput = signal("");
+  const advisorModelIdentity = () => JSON.stringify([object(draft().threadAgent).backend ?? null, object(draft().threadAgent).loginProfile ?? null]);
+  const advisorCustomModelInputIdentity = signal(advisorModelIdentity());
   const advanced = signal(false);
   const fallbackOrder = signal(0);
   const threadFallbackOrder = signal(0);
@@ -55,6 +58,7 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
   const templateGeneration = signal(0);
   let previewGeneration = 0;
   let previous = props.bot ?? {};
+  let previousAdvisorIdentity = advisorModelIdentity();
   let disposed = false;
   cleanup(() => { disposed = true; });
   effect(() => {
@@ -62,6 +66,14 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     if (!capturedId || current.id !== capturedId) return;
     draft.update(value => rebaseDraft(value, previous, current));
     previous = current;
+  });
+  effect(() => {
+    const identity = advisorModelIdentity();
+    if (identity !== previousAdvisorIdentity) {
+      previousAdvisorIdentity = identity;
+      advisorCustomModelInput.set("");
+      advisorCustomModelInputIdentity.set(identity);
+    }
   });
   const change = (key: string, value: Json) => { if (key === "fallbacks") fallbackOrder.update(value => value + 1); draft.update(current => ({ ...current, [key]: value })); templateGeneration.update(value => value + 1); templatePreview.set(null); };
   const chooseLogin = (backend: string, login: string | null) => { customModelInput.set(""); fallbackOrder.update(value => value + 1); draft.update(current => withBotLogin(current, backend, login)); templateGeneration.update(value => value + 1); templatePreview.set(null); };
@@ -146,10 +158,21 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     changeModel(next);
     customModelInput.set("");
   };
+  const chooseAdvisorCustomModel = () => {
+    if (mutation.blocked() || !supportsAdvisor()) return;
+    const threadAgent = object(draft().threadAgent);
+    if (!string(threadAgent.backend) || threadAgent.backend === "custom"
+      || advisorCustomModelInputIdentity() !== advisorModelIdentity()) return;
+    const next = withCustomBotModel(threadAgent, object(advisorModels.value()), advisorCustomModelInput());
+    if (next === threadAgent) return;
+    changeModel(withAdvisorModel(draft(), next));
+    advisorCustomModelInput.set("");
+  };
   const chooseAdvisorLogin = (backend: string, loginProfile: string | null) => {
     if (mutation.blocked() || !supportsAdvisor()) return;
     const next = withAdvisorLogin(draft(), backend, loginProfile);
     if (next === draft()) return;
+    advisorCustomModelInput.set("");
     threadFallbackOrder.update(value => value + 1);
     changeModel(next);
   };
@@ -260,7 +283,7 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
         <If when={supportsAdvisor()}><Card title="Advisor mode">
           <Text class="text-xs text-muted-foreground">聊天由 Agent 规划并分派工作；线程使用独立 Agent 及降级链。</Text>
           <Switch label="启用 Advisor mode" checked={!!draft().threadAgent} disabled={mutation.blocked()}
-            onChange={enabled => { threadFallbackOrder.update(value => value + 1); changeModel(withAdvisor(draft(), enabled, object(hello.value()))); }} />
+            onChange={enabled => { advisorCustomModelInput.set(""); threadFallbackOrder.update(value => value + 1); changeModel(withAdvisor(draft(), enabled, object(hello.value()))); }} />
           <If when={draft().threadAgent}>
             <Select label="线程 Agent" value={string(object(draft().threadAgent).backend)} items={botAgentChoices(object(hello.value()), string(object(draft().threadAgent).backend)).filter(item => item.value !== "custom")} disabled={mutation.blocked()} onChange={backend => {
               if (backend && backend !== object(draft().threadAgent).backend) chooseAdvisorLogin(backend, null);
@@ -270,7 +293,13 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
               if (choice) chooseAdvisorLogin(string(object(draft().threadAgent).backend), choice.loginProfile);
             }} />
             <Select label="线程模型" value={advisorPicker().value} items={advisorPicker().choices} disabled={mutation.blocked() || string(object(draft().threadAgent).backend) === "custom"}
-              onChange={value => { if (value !== null) changeModel(withAdvisorModel(draft(), withBotModel(object(draft().threadAgent), object(advisorModels.value()), value))); }} />
+              onChange={value => { if (value !== null) { advisorCustomModelInput.set(""); changeModel(withAdvisorModel(draft(), withBotModel(object(draft().threadAgent), object(advisorModels.value()), value))); } }} />
+            <Field label="其他线程模型 ID" value={advisorCustomModelInput()} disabled={mutation.blocked() || !supportsAdvisor() || string(object(draft().threadAgent).backend) === "custom"}
+              onChange={value => { advisorCustomModelInputIdentity.set(advisorModelIdentity()); advisorCustomModelInput.set(value); }} onSubmit={chooseAdvisorCustomModel}
+              placeholder="输入线程 Agent 支持的模型 ID" description="目录未列出模型时，也可以按 ID 指定。选择后仍需保存 Bot 设置。" />
+            <Button label="使用此线程模型 ID" disabled={mutation.blocked() || !supportsAdvisor() || string(object(draft().threadAgent).backend) === "custom"
+              || customBotModelId(object(draft().threadAgent), object(advisorModels.value()), advisorCustomModelInput()) === null}
+              onPress={chooseAdvisorCustomModel} />
             <Each of={advisorPicker().options}>{option => <Select label={option().name} value={option().value} items={option().items} disabled={mutation.blocked()}
               onChange={value => { if (value !== null) changeModel(withAdvisorModel(draft(), withBotModelOption(object(draft().threadAgent), option(), value))); }} />}</Each>
             <If when={array(draft().threadFallbacks).length === 0}><Text class="text-sm text-muted-foreground">尚未配置线程降级 Agent。</Text></If>

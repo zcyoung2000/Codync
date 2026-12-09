@@ -467,6 +467,13 @@
 - **身份/草稿边界**：按钮和 Enter 都检查原 Bot ID 与当前 config、pending/Unknown/offline 门控；选择 Agent/登录或外部替换该行时清空未应用输入。已有完整行缓存仍独立保留，模型修改只替换 model/modelOptions，不丢 command/loginProfile；不把输入保留到另一身份或写入 Host。
 - **验证/风险**：只做官方源码、现有 helper/schema、NSH 0.8 Input/Signals 文档和静态代码审查及 `git diff --check`；不运行测试/build/check/fmt/Host/Remote/UI。已有 helper 的 U2o 回归源码仍未执行；本节点不新增重复 helper 测试。真实目录/保存/Agent 支持与行组件生命周期未验收。
 
+### U2r — Advisor 线程主 Agent 自定义模型 ID
+
+- **状态/范围**：静态接线待验收；补齐 U2j/U2l Advisor 线程主 Agent（`threadAgent`）目录外模型 ID 输入，不修改普通主 Agent、fallback 行、线程登录或运行态。
+- **官方依据**：`official-electron/apps/desktop/src/renderer/views/bots/ThreadsAgentRow.tsx` 使用共享 `ModelPicker`，其 `ModelPicker.tsx::custom/choose` 同样提供目录外 ID、trim/去重及切换模型清空 modelOptions；线程 Agent 的 backend/loginProfile 与 model/options 分开处理。
+- **现有合同与实现**：`threadAgent` 经 `schema.rs::fallback` 验证，允许 `model` 字符串及 `modelOptions` 字符串映射；Advisor 目录沿当前 `{backend,loginProfile}` 的 `agentModels` read。TSX 复用 U2o `customBotModelId/withCustomBotModel` 的4096 UTF-8字节、NUL、精确重复校验及新模型清空旧参数。独立临时输入在切换线程 backend/loginProfile、已列模型选择或线程身份变化时清空；应用时核对当前同 Bot Advisor 能力及 mutation 门控，只改 threadAgent 草稿并失效模板预览。
+- **边界/验证**：不推断 `defaultModelOptions`，既有 botModels 只消费实际投影目录提供的 options；不调用 Agent 或新增协议。只做官方/冻结 schema/NSH Input/Signals 静态对照与 `git diff --check`；不运行测试/build/check/fmt/Host/Remote/UI。真实目录、保存、Agent 支持与 UI/焦点行为仍未验收。
+
 ### 节点状态
 
 | 子节点 | 状态与实际产出 | 证据 / 下一动作 |
@@ -509,6 +516,7 @@
 | U2o 主 Agent 自定义模型 ID | 静态接线待验收 | 新 ID 清旧参数，精确去重、UTF-8/NUL 边界与原保存门控；2项测试源码执行0，真实模型支持/Host/UI 未验收 |
 | U2p Bot 头像色形配置 | 静态接线待验收 | 新建 Bot 按官方色板随机默认，编辑保留未知值并提供固定形状/颜色选择；2项测试源码执行0，客户端头像绘制/自定义图标及真实保存未验收 |
 | U2q 降级 Agent 自定义模型 ID | 静态接线待验收 | 普通与 Advisor fallback 行复用 U2o 精确模型 ID 校验、行级草稿及原保存门控；无协议扩展，无新测试源码，运行/Host/UI未验收 |
+| U2r Advisor 线程主 Agent 自定义模型 ID | 静态接线待验收 | `threadAgent` 模型输入复用 U2o helper；切换线程身份/已列模型时清空临时输入，保留登录/模型选项语义；无协议扩展，无运行/UI验收 |
 | U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
 | U4a 分组投影与 TSX 接线 | U4a.3/4 已推送；静态接线待验收 | native `f488f167a5bdacbba05df39e2b8409e8385907cc`；TSX `8ac4ab4ad7d0adbd9ac25f6f285f42fdce24a114`。新增7项 TSX、3项 native 用例源码未运行；U4a.5 name-event/computer.name fallback 仍阻断 |
 | U2a Bot 用量保护设置 | 已接线待验收；入口提交 `ecd5c96` 已推送 | `BotEditor.tsx` 对已保存且当前投影 `slowNearLimit` 为 boolean 的 Bot 显示原版开关与说明；静态续审将能力门控绑定 `client.botConfig()` 的当前相同 ID，不使用打开编辑器时的旧快照。复用 draft 与既有 `updateBot` 提交，未新增 native 协议。类型/构建/Host/UI/截图和既有测试均未运行；真实保存行为待合法验收 |
