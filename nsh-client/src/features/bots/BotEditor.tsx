@@ -11,6 +11,7 @@ import { Checkbox } from "../../ui/Checkbox";
 import { decodeTemplate, portableTemplate, rebaseDraft } from "./template";
 import { botAgentChoices, botLoginChoices, withBotLogin } from "./logins";
 import { botApprovals, withBotApproval } from "./approvals";
+import { botModels, withBotModel, withBotModelOption } from "./models";
 
 const editableFields = ["name", "description", "backend", "command", "loginProfile", "cwd", "permission", "mode", "model", "modelOptions", "fastMode", "fallbacks", "selfFallbacks", "threadAgent", "threadFallbacks", "pinned", "section", "hidden", "notify", "connectors", "skills", "computer", "manageTeam", "offeredToNetwork", "reachableByAssistants", "sharedMemory", "harnessMemory", "compaction", "maxThreads", "threadWorktrees", "slowNearLimit", "projects", "worktreeMode", "sharedFolders", "avatarColor", "avatarShape"];
 
@@ -66,10 +67,12 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     return !!capturedId && current.id === capturedId && Object.prototype.hasOwnProperty.call(current, "maxThreads")
       && (current.maxThreads === null || typeof current.maxThreads === "number");
   };
-  const listOptions = (items: Json[], current: string | null) => {
-    const options = items.map(item => ({ value: string(object(item).id), title: string(object(item).name ?? object(item).label ?? object(item).id) }));
-    if (current && !options.some(item => item.value === current)) options.unshift({ value: current, title: `${current}（保留当前值）` });
-    return options;
+  const modelPicker = () => botModels(draft(), object(models.value()));
+  const changeModel = (next: JsonObject) => {
+    if (next === draft()) return;
+    draft.set(next);
+    templateGeneration.update(value => value + 1);
+    templatePreview.set(null);
   };
   const submit = async () => {
     if (!string(draft().name).trim() || (group() && members().length < 2)) { notice.set("填写名称；群聊至少选择两个 Bot。"); return; }
@@ -100,10 +103,9 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
         <Select label="Agent" value={string(draft().backend)} items={botAgentChoices(object(hello.value()), string(draft().backend))} onChange={value => { if (value) chooseLogin(value, null); }} />
         <If when={draft().backend === "custom"}><Field label="Agent 命令" value={string(draft().command)} placeholder="ACP 命令，例如 my-agent --acp" onChange={value => change("command", value || null)} /></If>
         <Select label="登录身份" value={string(draft().loginProfile) || "default"} items={botLoginChoices(object(hello.value()), draft())} onChange={value => { if (value) chooseLogin(string(draft().backend), value === "default" ? null : value); }} />
-        <Select label="模型" value={string(draft().model) || "default"} items={[{ value: "default", title: "Agent 默认模型" }, ...listOptions(array(object(models.value()).models), string(draft().model))]} onChange={value => change("model", value === "default" ? null : value)} />
-        <Each of={array(object(models.value()).options)}>{option => <Select label={string(object(option()).name ?? object(option()).id)} value={string(object(draft().modelOptions)[string(object(option()).id)])}
-          items={array(object(option()).values).map(value => ({ value: string(object(value).id ?? value), title: string(object(value).name ?? object(value).label ?? value) }))}
-          onChange={value => change("modelOptions", { ...object(draft().modelOptions), [string(object(option()).id)]: value })} />}</Each>
+        <Select label="模型" value={modelPicker().value} items={modelPicker().choices} onChange={value => { if (value !== null) changeModel(withBotModel(draft(), object(models.value()), value)); }} />
+        <Each of={modelPicker().options}>{option => <Select label={option().name} value={option().value} items={option().items}
+          onChange={value => { if (value !== null) changeModel(withBotModelOption(draft(), option(), value)); }} />}</Each>
         <Field label="工作目录" value={string(draft().cwd)} onChange={value => change("cwd", value)} placeholder="由 Host 创建独立目录" />
         <Field label="项目目录（每行一个）" value={array(draft().projects).map(value => string(value)).join("\n")} onChange={value => change("projects", value.split("\n").map(path => path.trim()).filter(Boolean))} multiline />
         <Select label="权限" value={approvals().selected.id} items={approvals().choices.map(choice => ({ value: choice.id, title: choice.label }))} onChange={chooseApproval} />
