@@ -3,7 +3,7 @@
 日期：2026-12-08
 官方行为基线：`official-electron/`，desktop `2.56.0`，commit `4e24cd9faf3fdf8fffb6799e88dbc61d128b535b`。
 客户端框架基线：仓库锁定的 NSH `0.8.0`。
-计划基线：`codync/nsh-tsx`，HEAD 与 `origin/codync/nsh-tsx` 均为 `95b99b704e3e9a3cf24486c38b98b661d6bdb7b0`。工作树只剩此前未跟踪的 `docs/nsh-tsx-remote/` 交付审计材料；本计划未改动该目录。
+计划基线（2026-12-09 续作核对）：`codync/nsh-tsx`，HEAD 与 `origin/codync/nsh-tsx` 均为 `40ca293bfa1ec3dfeb59f77acd698e6ec06166bd`（`feat(usage): add native drag ordering`）。工作树无已修改文件；保留此前未跟踪的 `docs/nsh-tsx-remote/` 交付审计材料，不读取或改动该目录。
 
 本文件是当前实施的统一调度与状态索引，不替代官方逐文件索引、功能 ID 矩阵、阶段证据和 frozen native contract。旧文档如有进度冲突，先以当前集成分支源码/提交、对应冻结交付物及原始验证日志核实，再更新状态；不得从 checkbox、页面存在或静态 patch 推导完成率。本计划不估算百分比或工期。
 
@@ -198,7 +198,7 @@
 | Network 按 managed computer 分节；master/managedStore membership 去重；网络事件刷新投影；提供恢复、成员提升/移除、规则/access/session/cloud assistant 等管理界面 | TSX 当前是单一 FeatureClient 网络列表；合同只列 `networkView/networkCreate/networkJoin/networkInvite/networkLeave` | 基础列表/创建/加入/邀请/离开已接线。多 computer 管理及 recovery/promote/remove/rules/access/session/cloud assistants 无精确动作和可信多 Session roster；不猜 endpoint、不绕原生会话模块，标记 U8 依赖阻断 |
 | 创建/加入提供 connector choice 和 relay URL 校验；回车可提交；一次性邀请可刷新并展示过期；recovery code 仅显示一次，用户确认保存后清除 | TSX 用 Connector ID 文本字段；invite expiry 可显示；创建/加入成功 receipt 后展示 recovery code，用户显式确认清除；没有 relay URL validator、connector choice、Enter 提交、invite refresh 流 | 自由填写 Connector ID 不能宣称官方选择 parity。后续按官方 connector choices/URL validation 对照冻结能力；Unknown/终态回执仍待合法运行验收 |
 | UsageLimits 保留 Host 首次 provider 顺序和已见读数，按 Host services 排序；展示多 login profile、窗口 label/text/percent/reset、过期状态 | TSX 显示 providers/loginProfiles/windows、text/percent/reset、stale/error 与显式 refresh；read failure 保留现值 | 原生 `schema.rs::read_value("usage")` 保留 providers/services 内字段。静态确认 TSX 忽略官方 UsageWindow.label，只读 name/title/id；failedAt 的判断也未遵循“有旧读数且 failedAt 非 null”。转 U8a 窄修复；Provider 图标/动效未审 |
-| UsageChooser 用 Host `services` 列 provider（含暂无读数）；shown 和排序分别写 `setUsageShown/setUsageOrder`；支持拖动、键盘上下移动，并在写入时保留 pending order | TSX 使用 service 清单、Switch 与上/下移按钮调用冻结动作；未实现拖动；service 无 usage 时列表编辑空态需核 | 两个动作已有精确合同和调用点；上/下移是原版交互简化。拖动可作为后续纯 TSX parity 候选，但应先核原版 pointer/键盘行为和允许的窄验证副作用；本轮不实现 |
+| UsageChooser 用 Host `services` 列 provider（含暂无读数）；shown 和排序分别写 `setUsageShown/setUsageOrder`；支持拖动、键盘上下移动，并在写入时保留 pending order | TSX 使用 service 清单、Switch、上/下移按钮和指针拖动；拖动沿既有 `setUsageOrder` 冻结动作提交 | U8e 已补纯 TSX 拖动排序及取消/预览门控，静态接线待验收；仅保留“service 无 usage 时列表编辑空态”等其它未核差异为待审，不再把拖动列作未实现。本源码映射不是运行或 UI 验收 |
 
 **节点判断：**Network 高级管理受原生动作/多 Session 阻断；Usage 拖动交互是后续可单独评估的纯 TSX 差异。U0b 全 renderer→route crosswalk 继续进行；此源码映射不等于产品验收。
 
@@ -560,6 +560,7 @@
 | U2a Bot 用量保护设置 | 已接线待验收；入口提交 `ecd5c96` 已推送 | `BotEditor.tsx` 对已保存且当前投影 `slowNearLimit` 为 boolean 的 Bot 显示原版开关与说明；静态续审将能力门控绑定 `client.botConfig()` 的当前相同 ID，不使用打开编辑器时的旧快照。复用 draft 与既有 `updateBot` 提交，未新增 native 协议。类型/构建/Host/UI/截图和既有测试均未运行；真实保存行为待合法验收 |
 | U4a.1 官方语义/TSX 兼容矩阵 | 静态审查完成；仅计划更新 | 基于当前 HEAD `e16314296b0963203a33c55162493a4f0cae0a82`、official `shared/work.ts` 与 `ThreadsPage.tsx`、owner `CONTRACT-REVIEW` 输入；见 U4a 字段矩阵。未改 TSX/native 实现，未运行验证 |
 | U4a.2 native 分组/排序投影 | 已冻结 `61c5426`，三个新增测试执行 0 | parent 固定 `3fb761ae9193e84c7655ababad3c3cfed531a4d0`；三路径 SHA 实核一致，独立审入 `f488f16`；旧树 18 个脏路径未改动 |
+| U8e Usage 配置拖动排序 | 静态接线待验收；HEAD `40ca293bfa1ec3dfeb59f77acd698e6ec06166bd` | 使用仓库锁定 NSH 0.8.0 responder/坐标测量 API，4 点移动阈值、行中点目标、局部预览、release 单次提交及 Escape/blur/terminate 取消；沿用 `setUsageOrder`。未运行测试/build/check/fmt/Host/Remote/UI；真实指针、回执与视觉未验收 |
 
 U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新增3项用例源码未运行，真实 Intl/Host/UI 仍待合法验收。
 
