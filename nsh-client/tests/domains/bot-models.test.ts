@@ -1,11 +1,30 @@
 import { expect, test } from "nsh/test";
-import { botModels, withBotModel, withBotModelOption } from "../../src/features/bots/models";
+import { botModels, customBotModelId, withBotModel, withBotModelOption, withCustomBotModel } from "../../src/features/bots/models";
 
 const catalog = { currentModelId: "second", models: [
   { id: "auto", name: "Default model" },
   { id: "first", name: "First", options: [{ id: "reasoning", name: "Effort", default: "medium", values: [{ id: "low", name: "Low" }, { id: "medium", name: "Medium" }, { id: "high", name: "High" }] }] },
   { id: "second", name: "Second", options: [{ id: "format", name: "Format", default: "text", values: [{ id: "text", name: "Text" }, { id: "json", name: "JSON" }] }] },
 ] };
+
+test("An unlisted typed model clears the old options and remains selectable without a catalog", () => {
+  const draft = { name: "Bot", backend: "claude", command: "keep", model: "first", modelOptions: { reasoning: "high" } };
+  const next = withCustomBotModel(draft, catalog, "  vendor/new-model  ");
+  expect(next).toEqual({ ...draft, model: "vendor/new-model", modelOptions: {} });
+  expect(botModels(next, {}).value).toBe("model:vendor/new-model");
+  expect(withCustomBotModel(draft, {}, "default")).toEqual({ ...draft, model: "default", modelOptions: {} });
+  expect(draft.modelOptions).toEqual({ reasoning: "high" });
+});
+
+test("Typed model choices reject listed IDs, exact labels and invalid native string budgets", () => {
+  const draft = { model: "unlisted", modelOptions: { keep: "yes" } };
+  for (const typed of ["first", "First", "unlisted", "", "  ", "bad\0id", "a".repeat(4097), "界".repeat(1366)]) {
+    expect(customBotModelId(draft, catalog, typed)).toBe(null);
+    expect(withCustomBotModel(draft, catalog, typed)).toBe(draft);
+  }
+  expect(customBotModelId(draft, catalog, "a".repeat(4096))).toBe("a".repeat(4096));
+  expect(customBotModelId(draft, catalog, "FIRST")).toBe("FIRST");
+});
 
 test("Bot model choices normalize the advertised default and retain unknown IDs without changing the draft", () => {
   const draft = { model: "auto", modelOptions: { keep: "yes" } };

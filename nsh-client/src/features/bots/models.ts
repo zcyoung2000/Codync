@@ -38,6 +38,17 @@ export function withBotModel(draft: JsonObject, catalog: JsonObject, value: stri
   return { ...draft, model: value === "default" ? null : value.slice("model:".length), modelOptions: {} };
 }
 
+export function customBotModelId(draft: JsonObject, catalog: JsonObject, typed: string): string | null {
+  const id = typed.trim();
+  if (!id || id.includes("\0") || new TextEncoder().encode(id).length > 4096) return null;
+  return botModels(draft, catalog).choices.some(choice => choice.value === `model:${id}` || choice.title === id) ? null : id;
+}
+
+export function withCustomBotModel(draft: JsonObject, catalog: JsonObject, typed: string): JsonObject {
+  const id = customBotModelId(draft, catalog, typed);
+  return id === null ? draft : { ...draft, model: id, modelOptions: {} };
+}
+
 export function withBotModelOption(draft: JsonObject, option: BotModelOption, value: string): JsonObject {
   if (!option.items.some(item => item.value === value)) return draft;
   const selected = value.slice("value:".length);

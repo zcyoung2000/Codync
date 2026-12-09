@@ -11,7 +11,7 @@ import { Checkbox } from "../../ui/Checkbox";
 import { decodeTemplate, portableTemplate, rebaseDraft } from "./template";
 import { botAgentChoices, botLoginChoices, withBotLogin } from "./logins";
 import { botApprovals, withBotApproval } from "./approvals";
-import { botModels, withBotModel, withBotModelOption } from "./models";
+import { botModels, customBotModelId, withBotModel, withBotModelOption, withCustomBotModel } from "./models";
 import { addBotFallback, botFallbackChoices, moveBotFallback, removeBotFallback } from "./fallbacks";
 import { FallbackEditor } from "./FallbackEditor";
 import { advisorLoginChoices, withAdvisor, withAdvisorLogin, withAdvisorModel } from "./advisor";
@@ -42,6 +42,7 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
   const network = createRead(props.client, "networkView", () => hasNetworkSettings() ? {} : null);
   const mutation = createMutation(props.client);
   const notice = signal("");
+  const customModelInput = signal("");
   const advanced = signal(false);
   const fallbackOrder = signal(0);
   const threadFallbackOrder = signal(0);
@@ -60,7 +61,7 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     previous = current;
   });
   const change = (key: string, value: Json) => { if (key === "fallbacks") fallbackOrder.update(value => value + 1); draft.update(current => ({ ...current, [key]: value })); templateGeneration.update(value => value + 1); templatePreview.set(null); };
-  const chooseLogin = (backend: string, login: string | null) => { fallbackOrder.update(value => value + 1); draft.update(current => withBotLogin(current, backend, login)); templateGeneration.update(value => value + 1); templatePreview.set(null); };
+  const chooseLogin = (backend: string, login: string | null) => { customModelInput.set(""); fallbackOrder.update(value => value + 1); draft.update(current => withBotLogin(current, backend, login)); templateGeneration.update(value => value + 1); templatePreview.set(null); };
   const editFallback = (index: number, expected: JsonObject, next: JsonObject) => {
     if (mutation.blocked() || array(draft().fallbacks)[index] !== expected || next === expected) return;
     const fallbacks = [...array(draft().fallbacks)];
@@ -130,6 +131,13 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     templateGeneration.update(value => value + 1);
     templatePreview.set(null);
   };
+  const chooseCustomModel = () => {
+    if (mutation.blocked() || capturedId && props.client.botConfig().id !== capturedId) return;
+    const next = withCustomBotModel(draft(), object(models.value()), customModelInput());
+    if (next === draft()) return;
+    changeModel(next);
+    customModelInput.set("");
+  };
   const chooseAdvisorLogin = (backend: string, loginProfile: string | null) => {
     if (mutation.blocked() || !supportsAdvisor()) return;
     const next = withAdvisorLogin(draft(), backend, loginProfile);
@@ -167,6 +175,9 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
         <If when={draft().backend === "custom"}><Field label="Agent 命令" value={string(draft().command)} placeholder="ACP 命令，例如 my-agent --acp" onChange={value => change("command", value || null)} /></If>
         <Select label="登录身份" value={string(draft().loginProfile) || "default"} items={botLoginChoices(object(hello.value()), draft())} onChange={value => { if (value) chooseLogin(string(draft().backend), value === "default" ? null : value); }} />
         <Select label="模型" value={modelPicker().value} items={modelPicker().choices} onChange={value => { if (value !== null) changeModel(withBotModel(draft(), object(models.value()), value)); }} />
+        <Field label="其他模型 ID" value={customModelInput()} disabled={mutation.blocked()} onChange={customModelInput.set} onSubmit={chooseCustomModel}
+          placeholder="输入 Agent 支持的模型 ID" description="目录未列出模型时，也可以按 ID 指定。选择后仍需保存 Bot 设置。" />
+        <Button label="使用此模型 ID" disabled={mutation.blocked() || customBotModelId(draft(), object(models.value()), customModelInput()) === null} onPress={chooseCustomModel} />
         <Each of={modelPicker().options}>{option => <Select label={option().name} value={option().value} items={option().items}
           onChange={value => { if (value !== null) changeModel(withBotModelOption(draft(), option(), value)); }} />}</Each>
         <Field label="工作目录" value={string(draft().cwd)} onChange={value => change("cwd", value)} placeholder="由 Host 创建独立目录" />
