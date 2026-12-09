@@ -46,8 +46,8 @@ export function RoutinesPage(props: { client: FeatureClient; language?: "zh" | "
   const act = async (method: string, routine: JsonObject, enabled?: boolean) => {
     const botId = props.client.botId();
     if (!botId) return;
-    if (method === "deleteRoutine" || method === "cancelFollowUp") {
-      const { action } = await AlertDialog.show({ title: method === "deleteRoutine" ? `删除“${string(routine.name)}”？` : "取消后续任务？", actions: [{ id: "cancel", label: "取消", role: "cancel" }, { id: "delete", label: "删除", role: "destructive" }] });
+    if (method === "deleteRoutine") {
+      const { action } = await AlertDialog.show({ title: `删除“${string(routine.name)}”？`, actions: [{ id: "cancel", label: "取消", role: "cancel" }, { id: "delete", label: "删除", role: "destructive" }] });
       if (action !== "delete" || botId !== props.client.botId()) return;
     }
     await mutation.run(method, { botId, id: routine.id ?? null, ...(enabled === undefined ? {} : { enabled }) }, method === "runRoutine" ? "运行 Routine" : "更新 Routine");

@@ -342,6 +342,12 @@
 - **实现映射**：TSX 在 hydrate 时将非 cron/webhook kind 归一为 `keep`，只有已有 Routine 且触发器为多个，或单个非 cron/webhook 类型时才展示“由 Bot 设置”；选项限 cron/webhook/keep，删除无官方入口的 interval/once 表单。仍经 `routineSchedule({draft})` Host 校验并将返回的原 triggers 用现有 `saveRoutine` 送回，不猜测或转换 interval/once 字段。
 - **owner/验证**：仅 TSX Routine 页面、Domain fixture/test 与计划文件；新增1项回归源码表示 interval 类型以原排程保留且不显示 unsupported editor kind，执行0。仅静态审查与 `git diff --check`；测试/build/check/fmt/Host/Remote/UI仍不运行，真实保留/保存及视觉未验收。
 
+### U6g — Follow-up 取消直接执行
+
+- **状态/范围**：静态修复待验收；基于现有 `routines` read 与 `cancelFollowUp` mutation contract。官方 `RoutinesView.tsx` 的取消按钮直接调用动作，而 TSX 额外弹确认，并复用 Routine 删除的“删除”确认按钮文案。本节点只移除非官方的二次确认，不改变 payload、Bot 目标、mutation pending/Unknown 门控或列表刷新。
+- **实现**：`RoutinesPage::act` 仅对 `deleteRoutine` 保留破坏性确认；`cancelFollowUp` 按官方直接执行既有 `{botId,id}` mutation，结果仍由 `createMutation` 处理。Routine 删除确认与目标变化复核保持不变。
+- **验证/边界**：静态对照官方 action、冻结 `feature-contract.md`、`schema.rs` 既有 `{botId,id}` contract；`git diff --check` 通过。测试/build/check/fmt/Host/Remote/UI 均未运行，真实取消回执和 UI 未验收，不把直接调用视为运行验收。
+
 ### U8b — Usage 读数列表遵循 Host 服务顺序
 
 - **状态/范围**：静态接线待验收；源码与远端基线均为 `4d6b6a68d4fea4d3ff7ed0de62eb1b0c68517ef9`。本轮从已有 Usage 排序候选中确认基础显示差异：上下移动已调用 `setUsageOrder`，但读数列表直接消费 `providers`，没有按返回的 `services` 顺序排列。本节点仅修复读数顺序，不扩原生、拖动或系统能力。
@@ -515,6 +521,7 @@
 | U6d Routine 初载恢复 | **静态接线待验收** | 初载重读与草稿校验分离；按钮/快捷键同一保存门控；新增1项回归源码执行0，无 native 修改 |
 | U6e Routine 列表持续更新 | **实现与接口静态对齐；运行待验收** | 按原版读取完成后间隔3秒刷新，页面/目标/在线生命周期清理；新增1项回归源码执行0，无 native 修改 |
 | U6f Routine 原排程保留 | **静态接线待验收** | 官方只允许 keep/cron/webhook；interval/once 保持 Bot 原触发器，不展示伪编辑项；新增1项回归源码执行0，无 native 修改 |
+| U6g Routine Follow-up 取消 | 静态修复待验收 | 对齐官方直接取消，不再额外确认；保留现有 `{botId,id}` mutation 与结果门控，删除 Routine 仍需确认；未运行验证 |
 | U0b Routines 列表状态摘要 | 静态对照完成；U6b 已静态接线 | 已集成 schema 保留 runs，官方摘要优先级/字段已核；纠正此前仅根据文档表格判定 native 缺口。编辑器其余行为待审；未运行验证 |
 | U6b Routine 运行摘要 | 已静态接线待验收 | 卡片消费当前 runs；active → 排程错误 → 最近失败/中断 → 排程描述，保留 Host 顺序。没有轮询频率变更、协议扩展或测试/Host/UI 运行 |
 | U0b Library 路由映射 | 静态对照完成；系统保存/导出未接入 | 官方 DetailsPanel pane 对应正式注入的 TSX `LibraryPage` 主路由/产物卡入口；读取和 rename 已接线，系统保存/浏览器导出未接入。仅静态映射；真实 Host/UI 未验收 |
