@@ -463,7 +463,7 @@
 - **状态/范围**：部分静态接线待验收；parent `7de39a84d7183eed221ff81ca917120d0be2cd0d`。补入原编辑器尚无入口的 `compaction` 基础设置，只提供当前桥支持的 `off`（自动，交给 Agent）和 `early`（Codync 提前摘要）。已有数值阈值仅按原版 K 单位展示并保持，不自动改成预设。
 - **官方依据**：`renderer/views/bots/BotEditorView.tsx:193` 仅在 saved.compaction 非 null 时显示 `CompactionRow`；`CompactionRow.tsx` 选择值为 draft.compaction ?? bot.compaction，说明自动由 Agent 在上下文满时处理，其余策略由 Codync 更早处理。`renderer/lib/compaction-options.ts` 定义 off/early/nearLimit 和需要 compactionTokens 的自定义大小；本阶段不移植无合同支持的分支。
 - **现有合同/门控**：`nshm/src/bridge/features/schema.rs::config_field` 的 compaction 当前只接受 null、off、early 或正整数；`public_config` 按同一验证筛选字段，BOT_FIELDS 与 updateBot 已允许提交。TSX 要求已保存同 ID Bot 的当前投影为 off/early/正安全整数；缺省/null/非法值不由 draft 默认值推断能力。UI 回调再次复核身份支持和 mutation 门控，只允许 off/early，变更沿既有草稿/模板失效/updateBot 保存；未操作时保留原数值。
-- **具体依赖**：官方 `nearLimit` 当前被 config_field 拒绝且不会投影，不能提交或将它当 off；官方 compactionTokens `{min,max,step,presets}` 也未投影，因此不造预设大小、范围或承诺“下次回复后就可编辑”。完整迁移需 native owner 单独冻结 nearLimit 读写和受预算约束的 compactionTokens 投影，在批准 parent/文件范围后实施；本阶段不改 native。
+- **后续状态**：U5.1 接入后，当前 native 已只读投影 `nearLimit` 和有界 `compactionTokens`；TSX 已显示 nearLimit 只读状态、Host 预设及受窗口约束的自定义 token 大小，并沿已允许的正整数 `compaction` 写入。nearLimit 的写入仍被 `config_field` 拒绝，因此不可选择/提交；本节点运行与摘要行为仍待合法验收，不扩写 `BOT_FIELDS`。
 - **验证**：新增2项测试源码覆盖可信能力门控/缺失与无效值、已有阈值保留及禁用选项；执行0。只做源码/schema/NSH Select 文档静态核对与 `git diff --check`。测试/build/check/fmt/Host/Remote/UI 门禁不变，真实保存、Agent 摘要效果与视觉均未验收。
 
 ### U2n — 项目默认顺序与移除
@@ -529,7 +529,7 @@
 | U0b Computers 路由源码映射 | 本轮静态对照完成，全量节点仍进行中 | 本机 Host 状态与 connect/refresh 已接线；SSH/账户/Cloud/配对/其他账户电脑依赖未启用的 Remote session 和可信 native 投影/回执；无安全独立差异，本轮无代码实现或运行验收 |
 | U0b Settings 主路由映射 | 静态对照完成；两处平台标签已修复，待验收 | 官方 `window.codync.platform === 'darwin'` 与生成声明 `process.platform === 'macos'` 已按各自平台枚举映射；本轮改 Computers 标题和 Settings 分组文案。其余 General 缺项按消费链/Remote/native 依赖记录，未造空控件；测试/build/UI 未运行 |
 | U0b 五组路由源码 crosswalk | **完成（仅映射节点）** | 官方/TSX/桥三方静态映射已形成；未把映射本身计作产品功能验收。保留下列实现与依赖状态 |
-| U0b Extensions Agent filtering | **部分接线待验收；curated-only 依赖阻断** | TSX 使用 sanitizer 可提供的 `available/installed`；official `curated` 没有投影，不可支持该分支。过滤条件静态对照充分，不需要运行测试确认来源；运行验收仍未做 |
+| U0b Extensions Agent filtering | **官方资格静态接线待验收** | U5 投影现提供显式 `curated`；TSX 使用 `available || installed === true || curated === true`，缺失字段不满足 curated-only 资格。真实 catalog/UI 未验收 |
 | U0b Settings Support links | **静态接线待验收** | 三个官方固定 HTTPS 链接用 NSH `openUrl` 打开，并把 `{opened}`/异常呈现给用户；不需 Host/native 接口。测试、真实外部打开和 UI 均未运行 |
 | U0b Workflows / ChatWindow / Settings / Routine editor parity | **接线待验收 + 子能力依赖阻断** | Workflows 已有的 graph/run 接线不覆盖 side chat/持续状态；ChatWindow desktop commands、Settings access/voice/自动更新、Routine OS FolderPicker 缺精确 NSH capability/接入。逐项见本轮矩阵 |
 | U6c Routine 保存快捷键 | **静态接线待验收** | `mod+s` 调用现有 guarded save；官方与 NSH keymap 声明对照完成；测试/UI/跨平台焦点未运行 |
@@ -555,7 +555,7 @@
 | U2j Advisor mode 基础配置 | 静态接线待验收 | 已有 threadAgent/threadFallbacks 合同支持启停、默认线程 Agent 与模型设置；Advisor 线程 fallback 链编辑由 U2k 承接；运行状态/switchBack 未接；3项测试源码未运行 |
 | U2k Advisor 线程降级链编辑 | 静态接线待验收 | 复用冻结字段及 U2i 行编辑规则，链身份以 threadAgent 为头，至多3项；不增加协议；当前阶段未新增/运行测试，保存与 UI 未验收 |
 | U2l Advisor 线程登录与链去重 | 静态接线待验收 | 现有 loginProfiles/草稿写入支持线程主 Agent 登录选择；同 Agent 保参、跨 Agent 清参并移除准确重复身份；修正 U2k 添加缺参，新增2项测试源码执行0；运行状态/switchBack 仍阻断 |
-| U2m 长聊天摘要时机 | 部分静态接线待验收；完整阈值依赖阻断 | 已有 compaction 合同支持自动/提前，保留原数值；nearLimit 写入和 compactionTokens 投影尚缺，2项测试源码未运行，真实摘要行为未验收 |
+| U2m 长聊天摘要时机 | 静态接线待验收；nearLimit 写入仍依赖 schema | U5.1 接入 nearLimit 只读展示、受限预设及自定义窗口；写入仅使用已有 compaction 正整数契约，nearLimit 不可写；2 项测试源码未运行，真实摘要行为未验收 |
 | U2n 项目默认顺序与移除 | 静态接线待验收 | hello.projects 与当前 Bot 完整 projects 门控；默认项目置首/准确路径移除及空数组提交，保留其余配置；2项测试源码执行0，目录选择器和真实 Host/UI 不计作已验收 |
 | U2o 主 Agent 自定义模型 ID | 静态接线待验收 | 新 ID 清旧参数，精确去重、UTF-8/NUL 边界与原保存门控；2项测试源码执行0，真实模型支持/Host/UI 未验收 |
 | U2p Bot 头像色形配置 | 静态接线待验收 | 新建 Bot 按官方色板随机默认，编辑保留未知值并提供固定形状/颜色选择；2项测试源码执行0，客户端头像绘制/自定义图标及真实保存未验收 |
@@ -624,10 +624,17 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 
 ### U5.1 — Bot capability TSX 接线
 
-- **状态**：静态接线待验收；TSX 实现已在当前分支工作树完成，尚未提交。当前工作树含未跟踪 `docs/nsh-tsx-remote/`，必须保持不读取、不暂存、不修改。
+- **状态**：静态接线待验收；实现提交 `62e82bc1aa65a2367aa4c0ff2c9d89aa6970eecf` 已推送，当前不代表运行或产品验收。未跟踪 `docs/nsh-tsx-remote/` 保持未读取、不暂存、不修改。
 - **范围**：消费已集成的 `bot-capabilities-projection-contract.md`：Extensions Agent 官方资格；同 ID Bot 的 threadWorktrees 完整能力门控；Fast mode 目录/Host 支持与拒绝理由；nearLimit 只读呈现及完整 compactionTokens 的预设/有界自定义输入。
 - **兼容/安全**：缺失、无效或截断字段不满足资格；`gitRepo` 不从路径推断；fastModeSupport 缺失不当 unsupported；compactionTokens 仅接受 exact bounded object；nearLimit 不加入可写逻辑，原 `editableFields`/native `BOT_FIELDS` 不改；只读字段不进入 mutate body。
 - **静态交付定义**：官方谓词与字段映射逐项对照；diff 仅含 TSX 功能文件与本计划；静态检查无空白错误后独立 commit/push。测试/build/check/fmt/Host/Remote/UI 全未运行，不以源码接线视为可运行或产品验收。
 - **前置/风险**：U5 native projection 已精确审入 `7ad3d075cf574050406393c1913dde4e5491b490`，底层能力仍未通过当前生成 bindings/Host/build 验收。具体验证门禁只在用户逐批授权后重审。
+
+### U5.2 — Workflows 画布撤销/重做快捷键
+
+- **状态**：实现完成、静态接线待验收；源码与计划修改尚未提交。
+- **官方依据**：`official-electron/apps/desktop/src/renderer/views/workflows/keys.ts` 定义画布聚焦且不在输入框时 `mod+z` 撤销、`mod+shift+z` 重做；本阶段不扩展其它快捷键。
+- **现有能力与实现**：NSH 0.8.0 custom View 的 `captureKeys/onKeyDown` 已用于同一画布的集合编辑，且键盘文档明确捕获规则不会抢夺 Input 自身编辑键。只在现有 `collectionEditable()` 条件下捕获两个组合键，并委托页面既有 `travel()`/GraphHistory；依赖当前 selected workflow 且保持只读、pending/Unknown 等既有 graphEditable/mutation 门控。
+- **边界/验证**：不改 native、工作流保存/API 或历史模型；只静态对照官方快捷键、NSH `captureKeys` 语义与页面 GraphHistory。`git diff --check` 可执行；测试/build/check/fmt/Host/Remote/UI 仍禁止，实际键盘焦点与撤销重做未验收。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。

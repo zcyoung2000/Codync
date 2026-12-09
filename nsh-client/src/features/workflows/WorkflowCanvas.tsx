@@ -22,6 +22,7 @@ export function WorkflowCanvas(props: {
   onSelection?: (ids: string[]) => void;
   onMove: (id: string, delta: Point) => void;
   onDraw?: (graph: JsonObject) => void;
+  onHistory?: (direction: "undo" | "redo") => void;
   onCameraChange?: (camera: Camera, viewport: Size) => void;
 }) {
   type LinkGesture = { ticket: WorkflowLinkGesture; pointer: Point; startPage: Point; startWorld: Point };
@@ -67,7 +68,8 @@ export function WorkflowCanvas(props: {
   const collectionKey = (event: KeyEvent) => {
     if (!event.defaultPrevented || !collectionEditable() || event.modifiers.alt || panning() || inkBusy() || nodeDrag || marquee || linkGesture()) return;
     const command = event.modifiers.platform || event.modifiers.control;
-    if (command && event.key.toLowerCase() === "a") select(nodes().filter(node => node.locked !== true).map(node => string(node.id)));
+    if (command && event.key.toLowerCase() === "z") props.onHistory?.(event.modifiers.shift ? "redo" : "undo");
+    else if (command && event.key.toLowerCase() === "a") select(nodes().filter(node => node.locked !== true).map(node => string(node.id)));
     else if (command && event.key.toLowerCase() === "d") collectionEdit("duplicate");
     else if (!command && ["Delete", "Backspace"].includes(event.key)) collectionEdit("delete");
     else if (!command && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
@@ -237,7 +239,7 @@ export function WorkflowCanvas(props: {
     </View></If>
     <If when={inkError()}><Text testID="workflow-drawing-error" role="alert" class="px-3 py-2 text-sm text-destructive">{inkError()}</Text></If>
     <View testID="workflow-canvas-viewport" accessibilityLabel="工作流画布" class="flex-1 min-w-0 min-h-0 overflow-hidden bg-muted" ref={value => { canvasRef = value; }} focusable
-      captureKeys={collectionEditable() ? ["mod+a", "mod+d", "delete", "backspace", "left", "right", "up", "down", "shift+left", "shift+right", "shift+up", "shift+down"] : []} onKeyDown={collectionKey}
+      captureKeys={collectionEditable() ? ["mod+z", "mod+shift+z", "mod+a", "mod+d", "delete", "backspace", "left", "right", "up", "down", "shift+left", "shift+right", "shift+up", "shift+down"] : []} onKeyDown={collectionKey}
       onLayout={({ bounds }) => {
         const next = bounds.size;
         if (next.width !== viewport().width || next.height !== viewport().height) { cancelLink(); viewport.set({ width: next.width, height: next.height }); }
