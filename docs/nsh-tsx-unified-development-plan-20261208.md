@@ -609,7 +609,7 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 
 ### 待排序审批候选 — Bot capability read-only projection
 
-- **状态**：仅收到 e5 owner 的只读候选，尚未纳入已批准实施队列；不代表统一计划批准、native 实施授权或验证授权。本轮仅登记依赖与请求用户决定，不实现、不 cherry-pick、不测试。
+- **状态**：用户已批准 native owner 在精确隔离范围内实施只读 projection 并做静态审查；尚未收到实施交付，故未接线、未验证。批准不包含测试/build/check/fmt/Host/Remote/UI、写白名单扩展、TSX 接线或集成审入。
 - **候选父基线/路径**：候选 parent `61c54266288e627c21ce5dddf406864b3cf25773`，父提交 `3fb761ae9193e84c7655ababad3c3cfed531a4d0`；建议隔离分支 `codync/native-bot-capabilities-u5-20261209`，隔离 worktree `/Users/Henry/.codync/worktrees/c8a43516-6e4f-4d1a-9e21-a08b2ecd7041/e5edd147-6819-4388-bfcd-748106e69d6c/.nsh/worktrees/native-bot-capabilities-u5-20261209` 当前不存在。Git 只读核对显示该 parent 不是当前集成 HEAD `142141624617b11927f9d0085e94b5f532da1d12` 的祖先；实施审批不等于批准将整分支合入，任何集成须另审精确路径差异及提交顺序。不得重放非祖先 queue commit `366a220851f2cc6c317ef931f9226b596f569709`；其与当前已集成路径的关系须按集成树实际内容审计，不以相似功能替代 ancestry 证明。
 - **候选范围**：只读审查/投影 `nshm/src/bridge/features/schema.rs` 的精确 allowlist hunk；新增 `nsh-client/ext/codync-native/bot-capabilities-projection-contract.md`；`nsh-client/ext/codync-native/feature-contract.md` 只加最小索引。禁止改命令、Runtime、Snapshot 生命周期、TSX、`BOT_FIELDS` 写白名单或其它 native 文件。官方源码行号/完整来源须在开工前从 e5 原始交接逐条复核，本计划不补猜行号。
 - **字段与缺省**：
@@ -619,6 +619,6 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
   - 只读 `config.compaction`/`compactionTokens` 时保留 Host 实际值；token 窗口必须是有界完整 `{min,max,step,presets}` 整数对象且 presets 有序，异常或超预算时整对象省略，不造默认数值。现有写入 schema 接受的值需与只读投影分开：`nearLimit` 当前被写校验拒绝，`BOT_FIELDS` 是写白名单；本候选绝不新增 `BOT_FIELDS`，nearLimit 写入必须另经 schema 变更审批。
 - **预算/截断**：沿用每 Bot 16 KiB、最多 200 Bots、poll 2 MiB 和现有 `truncated` 标记；任何候选字段增加都不得将 partial 数据表述为完整。Computer `hello.name ?? computer.name` 与 name-event 是独立 Session 元数据依赖，不纳入本次 Bot capability seam。
 - **依赖顺序与 DoD**：先确认统一计划批准此节点及精确 native parent、owner 隔离 worktree/branch、文件/hunk 范围；native owner 再提供冻结 contract 与内容 hash；集成者基于实际 ancestry/路径差异审入，不 cherry-pick 整分支或 queue 历史；之后 TSX 分阶段接线 curated 过滤、worktree 门控、Fast mode 状态/拒绝提示和 compaction 输入。每一项单独静态审查与提交；运行验证仍由既有门禁清单逐批授权。name-event、nearLimit 写入、Host/Remote/UI 和完整 app 验收均不由本节点覆盖。
-- **待用户决定**：是否授权 native owner 仅在上述独立隔离树、候选 parent 与三路径范围内实施 read-only projection。若批准，仅授予源码/契约实现及静态审查，不包括测试/build/check/fmt/Host/Remote/UI、`BOT_FIELDS` 写入扩展、当前分支 cherry-pick/merge 或 TSX 接线；这些后续阶段仍需分别按计划审定。
+- **用户授权记录**：用户在 2026-12-09 明确选择“批准仅限 native 三路径实现与静态审查”。授权仅覆盖上述 parent/隔离 branch/worktree/三路径的源码与契约实施、静态审查；不授权测试/build/check/fmt/Host/Remote/UI、`BOT_FIELDS` 写入扩展、当前分支 cherry-pick/merge、整分支集成或 TSX 接线。native owner 尚待获知此授权并按范围回报；后续阶段另行审定。
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。
