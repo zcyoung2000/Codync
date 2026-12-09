@@ -3,6 +3,8 @@
 > 官方快照：`official-electron/`，main 2.56.0，commit `4e24cd9faf3fdf8fffb6799e88dbc61d128b535b`。本清单用来发现迁移遗漏；每个功能仍须在 `nsh-client` 实现并实测。所有复选框都未验收。
 >
 > 当前执行入口为 [统一 TSX 计划](nsh-tsx-unified-development-plan-20261208.md)；原 UI 路由范围见 [`nsh-ui-parity.md`](nsh-ui-parity.md)，功能 ID 见 [`nsh-migration-plan.md`](nsh-migration-plan.md)。后两者的旧 Rust UI 状态不作为当前验收，逐文件清单尚待 U0 完成当前源码映射。UI 有入口或视觉测试截图不等于该文件对应功能已完成。
+>
+> 当前源码映射与分母见 [U0 可审计迁移清单](nsh-tsx-u0-inventory-20261210.md)。本文件 768 个路径是来源追溯索引，不再统一表示“未实现”；每个功能 ID 的实施、native contract、测试与外部验收状态以 U0 清单快照为准。
 
 ## Renderer 页面与 UI 组件（包括业务视图） — 363 files
 

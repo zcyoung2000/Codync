@@ -28,8 +28,8 @@
 
 ### U0 — 基线、矩阵与状态一致性
 
-- **状态**：进行中；追踪基线 `aa07388` 已提交/推送。U0a 已校正当前 native/TSX 集成摘要和旧文档入口；U0b 全量逐文件/路由核对仍未完成。后续节点可在其具体依赖已核实后执行，不把 U0a 外推为全项目审计完成。
-- **范围**：锁定官方 Electron/NSH 版本、当前分支与 native 集成提交；逐项交叉核验 `nsh-migration-inventory.md`、`nsh-migration-plan.md`、`nsh-ui-parity.md`、`nsh-tsx-status.md` 和阶段 HANDOFF/日志。纠正“未接入/待 native”与已提交代码不符的陈述，不删除历史证据。
+- **状态**：进行中；追踪基线 `aa07388` 已提交/推送。U0a 已校正当前 native/TSX 集成摘要和旧文档入口；本轮新增 [`U0 可审计 inventory`](nsh-tsx-u0-inventory-20261210.md)，列出 768 个官方文件来源分母、27 个功能 ID 等权完成率口径及当前组件/TSX/native/验证/owner crosswalk；逐文件行为审计仍需按功能节点逐步补充，不能将矩阵本身计作功能完成。
+- **范围**：锁定官方 Electron/NSH 版本、当前分支与 native 集成提交；逐项交叉核验 `nsh-migration-inventory.md`、`nsh-migration-plan.md`、`nsh-ui-parity.md`、`nsh-tsx-status.md` 和阶段 HANDOFF/日志。纠正“未接入/待 native”与已提交代码不符的陈述，不删除历史证据。权重使用官方功能 ID 等权，不按 LOC/主观复杂度估算。
 - **前置**：无。每次续作确认 branch/HEAD/upstream 与 untracked 用户交付物。
 - **完成定义**：功能 ID、UI 路由和阶段日志均指向同一状态；所有新增 native commit 有 parent、manifest、路径及内容 hash 的独立审查记录；未执行、失败、部分通过、视觉/Host 未验收分别列明。
 - **验证/风险**：只做只读 Git/文件审计与静态文档核对；不借此重跑任何冻结测试或修订旧日志结论。现有 inventory 的全量 checkbox 是原始索引，不单独代表当前状态。

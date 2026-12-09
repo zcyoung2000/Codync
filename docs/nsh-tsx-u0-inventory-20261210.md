@@ -1,0 +1,64 @@
+# U0 官方到 NSH 可审计迁移清单
+
+快照：官方 `official-electron/` commit `4e24cd9faf3fdf8fffb6799e88dbc61d128b535b` / desktop 2.56.0；NSH 0.8.0。集成基线：`codync/nsh-tsx` `62f6be1ece196763f3cfd7eb83ee6401dda898ec`。未跟踪 `docs/nsh-tsx-remote/` 不属于本清单输入，原样保留。
+
+本清单与 [`nsh-migration-inventory.md`](nsh-migration-inventory.md) 配套：旧逐文件索引提供所有 768 个跟踪来源路径；下表以官方稳定功能 ID 为迁移验收行，给出组件入口、当前 TSX 落点、系统/API 能力、native contract、可核实证据、缺失部分与 owner。旧索引里的 checkbox 是历史状态，不再作为当前完成判断。
+
+## 分母与完成率规则
+
+- **追溯分母**：768 个官方文件索引条目，按原索引 13 类计算：renderer views 363、design system 24、stores 35、Host client 1、renderer logic/hooks/tests 116、assets 52、shared/protocol 96、renderer roots 3、main/channel 44、preload 2、native helpers 2、tools 20、desktop build config 10。逐路径清单在 `nsh-migration-inventory.md` 对应各节；文件数不能当成功能数量，也不按 LOC 计算进度。
+- **产品完成率分母**：[`nsh-migration-plan.md`](nsh-migration-plan.md) 的 27 个官方功能 ID，每项权重相同 `1/27`（约 3.704 个百分点）。这样不按主观代码量、复杂度或页面截图给权重；复用 Host/Rust 不算迁移 UI，文件多不额外加权。
+- **某 ID 记 1 分的严格条件**：官方范围逐项有映射；该 ID 必需的 TSX 行为完整且没有 placeholder；所有所需 native/NSH contract 已冻结且接线；该 ID 定向回归通过；需要 Host/OS/视觉/平台目标的验收都通过或有用户批准的等价差异。任何一个适用门槛未闭合，该 ID 当前记 0 分。代码已写/测试通过但未验 Host/OS 时作为“部分实现、有证据”记录，不提前计分。
+- **100%**：27/27 完整 ID 闭合，且 768/768 来源条目都映射到功能 ID 或明确标为非产品代码/资产；所有适用真实目标门禁闭合，无“阻塞/未实现/仅源码覆盖”。发布签名以用户批准的目标平台矩阵为准，不用 ad-hoc 包代替正式发行签名。
+- **当前严格完成率**：0/27（0%）；这只表示没有任何功能 ID 已闭合全部必要验收门槛，不表示没有产品代码或测试通过。部分实现与实际测试证据逐 ID 列在下表；未闭合项不隐藏在一个“完成百分比”里。
+- **质量门禁独立展示**：全量测试通过率、check/build/package、Host、OS、真实可见 UI、签名/安装各自单列，不与 27-ID 产品分数混成一个数字。旧/当前 full-suite 计数分别留存，不把同一测试重复复验累计。
+- **状态词**：`运行通过`=指定命令在记录基线上实际通过；`源码覆盖`=实现/测试源码存在但该目标未执行；`部分实现`=确认行为已有但完整范围未达到；`未实现`=当前没有功能接线；`外部阻塞`=精确需求与缺失条件记录，不猜替代 API；`完整验收`=达到上列所有适用门槛。未检查不是通过。
+
+## 功能 ID 逐项交叉映射
+
+`native/system` 列中 `无` 表示当前行为可用 TSX/NSH 公开 API；不表示真实 OS 目标已验收。测试路径表示现有可复核证据，非列出测试不等于完整测试覆盖。
+
+| ID / 权重 | 官方入口与组件职责 | 当前 NSH TSX 落点 | NSH/native contract | 当前证据状态 | 未闭合 / owner |
+| --- | --- | --- | --- | --- | --- |
+| WIN-01 · 1/27 | `renderer/views/ChatWindow.tsx`, `WindowBar.tsx`, `StartupRecovery.tsx`; main windows/deep links/single instance | `App.tsx`, `src/app/MainWindow.tsx`, `src/app/desktop.ts`, `ActivityWindow.tsx` | `nsh/desktop` Window/Application; `nsh.json` windows/scheme | 全量 TSX 543/543、check/build/package 在 `62f6be1` 后通过；未启动 app | 安装启动/退出恢复/多屏和 deep-link 生命周期未验；TSX + release/OS owner |
+| WIN-02 · 1/27 | `HostStateView.tsx`, main Host controller/service/proxy | `src/app/store.ts`, `MainWindow.tsx` | `codync-native` Session poll/command/read contracts | TSX fixture覆盖状态；未连接真实 Host | 隔离 loopback Host 与安装 Host 生命周期未完整验；Host/native + TSX |
+| NAV-01 · 1/27 | `NavRail.tsx`, `ChatWindow.tsx`, `SearchPalette.tsx` | `MainWindow.tsx`, `features/search/SearchPalette.tsx` | NSH menu/keymap; existing reads/navigation contracts | SearchPalette commit `3c0b391` 是祖先；定向全量在 527077e及更新阶段通过 | 官方 desktop command event、多窗口/Host全路由未验；TSX/runtime |
+| BOT-01 · 1/27 | `BotRoster.tsx`, `BotRow.tsx`, roster sections/filters | `MainWindow.tsx`, `store.ts`, `bot-visibility.ts`, `tray-work.ts` | projection/work-projection, bot visibility/updateBot, work-queue contracts | 代码及 543 套件通过；Search/Bot/Tray模型有定向用例 | 拖放/完整过滤/真实 roster、Host/SSE 未端验；TSX + Host fixture |
+| BOT-02 · 1/27 | `bots/BotEditorView.tsx`, `NewBotView.tsx`, `GroupEditorView.tsx`, `ImportBotsView.tsx`, templates/folder/model | `features/bots/*`, `BotEditor.tsx`, `FallbackEditor.tsx` | `feature-contract.md`, bot-capabilities projection, compaction symbolic contract | 部分能力有模型用例和整套覆盖 | 模板导入冲突、Group CRUD、OS FolderPicker、全字段真 Host读回缺项；TSX/native OS |
+| BOT-03 · 1/27 | `bots/MemoryView.tsx`, `MemoryFiles.tsx`, `MemoryInfoSheet.tsx` | `features/memory/MemoryPage.tsx`, controller/model/info | native memory reads in feature contract | Memory 页面/model/controller测试在 543 suite 内 | 全部来源/编辑权限/Host持久性/容量生命周期待验证；TSX + Host owner |
+| CHAT-01 · 1/27 | `chat/ChatView.tsx`, `ChatLog.tsx`, `ChatRows.tsx`, `FindBar.tsx` | `features/chat/ChatPage.tsx`, `session.ts`, `FindBar.tsx`, `conversation.ts` | `chat-contract.md`, main-history contract | 主聊天/查找/历史专项测试及 543 suite 通过 | 真实 SSE、超长历史/滚动位置、所有 entry/accessibility 未完整验；TSX + isolated Host |
+| CHAT-02 · 1/27 | `chat/Composer*.tsx`, `Attachments.tsx`, `QueuedMessages.tsx`, drag/drop | `features/chat/uploads.ts`, `app/uploads.ts`, `ComposerDictation`/ChatPage | uploadChunk, file picker, clipboard declarations | upload lifetime/availability等套件通过 | OS粘贴、拖放、全附件/真实Host上传端到端未验；TSX + OS/Host |
+| CHAT-03 · 1/27 | Markdown/trace/tool/permission/decision/handoff components | ChatPage entry renderers and existing cards | chat entry schema + mutate receipts | subset source/tests in full suite | 完整Markdown、trace、permission/decision/兼容旧Host矩阵未闭合；TSX + Host |
+| CHAT-04 · 1/27 | `chat/ThreadChat.tsx`, `WorkRows.tsx`, `WorkCapsule.tsx`, timeline/PR/files | `ThreadList.tsx`, `ThreadTools.tsx`, chat session/work-actions/work-queue | threadHistory, work-queue contract | Queue 12项、thread navigation/list tests in 543 suite | 真实 transcript/events/PR-diff及旧线程保留/Host receipt未端验；TSX + Host |
+| THREAD-01 · 1/27 | `ThreadsPage.tsx`, `ThreadStart.tsx`, thread detail/config | `features/chat/ThreadList.tsx`, `ThreadModelEditor.tsx`, thread history/navigation | thread-history + work projection/queue contracts | filter/group/order/navigation有测试或代码证据 | 完整配置/filter/search与真实跨Bot Host未验；TSX + Host |
+| WORK-01 · 1/27 | `workflows/WorkflowsView.tsx`, canvas/nodes/edges/runs/pins | `features/workflows/*` | workflow revisions/run receipts via feature contract | 相关TSX suites current run passed | 伴随聊天/自动保存、实时 run状态、真实 Host runs与全部视觉手势未闭合；TSX + Host/UI |
+| EXT-01 · 1/27 | `marketplace/MarketplaceView.tsx` and connectors/skills/catalog/login | `features/extensions/*` | agentAuth, connectorOAuth, skill/connector reads; curated projection | summaries/forms covered by some unit/UI tests and full suite | 真实catalog/OAuth/vault/多computer操作未测；TSX + isolated external service owner |
+| ROUT-01 · 1/27 | `routines/RoutinesView.tsx`, editor, schedule/follow-up/webhook | `features/routines/RoutinesPage.tsx`, RoutineWebhookPanel | routines/runs reads, mutate, routineWebhook contract | current full suite passes; routine subset histories mixed | OS FolderPicker、真实 schedule/webhook/secret/Host状态未闭合；TSX + Host/OS |
+| LIB-01 · 1/27 | `library/LibraryView.tsx`, ArtifactView, file download | `features/library/*` | readArtifact/renameArtifact/readFile/saveArtifact/saveBotFile/openArtifact contracts | 543 TSX + 20 fixture protocol tests pass; no picker run here | 真实Host文件、disposable VM picker/cancel/overwrite/default-app、viewer gesture缺口；OS VM + native owner |
+| SETTINGS-01 · 1/27 | SettingsView account/general/appearance/notifications/dock | `features/settings/SettingsPage.tsx`, preferences | NSH Storage/Notifications/Application; Remote auth contract (disabled) | preference/Settings tests in full suite | account sign-in/delete、OS prefs/真实通知/存储重启目标未验；TSX + identity/security owner |
+| SETTINGS-02 · 1/27 | Computers/Network/Access/pairing/SSH/Cloud | ComputersPage, NetworkPage, RemotePage | Remote contract exists, activation disabled; pairing/Host contracts | synthetic/fake Remote tests; no live login | Remote/Cloud/account/SSH真实性、权限/配对 E2E；Remote默认关闭，SSH unsupported；identity owner + isolated tenant |
+| SETTINGS-03 · 1/27 | VoiceChatSettings, CallView, dictation engines | `features/voice/*`, ComposerDictation, ReadAloudButton | `nsh-extra` Speech, `codync-system` SpeechOutput | dictation suite 3项 included; current TSX full suite | 真实麦克风听写/输出与 permission prompt未验；实时call/provider/device选择缺等价NSH contract；OS VM/voice owner |
+| SETTINGS-04 · 1/27 | UsageLimits/UsageChooser and tray usage | UsagePage/usage-model | usage reads + preferences; no direct service credential call | Usage model/page suites in prior full suite | 当前 usage rows/Host真实性与OS tray图视觉未验；TSX + isolated Host |
+| SETTINGS-05 · 1/27 | UpdateSettings, UpdateButton, UpdateNeededCard; main updater | UpdatesPanel | `nsh/updater` check/download/install API | manual UI/source covered; no release feed configured | trusted feed/signing roots 缺失；不准自动网络检查/添加未知源；release owner |
+| SCREEN-01 · 1/27 | ScreenViewer/ScreenNotice and main screen helper | Settings Access明确未接入 | no NSH 0.8 screen capture/WebRTC/input contract | 未实现 | 需Host/native screen stream、设备/权限/输入生命周期合同与专用硬件环境；native/OS owner |
+| ISLAND-01 · 1/27 | IslandWindow/Views/Usage/approval and notch geometry | 无伪造替代 | NSH generic Window only; no notch/Island native API | 未实现 | 需macOS notch geometry/system panel APIs及可见设备验收；native/OS owner |
+| TRAY-01 · 1/27 | main `tray.ts`, renderer `tray-summary.ts` | `src/app/desktop.ts`, `src/app/tray-work.ts` | `nsh/desktop` Tray/Menu + `work-queue-contract.md` | `TrayWork.test.ts` 2/2, full suite 543/543, check/build/package pass | 本阶段真实菜单窗口/多平台 tray未验；OS UI owner/QA |
+| SYS-01 · 1/27 | main/preload bridge: files/auth/SSH/cloud/speech/notifications/update | app/desktop, voice, library, remote, Settings | per-capability contracts in `ext/codync-native/*-contract.md`, `codync-system` | 运行/合成测试覆盖各片段 | 整体平台权限、Keychain/真实OAuth/OS通知剪贴板未验；多个 native/OS owners |
+| SYS-02 · 1/27 | shared assets/theme/l10n/accessibility/keyboard/VoiceOver | `src/ui/*`, theme, keymap usage | NSH accessibility roles/system theme APIs | 结构/键盘某些测试通过 | 全量读屏、动态文字、reduced motion、RTL/跨平台实际 review未完成；UI/QA |
+| DATA-01 · 1/27 | shared models/store/cache/paging/old-host compatibility | `features/contracts.ts`, `app/store.ts`, history adapters | `contract.md`, chat/history/projection contracts | projection/history/session tests included in 543 | 旧Host矩阵、升级/恢复持久化和真实EventSource未全验；native + TSX + Host |
+| DIST-01 · 1/27 | desktop build config, installer/update/uninstall/data retention | `nsh-client/nsh.json`, package workflow | NSH package/updater signatures | macOS arm64 ad-hoc package built and codesign integrity verified | 未安装启动；无跨平台build/upgrade/uninstall与Developer ID notarization；release owner/目标平台CI |
+
+## 外部验收分层（不可被测试数替代）
+
+| 验收类 | 当前实际证据 | 不包含 | 最小补齐条件 / owner |
+| --- | --- | --- | --- |
+| TSX 单元/交互测试 | `nsh-client/.nsh/validation-tsx/full-suite-u9-tray-12907f1/summary.json`: 543/543, 0 skipped | native OS bridge三个UI tests、Host live、真实 OS UI | 每阶段变更后重跑定向及全套；TSX owner |
+| Native protocol tests | Library fixture Python 20/20（仅 fixture server/protocol/sandbox policy）；先前 owner native crate claims在各HANDOFF记录 | 系统 picker/default app、当前HEAD native crate全套重新证明 | 每次 native改动单列crate测试与CI；native owner |
+| Real Host | 无本轮真实Host连接 | fixture/fake Session、Remote fixtures | 独立随机loopback Host、dummy token/HOME、禁止默认Host及生产凭据；Host owner |
+| OS picker/default-app | 无；`--mode os`未运行 | read/corrupt fixture、protocol mock、receipt | disposable macOS VM、禁网络/无账号/无共享目录剪贴板/浏览器handoff、人工按README执行并核SHA；native/OS owner+operator |
+| Visual/accessibility | headless UI assertions only; WindowServer screenshot evidence unavailable | layout assertion、fixture tree、空截图 | 能产真实WindowServer图的macOS runner/权限与同状态官方对照；UI/QA |
+| Package/release | 42 MiB macOS arm64 ad-hoc `.app`; codesign integrity | installed launch/upgrade/uninstall、Developer ID/notarization | disposable install account/VM；跨平台CI；受信Developer ID和notary access；release owner |
+
+## 快照审计规则
+
+每轮在文件尾新增一个带 HEAD/upstream、命令、精确数值、日志路径和文件 SHA 的快照；不得重写旧计数或把相同用例重复执行累计。路径映射变更应说明是官方同名组件、行为等价替代还是明确未实现。Native contract 必须写具体 contract path；只引用 `feature-contract.md` 不够时列具体条款文件。Remote默认关闭、SSH unsupported；任何账户、Cloud、Keychain、生产Host、生产token都不在此审计授权内。
