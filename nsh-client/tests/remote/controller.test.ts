@@ -96,6 +96,21 @@ test("thrown or malformed mutation replies remain Unknown; notSent is distinguis
   other.dispose();
 });
 
+test("known terminal receipts use the durable native ACK; Unknown is never acknowledged", async () => {
+  const { client, model } = await ready();
+  await model.submit(model.intent("cloudRename", { cloudComputerId: "machine-1", revision: "machine-r1", name: "Renamed" }, "改名"));
+  expect(client.acknowledgements).toEqual([{ expectedScope: "scope-1", originalScope: "scope-1", receiptId: "receipt-1" }]);
+  model.dispose();
+  const unknownClient = new FixtureClient();
+  const unknownModel = new RemoteController(unknownClient);
+  await unknownModel.refresh();
+  unknownClient.outcome = "unknown";
+  await unknownModel.submit(unknownModel.intent("cloudDelete", { cloudComputerId: "machine-1", revision: "machine-r1" }, "删除"));
+  expect(unknownClient.acknowledgements.length).toBe(0);
+  expect(unknownModel.blocked()).toBe(true);
+  unknownModel.dispose();
+});
+
 test("identity-changing successful receipt belongs to old scope and refreshes only its declared next scope", async () => {
   const { client, model } = await ready();
   const answer = deferred<RemoteResult>(); client.mutator = () => answer.promise;

@@ -1,8 +1,8 @@
 import { UrlScheme } from "nsh";
-import type { RemoteClient } from "./contract";
+import type { RemoteSessionClient } from "./session-contract";
 import { RemoteController } from "./controller";
 
-export function attachRemoteCallbacks(client: RemoteClient): () => void {
+export function attachRemoteCallbacks(client: RemoteSessionClient): () => void {
   let active = true;
   let queued = 0;
   let tail = Promise.resolve();

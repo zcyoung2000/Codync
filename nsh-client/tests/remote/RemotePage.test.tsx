@@ -41,7 +41,7 @@ test("Unknown blocks destructive repeats and receipt reconciliation never resend
   expect(app.enabled("text:删除云电脑 Fixture Cloud…")).toBe(false);
   await app.press("text:Fixture: settled receipt");
   await app.press("text:核对原操作回执");
-  await app.waitFor("text:删除云电脑已由回执确认。", { timeout: 30_000 });
+  await app.waitFor("text:删除云电脑已由原回执确认。", { timeout: 30_000 });
   expect(app.enabled("text:删除云电脑 Fixture Cloud…")).toBe(true);
 }, 60_000);
 

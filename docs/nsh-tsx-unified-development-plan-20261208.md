@@ -670,6 +670,14 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 
 本计划记录工作分解，不声称任何阶段通过、全项目完成或百分比覆盖率。
 
+### U8.1 — Remote app 生命周期与 durable receipt 接线
+
+- **状态**：TSX app lifecycle 接线已在隔离分支 `codync/remote-app-lifecycle-20261210` 实现并静态/定向验证；此记录不表示已集成到 `codync/nsh-tsx`，也不表示 Remote 产品验收完成。
+- **接线**：App 创建单一长生命周期 `RemoteSession`，仅使用冻结构建配置调用无 IO 的 `configureRemote`；默认 `activationEnabled=false`，Remote 页面明确显示关闭态，生产 app 不调用 `startRemote`、不读取 Keychain、不恢复账户或访问 Cloud/Host。显式启用路径仅由可注入开关保留，测试使用 fake port，不代表启用 native Remote。应用 cleanup/quit 顺序为回调 unsubscribe、adapter stop、native close、dispose；页面不负责初始化或重新建 session。
+- **会话安全**：Remote adapter 按 poll 暴露 durable scope/revision/epoch 与 receipts；读/身份切换按当前 native scope fence。Unknown/pending 保持锁定且不 ACK；仅准确终态在 native `consumeReceipt` 后发 `acknowledge`，未确认则保留锁并禁止自动重试。SSH 继续显示 unsupported。当前没有被证明的跨 RemoteSession 通用 account identity-change event；本接线保持 Remote 关闭，不能据此宣称启用态跨窗口即时失效已验收。
+- **验证**：`nsh test tests/remote/app-runtime.test.ts` 3/3、`controller.test.ts` 12/12、`RemotePage.test.tsx` 4/4；`nsh check` 与 `nsh build` 通过。arm64 macOS ad-hoc `.app` 已生成于 `nsh-client/.nsh/out/remote-lifecycle-20261210/Codync NSH.app`，`codesign --verify --deep --strict` 通过，Mach-O arm64，执行文件 SHA-256 `4e52288dd210a3c657f234509a53ed791cb1083f65902875addb4a976bd674bb`。`git diff --check` 无告警；存在 `codync-artifact-view` rustdoc 警告。
+- **未验收/依赖**：无真实 Remote start/auth/Keychain/Host/Cloud/回调操作；无可见 UI/截图或用户数据验证；无正式 Developer ID 签名/公证；OS fixture/VM 的系统 picker 与 default-app 验证仍由独立 native owner 阶段负责。本节点通过的是 headless/fake-port TSX 测试与当前机型打包，不是 Remote 运行验收或整个迁移 release。
+
 ### U7.1 — Artifact Save as HTML
 
 - **状态**：TSX/native 静态接线完成；Native owner 在隔离分支 `codync/native-library-save-20261209` 提交 `1dbd4d85a4e728b474bd4c42825b6bc4f995b50e`，其 parent 与本集成 HEAD `c0d8db67d0990f1bb87508e3c50c446f54ca8413` 精确一致，按 fast-forward 集成；TSX 接线待真实 picker/文件系统及完整 UI 验收。

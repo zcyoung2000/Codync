@@ -1,4 +1,5 @@
-import type { MutationMap, Overview, ReadMap, RemoteClient, RemoteResult } from "../../src/features/remote/contract";
+import type { MutationMap, Overview, ReadMap, RemoteResult } from "../../src/features/remote/contract";
+import type { RemoteLifecycle, RemoteSessionClient } from "../../src/features/remote/session-contract";
 
 export function overview(): Overview {
   return {
@@ -26,7 +27,7 @@ export function deferred<Value>() {
   return { promise, resolve };
 }
 
-export class FixtureClient implements RemoteClient {
+export class FixtureClient implements RemoteSessionClient {
   scopeValue: string | null = "scope-1";
   value = overview();
   reads: { method: string; body: unknown }[] = [];
@@ -36,8 +37,35 @@ export class FixtureClient implements RemoteClient {
   outcome: RemoteResult["outcome"] = "succeeded";
   onMutation: () => void = () => {};
   receipt: RemoteResult = { id: "receipt-1", scope: "scope-1", outcome: "unknown", message: "fixture" };
+  lastAction: keyof MutationMap = "cloudRename";
+  hasRetainedReceipt = false;
+  consumed = new Set<string>();
+  acknowledgements: { expectedScope: string; originalScope: string; receiptId: string }[] = [];
   scope() { return this.scopeValue; }
   revision() { return this.value.revision; }
+  lifecycle(): RemoteLifecycle {
+    const retained = this.hasRetainedReceipt && this.receipt.id ? [{ id: this.receipt.id, scope: this.receipt.scope, action: this.lastAction, outcome: this.receipt.outcome, nextScope: this.receipt.nextScope ?? null, acknowledgement: this.consumed.has(`${this.receipt.scope}:${this.receipt.id}`) ? "consumed" as const : "retained" as const }] : [];
+    const locked = this.hasRetainedReceipt && this.receipt.outcome === "unknown";
+    return { phase: locked ? "unknownLocked" : "ready", configured: true, active: true, scope: this.scope(), revision: this.revision(), epoch: 1, locked: locked || !this.scope(), error: null, pending: null, receipts: retained };
+  }
+  sync(): void {}
+  consumeReceipt(originalScope: string, receiptId: string): boolean {
+    if (!this.hasRetainedReceipt || this.receipt.scope !== originalScope || this.receipt.id !== receiptId
+      || !["succeeded", "failed", "notSent"].includes(this.receipt.outcome) || this.consumed.has(`${originalScope}:${receiptId}`)) return false;
+    this.consumed.add(`${originalScope}:${receiptId}`);
+    return true;
+  }
+  async acknowledgeReceipt(originalScope: string, receiptId: string): Promise<boolean> {
+    if (!this.consumed.has(`${originalScope}:${receiptId}`)) return false;
+    const expectedScope = this.scope();
+    if (!expectedScope) return false;
+    this.acknowledgements.push({ expectedScope, originalScope, receiptId });
+    this.consumed.delete(`${originalScope}:${receiptId}`);
+    this.receipt = { ...this.receipt, id: "" };
+    this.hasRetainedReceipt = false;
+    return true;
+  }
+  stop(): void {}
 
   async readRemote<Method extends keyof ReadMap>(method: Method, body: ReadMap[Method]["input"]): Promise<{ scope: string; value: ReadMap[Method]["output"] }> {
     this.reads.push({ method, body });
@@ -56,13 +84,21 @@ export class FixtureClient implements RemoteClient {
   async mutateRemote<Action extends keyof MutationMap>(action: Action, body: MutationMap[Action] & { expectedScope: string }, _label: string): Promise<RemoteResult> {
     this.mutations.push({ action, body });
     this.onMutation();
-    if (this.mutator) return this.mutator(action, body);
+    this.lastAction = action;
+    if (this.mutator) {
+      const result = await this.mutator(action, body);
+      this.receipt = result;
+      this.hasRetainedReceipt = !!result.id && result.outcome !== "notSent";
+      return result;
+    }
     if (this.outcome === "succeeded" && action === "sshSave") {
       const saved = body as MutationMap["sshSave"];
       this.value.ssh.profiles.push({ ...saved.profile, id: "ssh-new", revision: "ssh-new-r1", computerId: null });
       this.value.ssh.status["ssh-new"] = { kind: "idle" };
       this.value.revision += 1;
     }
-    return { scope: body.expectedScope, id: "receipt-1", outcome: this.outcome, message: "fixture" };
+    this.receipt = { scope: body.expectedScope, id: "receipt-1", outcome: this.outcome, message: "fixture" };
+    this.hasRetainedReceipt = true;
+    return this.receipt;
   }
 }

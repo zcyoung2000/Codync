@@ -1,5 +1,5 @@
 import { cleanup, effect, mount, untracked } from "nsh";
-import { Window } from "nsh/desktop";
+import { Application, Window } from "nsh/desktop";
 import { Session } from "codync-native";
 import { MainWindow } from "./src/app/MainWindow";
 import { ActivityWindow } from "./src/app/ActivityWindow";
@@ -15,11 +15,14 @@ import { receiveLibraryReadState } from "./src/features/library/read-state";
 import { invalidateLibraryReads } from "./src/features/library/ports";
 import { ComposerDictation } from "./src/features/voice/ComposerDictation";
 import { ReadAloudButton } from "./src/features/voice/ReadAloudButton";
+import { createRemoteAppRuntime } from "./src/app/remote";
 
 function DesktopApp() {
   const native = new Session();
   const store = createStore(native);
   const preferences = createPreferences();
+  const remote = createRemoteAppRuntime();
+  const remoteQuit = Application.on("quit", () => remote.close());
   const conversation = createConversation(store);
   persistDrafts(store.chatSession, store.notify, () => conversation.acknowledgeSavedDrafts?.("chat"));
   installLibraryComposer(store.feature, conversation);
@@ -43,12 +46,13 @@ function DesktopApp() {
       updates = next;
     });
   });
-  cleanup(() => { receiveLibraryReadState(store.feature, null); store.close(); preferences.close(); native.dispose(); });
+  cleanup(() => { remoteQuit(); remote.close(); receiveLibraryReadState(store.feature, null); store.close(); preferences.close(); native.dispose(); });
   return <>
     <Window id="main" title="Codync" defaultSize={{ width: 1200, height: 800 }} minSize={{ width: 800, height: 560 }} titleBar={{ style: "hidden", height: 56, controlsOffset: { x: 12, y: 22 } }}>
       <MainWindow store={store} preferences={preferences}
         chat={() => <ChatPage client={store.feature} conversation={conversation} composerAccessory={context => <ComposerDictation context={context} />} />}
         library={() => <LibraryPage client={store.feature} />}
+        remote={remote}
         speech={() => <ReadAloudButton store={store} />} />
     </Window>
     <ActivityWindow store={store} preferences={preferences} />

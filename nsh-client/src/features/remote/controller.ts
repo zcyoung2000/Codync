@@ -1,4 +1,5 @@
-import type { MutationMap, Overview, PairingOffer, Preview, ReadMap, RemoteClient, RemoteResult, SSHConfig } from "./contract";
+import type { MutationMap, Overview, PairingOffer, Preview, ReadMap, RemoteResult, SSHConfig } from "./contract";
+import type { RemoteSessionClient } from "./session-contract";
 import { valueObject } from "./contract";
 import { validCallback } from "./model";
 import { permitted } from "./policy";
@@ -9,9 +10,9 @@ export type Intent<Action extends keyof MutationMap = keyof MutationMap> = {
   body: MutationMap[Action];
   label: string;
 };
-type Lock = { action: keyof MutationMap; label: string; receiptId: string | null; unknown: boolean };
+type Lock = { action: keyof MutationMap; label: string; receiptId: string | null; unknown: boolean; waiting?: boolean; acknowledgementUnconfirmed?: boolean };
 type Ledger = { locks: Map<string, Lock>; listeners: Set<() => void> };
-const ledgers = new WeakMap<RemoteClient, Ledger>();
+const ledgers = new WeakMap<RemoteSessionClient, Ledger>();
 
 export class RemoteController {
   scope: string | null = null;
@@ -34,7 +35,7 @@ export class RemoteController {
   private ledger: Ledger;
   private listener: () => void;
 
-  constructor(readonly client: RemoteClient, private changed: () => void = () => {}) {
+  constructor(readonly client: RemoteSessionClient, private changed: () => void = () => {}) {
     let ledger = ledgers.get(client);
     if (!ledger) { ledger = { locks: new Map(), listeners: new Set() }; ledgers.set(client, ledger); }
     this.ledger = ledger;
@@ -66,8 +67,24 @@ export class RemoteController {
     return true;
   }
 
-  blocked(): boolean { return this.scope === null || this.loading || this.ledger.locks.has(this.scope); }
-  lock(): Lock | undefined { return this.scope ? this.ledger.locks.get(this.scope) : undefined; }
+  blocked(): boolean { return this.scope === null || this.loading || this.ledger.locks.has(this.scope) || this.client.lifecycle().locked; }
+  lock(): Lock | undefined {
+    if (!this.scope) return undefined;
+    const local = this.ledger.locks.get(this.scope);
+    if (local) return local;
+    const lifecycle = this.client.lifecycle();
+    const receipt = lifecycle.receipts.find(row => row.scope === this.scope && (row.outcome === "unknown" || row.outcome === "queued" || row.outcome === "dispatched"));
+    if (receipt) return { action: receipt.action, label: "原 Remote 操作", receiptId: receipt.id, unknown: receipt.outcome === "unknown", waiting: receipt.outcome === "queued" || receipt.outcome === "dispatched" };
+    const pending = lifecycle.pending;
+    if (pending?.scope === this.scope) return { action: pending.action, label: "原 Remote 操作", receiptId: pending.id, unknown: pending.unknown, waiting: !pending.unknown };
+    return undefined;
+  }
+
+  private async acknowledgeTerminal(scope: string, id: string): Promise<boolean> {
+    if (!this.client.consumeReceipt(scope, id)) return false;
+    try { return await this.client.acknowledgeReceipt(scope, id); }
+    catch { return false; }
+  }
 
   private current(scope: string, request?: number): boolean {
     this.observe();
@@ -150,7 +167,11 @@ export class RemoteController {
     if (!result || result.scope !== intent.scope || typeof result.id !== "string" || !["succeeded", "failed", "notSent", "unknown"].includes(result.outcome)
       || result.outcome !== "notSent" && !result.id) result = { scope: intent.scope, id: "", outcome: "unknown", message: "" };
     if (result.outcome === "unknown") { lock.unknown = true; lock.receiptId = result.id || null; }
-    else this.ledger.locks.delete(intent.scope);
+    else if ((result.outcome === "succeeded" || result.outcome === "failed") && result.id) {
+      lock.receiptId = result.id;
+      if (await this.acknowledgeTerminal(intent.scope, result.id)) this.ledger.locks.delete(intent.scope);
+      else lock.acknowledgementUnconfirmed = true;
+    } else this.ledger.locks.delete(intent.scope);
     this.emit();
     if (!this.current(intent.scope)) {
       if (this.alive && result.outcome === "succeeded" && result.nextScope === this.scope) await this.refresh();
@@ -194,15 +215,22 @@ export class RemoteController {
     this.changed();
     try {
       const answer = await this.client.readRemote("receipt", { expectedScope: scope, receiptId: lock.receiptId });
-      if (!this.current(scope) || this.ledger.locks.get(scope) !== lock) return;
+      const currentLock = this.lock();
+      if (!this.current(scope) || !currentLock || currentLock.receiptId !== lock.receiptId || !currentLock.unknown) return;
       const result = answer.value;
       if (answer.scope !== scope || result.scope !== scope || result.id !== lock.receiptId || !["succeeded", "failed", "notSent"].includes(result.outcome)) {
         this.notice = "回执仍未确定，防重锁保留。";
       } else {
-        this.ledger.locks.delete(scope);
-        this.notice = result.outcome === "succeeded" ? `${lock.label}已由回执确认。` : `${lock.label}未成功，回执已核对。`;
-        this.emit();
-        await this.refresh();
+        if (await this.acknowledgeTerminal(scope, result.id)) {
+          this.ledger.locks.delete(scope);
+          this.notice = result.outcome === "succeeded" ? `${lock.label}已由原回执确认。` : `${lock.label}未成功，原回执已核对。`;
+          this.emit();
+          await this.refresh();
+        } else {
+          lock.unknown = false;
+          lock.acknowledgementUnconfirmed = true;
+          this.notice = "原回执已返回终态，但 native durable ACK 未确认；当前作用域保持锁定。";
+        }
       }
     } catch { if (this.current(scope)) this.notice = "无法核对回执，防重锁保留。"; }
     finally { if (this.current(scope)) { this.detailLoading = false; this.changed(); } }

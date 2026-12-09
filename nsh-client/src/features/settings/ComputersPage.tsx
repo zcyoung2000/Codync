@@ -15,8 +15,8 @@ export function ComputersPage(props: { store: AppStore }) {
         <View class="flex-row gap-2"><If when={props.store.state().connected !== true} else={<Button label={props.store.connectionAction() === "refresh" ? "正在刷新…" : "刷新连接"} busy={props.store.connectionAction() === "refresh"} disabled={!!props.store.connectionAction()} onPress={() => void props.store.refresh()} />}><Button label={props.store.connectionAction() === "connect" ? "正在连接…" : "连接本机 Host"} variant="primary" busy={props.store.connectionAction() === "connect"} disabled={!!props.store.connectionAction()} onPress={() => void props.store.connect()} /></If></View>
         <Text class="text-sm text-muted-foreground">连接使用本机已有的 Host 配置，连接状态由本机服务确认。</Text>
       </Card>
-      <Card title="Over SSH"><Text class="text-sm text-muted-foreground">SSH 电脑管理尚未接入当前原生会话模块。</Text><Button label="远程连接与账户" onPress={() => props.store.page.set("remote")} /></Card>
-      <Card title="Codync Cloud"><Text class="text-sm text-muted-foreground">账户、远程加密会话、手机配对与授权设备尚未接入此 TSX 版本。</Text></Card>
+      <Card title="Over SSH"><Text class="text-sm text-muted-foreground">当前原生 Remote 契约将 SSH 标记为 unsupported；不会显示为可用连接。</Text><Button label="远程连接与账户" onPress={() => props.store.page.set("remote")} /></Card>
+      <Card title="Codync Cloud"><Text class="text-sm text-muted-foreground">远程账户服务默认关闭；进入后需显式启用，不会在启动或页面读取时恢复账户、访问 Host 或 Cloud。</Text><Button label="远程连接与账户" onPress={() => props.store.page.set("remote")} /></Card>
     </Scroll>
   </View>;
 }

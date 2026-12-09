@@ -20,7 +20,7 @@ import { Field } from "../ui/Field";
 import { Icon, type IconName } from "../ui/Icon";
 import { Menu } from "../ui/Menu";
 import { RemotePage } from "../features/remote/RemotePage";
-import { unavailableRemote } from "./remote";
+import type { RemoteAppRuntime } from "./remote";
 import { CreateThread, ThreadActions } from "../features/chat/ThreadTools";
 import { createArchive } from "./archive";
 import { ThreadList } from "../features/chat/ThreadList";
@@ -38,7 +38,7 @@ const navigation: { id: AppPage; label: string; icon: IconName }[] = [
 ];
 type RosterRow = { key: string; section: string; bot: JsonObject | null };
 
-export function MainWindow(props: { store: AppStore; preferences: AppPreferences; chat?: () => JSX.Element; library?: () => JSX.Element; speech?: () => JSX.Element }) {
+export function MainWindow(props: { store: AppStore; preferences: AppPreferences; chat?: () => JSX.Element; library?: () => JSX.Element; remote?: RemoteAppRuntime; speech?: () => JSX.Element }) {
   const page = props.store.page;
   const searchOpen = signal(false);
   const search = signal("");
@@ -182,7 +182,7 @@ export function MainWindow(props: { store: AppStore; preferences: AppPreferences
       </If>
       <If when={page() === "workflows"}><WorkflowsPage client={props.store.feature} initialWorkflowId={workflowFocus()} /></If>
       <If when={page() === "computers"}><ComputersPage store={props.store} /></If>
-      <If when={page() === "remote"}><View class="flex-row items-center border-b border-border p-3"><Button label="返回 Computers" variant="ghost" onPress={() => page.set("computers")} /></View><RemotePage client={unavailableRemote} unavailable="此版本尚未接通账户、SSH、Cloud 与手机配对。你仍可通过 Computers 连接本机 Host。" /></If>
+      <If when={page() === "remote"}><View class="flex-row items-center border-b border-border p-3"><Button label="返回 Computers" variant="ghost" onPress={() => page.set("computers")} /></View>{props.remote ? <RemotePage client={props.remote.client} status={props.remote.status} activationError={props.remote.error()} onActivate={() => { void props.remote?.activate(); }} /> : <Empty title="远程服务未配置" description="没有远程会话实例；未启动账户服务。" />}</If>
       <If when={page() === "network"}><NetworkPage client={props.store.feature} /></If>
       <If when={page() === "extensions"}><ExtensionsPage client={props.store.feature} /></If>
       <If when={page() === "usage"}><UsagePage client={props.store.feature} language={props.preferences.value().language} /></If>
