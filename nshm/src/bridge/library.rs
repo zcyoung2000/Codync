@@ -127,6 +127,31 @@ fn listed(list: &Value, method: &str, body: &Value) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn listed_shared_file(
+    list: &Value,
+    entry_id: &str,
+    file_id: &str,
+) -> Result<crate::shared_files::SharedFile, String> {
+    let rows = list["items"]
+        .as_array()
+        .filter(|rows| rows.len() <= 4096)
+        .ok_or("invalid or oversized Library list")?;
+    let matches: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row["kind"] == "file"
+                && row["entryId"].as_str() == Some(entry_id)
+                && row["file"]["id"].as_str() == Some(file_id)
+        })
+        .collect();
+    if matches.len() != 1 {
+        return Err("Library file target absent or duplicated; no file read performed".into());
+    }
+    crate::shared_files::SharedFile::parse(&matches[0]["file"]).ok_or_else(|| {
+        "invalid or unsupported Library file metadata; no file read performed".into()
+    })
+}
+
 pub(super) fn read(
     config: &Config,
     method: &str,
@@ -199,6 +224,34 @@ pub(super) fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_file_read_requires_one_exact_bot_shared_file_row() {
+        let file = json!({"id":"f80551bc-7e73-4fae-99ac-09e51b775843","name":"image.png","size":3,
+            "sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"});
+        let row = json!({"kind":"file","entryId":"entry","file":file.clone()});
+        let catalog = json!({"items":[row]});
+        let target =
+            listed_shared_file(&catalog, "entry", "f80551bc-7e73-4fae-99ac-09e51b775843").unwrap();
+        assert_eq!(target.name, "image.png");
+        assert_eq!(target.size, 3);
+
+        for invalid in [
+            json!({"items":[{"kind":"attachment","entryId":"entry","file":file}]}),
+            json!({"items":[{"kind":"file","entryId":"other","file":file}]}),
+            json!({"items":[row.clone(),row.clone()]}),
+            json!({"items":[{"kind":"file","entryId":"entry","file":{"id":"f80551bc-7e73-4fae-99ac-09e51b775843",
+                "name":"image.png","size":MAX_UPLOAD+1,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}}]}),
+            json!({"items":[{"kind":"file","entryId":"entry","file":{"id":"f80551bc-7e73-4fae-99ac-09e51b775843",
+                "name":"image.png","size":3,"sha256":"invalid"}}]}),
+        ] {
+            assert!(
+                listed_shared_file(&invalid, "entry", "f80551bc-7e73-4fae-99ac-09e51b775843",)
+                    .is_err()
+            );
+        }
+    }
+
     #[test]
     fn library_targets_require_canonical_owner_version_and_distinct_upload_identity() {
         let artifact = json!({"id":"6c90b8b1-9587-4cc5-8a08-aad502e03568","botId":"owner","entryId":"entry","title":"Report","size":3,

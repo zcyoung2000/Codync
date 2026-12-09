@@ -2,6 +2,7 @@ use super::{Client, Config, Message, Runtime, Snapshot, ThreadSelection, json, r
 use serde_json::Value;
 use std::{
     cell::Cell,
+    collections::BTreeMap,
     io::Read as _,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     sync::{Arc, Mutex, mpsc},
@@ -14,6 +15,8 @@ pub const MAX_FILE: usize = 20 * 1024 * 1024;
 const MAX_RESPONSE: usize = 4 * CHUNK / 3 + 4096;
 const MAX_REQUESTS: usize = 8;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+const LIBRARY_TARGET_CAPACITY: usize = 16;
+const LIBRARY_TARGET_TTL: Duration = Duration::from_secs(60);
 
 #[cfg(test)]
 #[path = "shared_file_worker_tests.rs"]
@@ -66,7 +69,16 @@ pub struct Target {
     entry_id: String,
     generation: u64,
     thread: Option<ThreadSelection>,
+    origin: TargetOrigin,
+    library_updates: Option<(String, u64)>,
     file: SharedFile,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum TargetOrigin {
+    LoadedMain,
+    LoadedThread,
+    Library,
 }
 
 fn identity(value: &str) -> bool {
@@ -118,6 +130,8 @@ impl Target {
             entry_id: entry.into(),
             generation: snapshot.history_request_generation,
             thread: None,
+            origin: TargetOrigin::LoadedMain,
+            library_updates: None,
             file: files(message).into_iter().find(|item| item.id == file)?,
         })
     }
@@ -146,17 +160,62 @@ impl Target {
             entry_id: entry.into(),
             generation: 0,
             thread: Some(selection),
+            origin: TargetOrigin::LoadedThread,
+            library_updates: None,
             file: files(message).into_iter().find(|item| item.id == file)?,
         })
     }
 
+    pub fn resolve_library(snapshot: &Snapshot, entry: &str, file: SharedFile) -> Option<Self> {
+        let owner_bot = snapshot.selected_bot.as_ref()?;
+        if !snapshot.online
+            || snapshot.selected_thread.is_some()
+            || !identity(entry)
+            || !snapshot.bots.iter().any(|bot| &bot.id == owner_bot)
+        {
+            return None;
+        }
+        let library_updates = Some((
+            snapshot.library_updates["session"].as_str()?.to_owned(),
+            snapshot.library_updates["through"].as_u64()?,
+        ));
+        Some(Self {
+            owner_bot: owner_bot.clone(),
+            entry_id: entry.into(),
+            generation: snapshot.history_request_generation,
+            thread: None,
+            origin: TargetOrigin::Library,
+            library_updates,
+            file,
+        })
+    }
+
     pub fn current(&self, snapshot: &Snapshot) -> bool {
-        match &self.thread {
-            Some(selection) if snapshot.selected_thread.as_ref() == Some(selection) => {
-                Self::resolve_thread(snapshot, &self.entry_id, &self.file.id).as_ref() == Some(self)
+        match self.origin {
+            TargetOrigin::LoadedMain => {
+                Self::resolve(snapshot, &self.entry_id, &self.file.id).as_ref() == Some(self)
             }
-            Some(_) => false,
-            None => Self::resolve(snapshot, &self.entry_id, &self.file.id).as_ref() == Some(self),
+            TargetOrigin::LoadedThread => match &self.thread {
+                Some(selection) if snapshot.selected_thread.as_ref() == Some(selection) => {
+                    Self::resolve_thread(snapshot, &self.entry_id, &self.file.id).as_ref()
+                        == Some(self)
+                }
+                _ => false,
+            },
+            TargetOrigin::Library => {
+                snapshot.online
+                    && snapshot.selected_thread.is_none()
+                    && snapshot.selected_bot.as_deref() == Some(self.owner_bot.as_str())
+                    && snapshot.history_request_generation == self.generation
+                    && snapshot.bots.iter().any(|bot| bot.id == self.owner_bot)
+                    && self
+                        .library_updates
+                        .as_ref()
+                        .is_some_and(|(session, through)| {
+                            snapshot.library_updates["session"].as_str() == Some(session.as_str())
+                                && snapshot.library_updates["through"].as_u64() == Some(*through)
+                        })
+            }
         }
     }
 
@@ -237,9 +296,17 @@ struct Service {
     worker: Option<JoinHandle<()>>,
 }
 
+type LibraryTargetKey = (String, u64, String, String);
+
+struct CachedLibraryTarget {
+    target: Target,
+    expires_at: Instant,
+}
+
 pub(super) struct Worker {
     service: Mutex<Service>,
     budget: Arc<Budget>,
+    library_targets: Mutex<BTreeMap<LibraryTargetKey, CachedLibraryTarget>>,
     timeout: Duration,
 }
 
@@ -255,6 +322,7 @@ impl Worker {
                 outstanding: AtomicUsize::new(0),
                 closed: AtomicBool::new(false),
             }),
+            library_targets: Mutex::new(BTreeMap::new()),
             timeout: REQUEST_TIMEOUT,
         }
     }
@@ -271,8 +339,60 @@ impl Worker {
                 outstanding: AtomicUsize::new(0),
                 closed: AtomicBool::new(true),
             }),
+            library_targets: Mutex::new(BTreeMap::new()),
             timeout: REQUEST_TIMEOUT,
         }
+    }
+
+    fn cache_library_target(&self, snapshot: &Snapshot, target: Target) -> Result<(), String> {
+        if target.origin != TargetOrigin::Library || !target.current(snapshot) {
+            return Err("Library file target changed before authorization was retained".into());
+        }
+        let key = (
+            target.owner_bot.clone(),
+            target.generation,
+            target.entry_id.clone(),
+            target.file.id.clone(),
+        );
+        let now = Instant::now();
+        let mut cache = self.library_targets.lock().expect("Library target cache");
+        cache.retain(|_, cached| cached.expires_at > now);
+        if cache.len() >= LIBRARY_TARGET_CAPACITY && !cache.contains_key(&key) {
+            if let Some(oldest) = cache
+                .iter()
+                .min_by_key(|(_, cached)| cached.expires_at)
+                .map(|(key, _)| key.clone())
+            {
+                cache.remove(&oldest);
+            }
+        }
+        cache.insert(
+            key,
+            CachedLibraryTarget {
+                target,
+                expires_at: now + LIBRARY_TARGET_TTL,
+            },
+        );
+        Ok(())
+    }
+
+    fn cached_library_target(
+        &self,
+        snapshot: &Snapshot,
+        owner_bot: &str,
+        entry_id: &str,
+        file_id: &str,
+    ) -> Option<Target> {
+        let key = (
+            owner_bot.to_owned(),
+            snapshot.history_request_generation,
+            entry_id.to_owned(),
+            file_id.to_owned(),
+        );
+        let now = Instant::now();
+        let mut cache = self.library_targets.lock().expect("Library target cache");
+        cache.retain(|_, cached| cached.expires_at > now && cached.target.current(snapshot));
+        cache.get(&key).map(|cached| cached.target.clone())
     }
 
     fn submit(&self, target: Target, offset: usize) -> Result<Pending, String> {
@@ -333,6 +453,10 @@ impl Worker {
 
     pub(super) fn close(&self) {
         self.budget.closed.store(true, Ordering::Release);
+        self.library_targets
+            .lock()
+            .expect("Library target cache")
+            .clear();
         let worker = {
             let mut service = self.service.lock().expect("shared file worker");
             service.context.take();
@@ -352,12 +476,42 @@ impl Drop for Worker {
 }
 
 impl Runtime {
+    pub(crate) fn cached_library_file_target(
+        &self,
+        snapshot: &Snapshot,
+        entry_id: &str,
+        file_id: &str,
+    ) -> Option<Target> {
+        self.0.shared_file_worker.cached_library_target(
+            snapshot,
+            snapshot.selected_bot.as_deref()?,
+            entry_id,
+            file_id,
+        )
+    }
+
+    pub(crate) fn cache_library_file_target(&self, target: Target) -> Result<(), String> {
+        let snapshot = self.snapshot();
+        self.0
+            .shared_file_worker
+            .cache_library_target(&snapshot, target)
+    }
+
     pub fn read_shared_file(&self, target: Target, offset: usize) -> Result<Pending, String> {
-        if !target.current(&self.snapshot())
+        let snapshot = self.snapshot();
+        if !target.current(&snapshot)
             || offset > target.file.size
             || (offset != 0 && !offset.is_multiple_of(CHUNK))
         {
             return Err("Agent 文件目标已变化、离线或偏移无效；未读取".into());
+        }
+        if target.origin == TargetOrigin::Library
+            && self
+                .cached_library_file_target(&snapshot, &target.entry_id, &target.file.id)
+                .as_ref()
+                != Some(&target)
+        {
+            return Err("Library 文件授权已过期或失效；请从 offset 0 重新读取".into());
         }
         self.0.shared_file_worker.submit(target, offset)
     }

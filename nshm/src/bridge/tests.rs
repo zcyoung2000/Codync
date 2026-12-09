@@ -492,6 +492,172 @@ fn shared_file_uses_entry_file_wire_and_exposes_exact_chunk_identity() {
     session.close();
 }
 
+#[test]
+fn library_only_shared_file_uses_exact_catalog_row_and_existing_read_file_wire() {
+    let (address, seen, reply, server) = fixture_sequence(2);
+    let session = Session::new().unwrap();
+    let (_directory, _commands, _state) = attach(&session, address);
+    let file_id = "7f47d767-cf15-4153-8a4e-18cd51de354c";
+    let pending = session
+        .read(
+            "readFile".into(),
+            json!({"botId":"owner","generation":"0","entryId":"older-entry","fileId":file_id,"offset":0}),
+        )
+        .unwrap();
+    assert_eq!(
+        seen.recv_timeout(Duration::from_secs(3)).unwrap(),
+        ("/api/library".into(), json!({"botId":"owner"}))
+    );
+    reply
+        .send(
+            json!({"items":[{"kind":"file","at":1,"entryId":"older-entry","file":{
+            "id":file_id,"name":"older.txt","size":3,
+            "sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}}]}),
+        )
+        .unwrap();
+    assert_eq!(
+        seen.recv_timeout(Duration::from_secs(3)).unwrap(),
+        (
+            "/api/readFile".into(),
+            json!({"entryId":"older-entry","fileId":file_id,"offset":0})
+        )
+    );
+    reply.send(json!({"data":"YWJj","size":3})).unwrap();
+    let result = pending.wait().unwrap();
+    assert_eq!(result["ok"], true);
+    assert_eq!(
+        result["value"]["target"],
+        json!({
+            "entryId":"older-entry","fileId":file_id,"name":"older.txt","size":3,
+            "sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","offset":0
+        })
+    );
+    assert_eq!(
+        result["value"]["integrity"],
+        "chunk-only-verify-whole-file-sha256"
+    );
+    server.join().unwrap();
+    session.close();
+}
+
+#[test]
+fn library_only_shared_file_reuses_bounded_authorization_for_following_chunks() {
+    use base64::Engine as _;
+
+    let (address, seen, reply, server) = fixture_sequence(3);
+    let session = Session::new().unwrap();
+    let (_directory, _commands, _state) = attach(&session, address);
+    let file_id = "7f47d767-cf15-4153-8a4e-18cd51de354c";
+    let size = crate::shared_files::CHUNK + 1;
+    let digest = "0".repeat(64);
+    let body = |offset| json!({"botId":"owner","generation":"0","entryId":"older-entry","fileId":file_id,"offset":offset});
+    let first = session.read("readFile".into(), body(0)).unwrap();
+    assert_eq!(
+        seen.recv_timeout(Duration::from_secs(3)).unwrap(),
+        ("/api/library".into(), json!({"botId":"owner"}))
+    );
+    reply
+        .send(
+            json!({"items":[{"kind":"file","at":1,"entryId":"older-entry","file":{
+            "id":file_id,"name":"older.bin","size":size,"sha256":digest}}]}),
+        )
+        .unwrap();
+    assert_eq!(
+        seen.recv_timeout(Duration::from_secs(3)).unwrap(),
+        (
+            "/api/readFile".into(),
+            json!({"entryId":"older-entry","fileId":file_id,"offset":0})
+        )
+    );
+    reply
+        .send(json!({
+            "data":base64::engine::general_purpose::STANDARD
+                .encode(vec![0; crate::shared_files::CHUNK]),
+            "size":size
+        }))
+        .unwrap();
+    assert_eq!(first.wait().unwrap()["ok"], true);
+
+    let second = session
+        .read("readFile".into(), body(crate::shared_files::CHUNK as u64))
+        .unwrap();
+    assert_eq!(
+        seen.recv_timeout(Duration::from_secs(3)).unwrap(),
+        (
+            "/api/readFile".into(),
+            json!({"entryId":"older-entry","fileId":file_id,"offset":crate::shared_files::CHUNK})
+        )
+    );
+    reply.send(json!({"data":"AA==","size":size})).unwrap();
+    assert_eq!(second.wait().unwrap()["ok"], true);
+    server.join().unwrap();
+    session.close();
+}
+
+#[test]
+fn library_only_shared_file_rejects_non_file_rows_before_host_file_read() {
+    let (address, seen, reply, server) = fixture_sequence(1);
+    let session = Session::new().unwrap();
+    let (_directory, _commands, _state) = attach(&session, address);
+    let file_id = "7f47d767-cf15-4153-8a4e-18cd51de354c";
+    let pending = session
+        .read(
+            "readFile".into(),
+            json!({"botId":"owner","generation":"0","entryId":"older-entry","fileId":file_id,"offset":0}),
+        )
+        .unwrap();
+    assert_eq!(
+        seen.recv_timeout(Duration::from_secs(3)).unwrap(),
+        ("/api/library".into(), json!({"botId":"owner"}))
+    );
+    reply
+        .send(
+            json!({"items":[{"kind":"attachment","entryId":"older-entry","file":{
+            "id":file_id,"name":"older.txt","size":3}}]}),
+        )
+        .unwrap();
+    let result = pending.wait().unwrap();
+    assert_eq!(result["ok"], false);
+    assert_eq!(result["error"]["code"], "read");
+    assert!(
+        result["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Library file target")
+    );
+    server.join().unwrap();
+    session.close();
+}
+
+#[test]
+fn library_only_shared_file_does_not_dispatch_after_selection_changes_during_catalog_read() {
+    let (address, seen, reply, server) = fixture_sequence(1);
+    let session = Session::new().unwrap();
+    let (_directory, _commands, state) = attach(&session, address);
+    let file_id = "7f47d767-cf15-4153-8a4e-18cd51de354c";
+    let pending = session
+        .read(
+            "readFile".into(),
+            json!({"botId":"owner","generation":"0","entryId":"older-entry","fileId":file_id,"offset":0}),
+        )
+        .unwrap();
+    assert_eq!(
+        seen.recv_timeout(Duration::from_secs(3)).unwrap(),
+        ("/api/library".into(), json!({"botId":"owner"}))
+    );
+    state.lock().unwrap().history_request_generation += 1;
+    reply
+        .send(
+            json!({"items":[{"kind":"file","at":1,"entryId":"older-entry","file":{
+            "id":file_id,"name":"older.txt","size":3,
+            "sha256":"ba7816bf8f01cfea414de5dae2223b00361a396177a9cb410ff61f20015ad"}}]}),
+        )
+        .unwrap();
+    assert!(pending.wait().is_err());
+    server.join().unwrap();
+    session.close();
+}
+
 fn library_read_fixture(method: &str, body: Value, content: Value, final_catalog: Value) -> Value {
     let (address, seen, reply, first) = fixture_sequence(3);
     let session = Session::new().unwrap();
