@@ -133,7 +133,14 @@
 
 ### U9 — OS 集成、Voice/Call、Screen、Tray、Island 与 Updates
 
-- **状态**：大部分未开始或明确 gap；少量 direct settings/speech/recognition/URL capabilities 存在，不能外推为完整平台能力。
+- **状态**：部分进行中；系统听写/朗读、Tray、通知与手动 updater 已有 TSX/NSH 接线；本轮补齐 Tray 活跃队列任务停止入口。实时 Call/音频设备、Screen/Computer Use、Notch Island、自动 updater feed 与真实 OS 授权/验收仍缺契约或隔离条件，不能由现有能力外推。
+- **NSH 0.8.0 / Electron 原行为逐项审计（2026-12-10）**：
+  - **Voice/Call**：NSH `nsh-extra` 提供 `Speech.available/start`、BCP-47 `lang`、开始/中间/最终结果、stop/abort 与系统首次权限请求；`codync-system` 提供单实例、有界 16 KiB、75–400 wpm 的 `SpeechOutput`。当前 TSX `ComposerDictation` 和 `ReadAloudButton` 已用这些直接能力做草稿隔离听写与本机朗读。官方 `VoiceChatSettingsView`/`CallView` 还支持多 Provider、实时双向音频、音频设备、会话质量/重连、声学模式及云端凭据；NSH 声音识别/朗读 API 不等于这些能力。NSH 声明没有屏幕/麦克风流设备选择或 realtime call session API；保持实时通话与设备 UI 不可用，不发起 provider 请求或权限探测。
+  - **Screen/Computer Use**：NSH 公开 `nsh/desktop` 有通用 Window/Display/权限等应用 API，但当前 0.8.0 生成声明无 screen capture、WebRTC 屏幕流、computer input 控制 API；Native Host 也没有这条可信 session contract。通用 `Window` 不可替代截屏/输入授权；继续明确未接入，不造静态假画面或模拟控制。
+  - **Tray**：NSH `nsh/desktop` `Tray.set` 原生支持 macOS menu bar、Windows notification area 与 Linux StatusNotifierItem（GNOME 需 AppIndicator extension），并支持平台菜单。当前 `installDesktop` 已接 tray、主菜单、Bot 跳转与 quit；官方 `main/tray.ts` 还向 Bot 子菜单暴露活跃 Bot 的 Stop。新增托盘队列任务项仅枚举完整、唯一且未截断的精确 `{botId,taskId}`，点击重新用现有 `workQueue` capture/eligibility/generation fence 后调用 `stopWork`；不伪称一次停止 Bot 全部聊天/工作，也不启用 unsupported 平台能力。
+  - **Island/Notch**：NSH `Window` 有 panel/floating/level 等普通多窗口能力，但生成 API 不提供 macOS notch/safe-area 锚点、系统 Island 生命周期/专属面板层或官方 summary channel。官方 Island 依赖 renderer summary、动态屏幕几何和单独 panel/动画；普通浮窗不可等价实现。保持缺失，不展示冒充 Island 的通用面板。
+  - **Updates**：NSH `nsh/updater` 可安全校验签名、manifest、包大小/hash，并有手动 check/download/install 及内置 `promptForUpdate`（带系统偏好/quiet 检查）。当前 TSX 已有手动流程；当前 `nsh.json` 没有 `updater` source/GitHub feed/信任 roots，故更新检查按 NSH contract 会返回无来源，不可增加自动网络检查。官方 Electron 自动检查/下载偏好是另一套 `window.codync.updates` service；无等价偏好读写合同，不映射成普通 TSX 本地偏好。待 release owner 提供签名根、源及发布流程后可接 NSH updater；本轮不猜来源或外联。
+  - **Notifications/Clipboard**：NSH `Notifications.permission/requestPermission/show/close/closeAll/on/setBadge` 与 `Clipboard` 是公开 API；当前回复通知和 press 路由、剪贴板权限在具备 UI/动作处已部分接线。通知授权、OS 投递及剪贴板真实读写需对应系统授权与隔离验证，不能用 mock 等同 OS。
 - **范围**：`SETTINGS-03/05`, `SCREEN-01`, `ISLAND-01`, `TRAY-01`, `SYS-01/02`：麦克风/实时语音/系统语音、screen viewer/computer use、tray/notification、macOS Island、多窗口/deep link、updates、文件 picker/save/drag/drop/clipboard、访问性/国际化。
 - **前置**：U0；每项 NSH 0.8.0 生成声明和对应平台 native API；涉及权限时有隔离测试环境和明确用户授权。
 - **完成定义**：入口、权限、生命周期/断线/错误/撤销与平台差异完整；无 OS API 时提供明确不可用态；平台范围按实际 macOS/Linux/Windows 证据分别标记。
@@ -738,3 +745,28 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **macOS 产物**：`~/.local/bin/nsh package --target macos --arch arm64 --out .nsh/out/final-527077e` 成功；`.app` 42 MiB、Mach-O arm64，`codesign --verify --deep --strict` 通过，ad-hoc、无 Team ID。执行文件 SHA-256 `4dc74967cbfa64208001d209d0afe9c6e3ae6e3f49d84ae5d186e8edfcc593a5`。未启动/安装，无 Developer ID 签名或公证。
 - **OS fixture 精确审计**：`4ada27e97ee6d44c3e69a2a15b7f9b247b34e11f` 非当前祖先，但它的 11 个路径已由当前历史中的 `36f34e4` 与 `7fb5ce3` 修复覆盖，未合入 owner 分支。`Read.test.tsx` 仅验证真实 Session 对 loopback fixture 的 Artifact/多块及空 Bot-file 读取与 SHA；corrupt tests 验证坏数据拒绝。OS `App.tsx` 有 picker 操作 UI，controller 有保存/取消/open 的操作协议，但只有 `--mode os` 才会人工驱动并检查真实系统 picker、保存目标、取消/覆盖与 default-app；本机未运行该模式，故不能将控制器或20项 Python 协议测试当作 OS 验收。必须在断网、无生产凭据、无共享目录/剪贴板/浏览器接力的 disposable macOS VM 手工验收。
 - **剩余验收与计划边界**：本次 541/541 只闭合当前组合 TSX suite，不闭合完整迁移。U0 全量文件/路由矩阵仍进行中；U1–U8 仍有真实 Host、数据/账户/Remote 或对应行为验收缺口（Remote 保持关闭，SSH unsupported）；U9 的 Voice/Screen/Tray/Island/Updates/剪贴板及 OS 权限能力有明确未实现/未验项；U10 真实 WindowServer 截图为空，逐页视觉/无障碍审查未完成；U11 仅产出本机 ad-hoc arm64 包，未安装启动、跨平台构建/升级回滚、Developer ID 签名/公证。真实 OS 桥还缺 disposable macOS VM 与人工操作；真实 Host/账户/云需专用隔离 fixture/授权，正式发行需受信 Developer ID 与发行流程。
+
+### 当前 U0–U11 未闭合项与下一动作
+
+| 节点 | 尚未闭合的实质范围 | 可继续的下一动作 / 最小外部门槛 |
+| --- | --- | --- |
+| U0 | 官方 Electron renderer 全文件与非页面入口的完整逐项 crosswalk；现有页面/局部审查不能代表 inventory 全部 | 按官方 source files 分批映射当前 TSX/NSH contract 与行为；不重复 SearchPalette、Remote lifecycle 已含祖先节点 |
+| U1 | 当前 ad-hoc app 尚未实际安装/启动；真实本机 Host 的离线/连接/恢复全生命周期未隔离实测 | 先基于 fixture 或新的可信 loopback Host harness 跑状态生命周期；真实 Host 需独立隔离数据目录、随机 loopback 端口、dummy token 与出网封锁 |
+| U2 | 完整 Bot editor/import/export、Folder picker、真实 memory 与 Host 读回仍有差异 | 继续实现有既有字段/receipt 支持的 TSX 行为；Folder picker/API 缺精确 NSH 接口时保持不可用；真实 Bot/Host 只用隔离 fixture |
+| U3 | Host send/upload/stream、应用重启后的草稿持久性及系统附件能力未端到端实测 | 先补可证明的 loopback fixture e2e；真实 Agent 凭据/回复和生产 Host 不做，需临时 Host 与合成凭据/数据 |
+| U4 | 当前合成测试覆盖列表/分页/队列，但没有真实 Host transcript/events/queue receipt 验收 | 对固定 loopback Host 增加数据驱动场景；真实 Host 会话仍需独立隔离，不因全量 TSX suite 通过而等价 |
+| U5 | Workflows 伴随聊天、自动保存/持续状态、完整官方窗口路径及 Host run 生命周期尚未全映射 | 仅在既有 workflow revision/run contract 内继续；视觉 runner、复杂画布及真实 run 需独立环境/窗口验收 |
+| U6 | Extensions/Routines 基础功能已接线，但真实 catalog/OAuth/Webhook、folder picker 和受保护 secret 生命周期未验 | 合成 fixture 可继续验证状态/回执；真实 OAuth 或外部服务须单独提供隔离账号/测试端点和授权，不用生产凭据 |
+| U7 | Artifact/Bot file OS picker、覆盖/取消、默认应用打开、跨平台保存仍未由系统实际执行；Viewer 外链手势 fence 单独缺失 | 在 disposable macOS VM 断网、无生产凭据/共享目录/剪贴板/浏览器接力运行 OS fixture `--mode os` 并人工核 SHA/取消/覆盖/清理；Viewer 外链先需精确 native recent-user-gesture contract |
+| U8 | Account/Cloud/SSH/配对及 Remote 真正启用/即时身份失效未验 | Remote 保持默认关闭、SSH unsupported；真实账户/Keychain/Cloud 需 owner 提供专用隔离租户、假数据与身份切换事件合同，当前不可使用生产登录 |
+| U9 | 本轮补入 Tray 的精确 queue stop；实时 Call、Screen、Notch Island、通知/剪贴板真实 OS 投递和自动 updater release source 仍不完整 | Tray 按全套测试和 package 验收；其余按上节 NSH API 对照推进。Screen/Island 等待平台 API；auto-update 等待 release source/签名 roots 与发行 owner，不写猜测逻辑 |
+| U10 | 逐页同状态视觉、真实 WindowServer 截图、键盘/读屏/缩放和多平台布局 review 不完整 | 需可见 UI runner/WindowServer 与官方同状态来源；当前 headless test 只计交互逻辑，不计视觉或无障碍验收 |
+| U11 | 本机 arm64 ad-hoc 包可构建，但未安装/启动、无跨平台升级回滚及 Developer ID 签名/公证 | 先在 disposable macOS 用户/VM 安装并启动无生产数据版本；跨平台各需对应构建机/OS；正式发布需受信 Developer ID、notarization 账户与发行流程 |
+
+**完成率口径**：统一计划目前没有给 U0–U11 或官方文件/行为单元定义相对权重，因此不输出估算百分比。待 U0 inventory 完整并为每项功能行为、测试、Host、OS、视觉、发布门槛建立可审计分母与权重后，再按“已验收权重 / 总权重”计算；代码存在、fixture 通过或包生成本身不算跨门槛完成。
+
+### 2026-12-10 U9 Tray 阶段复验
+
+- **实现**：`nsh-client/src/app/tray-work.ts` 为系统托盘选择仅处于 `working/needsYou` 状态的任务；Bot/task 身份重复、Bot 行不完整、work 截断或全局 projection truncation 时 fail closed。`nsh-client/src/app/desktop.ts` 按 Bot 子菜单展示最多 5 个当前活跃任务的显式停止项，点击时用现有 `createWorkQueue.capture/run(stopWork)` 重验在线状态、selected-context、Session/generation、task eligibility 与精确 owner receipt。此动作只停止该队列任务，不声称停止 Bot 聊天或其他任务；其他任务可在 Threads 页面管理。
+- **定向/全量验证**：`tests/desktop-tray/TrayWork.test.ts` 2/2；整套 `nsh-client/tools/validate-tests.py --out .nsh/validation-tsx/full-suite-u9-tray-12907f1` 为 91 个文件、543/543 通过、0失败、0跳过；`nsh check`、`nsh build` 退出 0。逐文件日志/JUnit 在对应 full-suite 目录；仅保留既存 artifact-view rustdoc warning。
+- **包**：arm64 `.app` 在 `nsh-client/.nsh/out/u9-tray-12907f1/Codync NSH.app`，42 MiB；Mach-O arm64、ad-hoc，`codesign --verify --deep --strict` 通过，无 Team ID；执行文件 SHA-256 `3d8c6a11f861fd9fca11466632e6a3ccda2bac5dc565a8edb5b9536803d6ea44`。未安装/启动或正式签名/公证。Tray OS 菜单未做真实可见 UI 验收。
