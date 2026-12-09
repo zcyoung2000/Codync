@@ -8,6 +8,7 @@ use serde_json::json;
 pub struct Session {
     backend: codync_nshm::bridge::Session,
     saves: super::save::Controller,
+    artifact_opens: super::open_artifact::Controller,
 }
 
 #[class]
@@ -17,6 +18,7 @@ impl Session {
         Ok(Self {
             backend: codync_nshm::bridge::Session::new()?,
             saves: super::save::Controller::new(),
+            artifact_opens: super::open_artifact::Controller::new(),
         })
     }
 
@@ -257,6 +259,175 @@ impl Session {
         }))
     }
 
+    /// Opens the newest verified Library artifact in the system default application for HTML.
+    pub fn open_artifact_in_browser(
+        this: Instance<Self>,
+        body: JsonValue,
+    ) -> Result<Later<JsonValue>, String> {
+        let request = super::open_artifact::Request::parse(&body)?;
+        let (backend, session_id, lease) = this.with(|session| {
+            let session_id = super::save::session_id(&session.backend.poll())?;
+            let lease = session.artifact_opens.begin(&request)?;
+            Ok::<_, String>((session.backend.clone(), session_id, lease))
+        })?;
+        let read_body = json!({"botId":request.bot_id,"generation":request.generation,
+            "artifact":request.artifact});
+        let response = super::open_artifact::base_result(&session_id, &request);
+        Ok(Later::new(async move {
+            let operation = lease.operation();
+            if operation.is_cancelled() {
+                return Ok::<_, String>(super::open_artifact::apply_failure(
+                    response,
+                    operation.cancellation_failure(),
+                    None,
+                ));
+            }
+            let pending = match backend.read("readArtifact".into(), read_body.clone()) {
+                Ok(pending) => pending,
+                Err(_) if operation.is_cancelled() => {
+                    return Ok(super::open_artifact::apply_failure(
+                        response,
+                        operation.cancellation_failure(),
+                        None,
+                    ));
+                }
+                Err(_) => {
+                    return Ok(super::open_artifact::apply_failure(
+                        response,
+                        super::open_artifact::Failure::Read,
+                        None,
+                    ));
+                }
+            };
+            let read_operation = operation.clone();
+            let read_result =
+                blocking(move || pending.wait_cancellable(|| read_operation.is_cancelled()))
+                    .await
+                    .map_err(|_| "native artifact read worker ended".to_owned())?;
+            let read_reply = match read_result {
+                Ok(reply) => reply,
+                Err(_) if operation.is_cancelled() => {
+                    return Ok(super::open_artifact::apply_failure(
+                        response,
+                        operation.cancellation_failure(),
+                        None,
+                    ));
+                }
+                Err(_) => {
+                    return Ok(super::open_artifact::apply_failure(
+                        response,
+                        super::open_artifact::Failure::Read,
+                        None,
+                    ));
+                }
+            };
+            let (bytes, context) =
+                match super::open_artifact::decode_read_reply(&read_reply, &session_id, &request) {
+                    Ok(result) => result,
+                    Err(error) => {
+                        return Ok(super::open_artifact::apply_failure(response, error, None));
+                    }
+                };
+            if operation.is_cancelled() {
+                return Ok(super::open_artifact::apply_failure(
+                    response,
+                    operation.cancellation_failure(),
+                    Some(context),
+                ));
+            }
+            if let Err(error) = super::open_artifact::check_scope(&backend, &read_reply, &request) {
+                return Ok(super::open_artifact::apply_failure(
+                    response,
+                    error,
+                    Some(context),
+                ));
+            }
+            let write_backend = backend.clone();
+            let write_reply = read_reply.clone();
+            let write_request = request.clone();
+            let write_operation = operation.clone();
+            let file_result = blocking(move || {
+                let check = || {
+                    if write_operation.is_cancelled() {
+                        return Err(write_operation.cancellation_failure());
+                    }
+                    super::open_artifact::check_scope(&write_backend, &write_reply, &write_request)
+                };
+                let result = super::open_artifact::artifact_root().and_then(|directory| {
+                    super::open_artifact::persist_verified(
+                        directory,
+                        &write_request,
+                        &bytes,
+                        &write_operation,
+                        check,
+                    )
+                });
+                (result, ())
+            })
+            .await
+            .map_err(|_| "native artifact preparation worker ended".to_owned())?;
+            let (file_result, ()) = file_result;
+            let path = match file_result {
+                Ok(path) => path,
+                Err(error) => {
+                    return Ok(super::open_artifact::apply_failure(
+                        response,
+                        error,
+                        Some(context),
+                    ));
+                }
+            };
+            if operation.is_cancelled() {
+                return Ok(super::open_artifact::apply_failure(
+                    response,
+                    operation.cancellation_failure(),
+                    Some(context),
+                ));
+            }
+            let begin_open = backend.with_main_context(
+                &session_id,
+                &request.generation,
+                &request.bot_id,
+                &context,
+                || operation.begin_open(),
+            );
+            match begin_open {
+                Ok(true) => {}
+                Ok(false) => {
+                    return Ok(super::open_artifact::apply_failure(
+                        response,
+                        operation.cancellation_failure(),
+                        Some(context),
+                    ));
+                }
+                Err(_) => {
+                    return Ok(super::open_artifact::apply_failure(
+                        response,
+                        super::open_artifact::Failure::StaleScope,
+                        Some(context),
+                    ));
+                }
+            }
+            match open_path(path).await {
+                Ok(()) => Ok(super::open_artifact::terminal(
+                    response,
+                    "opened",
+                    Some(context),
+                )),
+                Err(_) => Ok(super::open_artifact::apply_failure(
+                    response,
+                    super::open_artifact::Failure::Open,
+                    Some(context),
+                )),
+            }
+        }))
+    }
+
+    /// Cancels an artifact open only before the native OS open request is submitted.
+    pub fn cancel_artifact_open(&self, request_id: String, generation: String) -> bool {
+        self.artifact_opens.cancel(&request_id, &generation)
+    }
+
     /// Cancels only the exact in-flight artifact save in this Session.
     pub fn cancel_artifact_save(&self, request_id: String, generation: String) -> bool {
         self.saves.cancel(&request_id, &generation)
@@ -279,6 +450,7 @@ impl Session {
     /// Refuses new work immediately and disposes the Runtime on its background worker.
     pub fn close(&self) {
         self.saves.close();
+        self.artifact_opens.close();
         self.backend.close();
     }
 }
@@ -286,6 +458,7 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.saves.close();
+        self.artifact_opens.close();
         self.backend.close();
     }
 }

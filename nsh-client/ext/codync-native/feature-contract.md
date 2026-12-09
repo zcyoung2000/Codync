@@ -126,6 +126,10 @@ The existing `readFile` request/response shape is unchanged. An unloaded main-ch
 
 `Session.saveArtifact(body)` and `Session.cancelArtifactSave(requestId, generation)` are local native file-save capabilities, not Host mutations or generic filesystem access. Their exact bodies, results, cancellation/picker lifecycle, overwrite policy, limits, error categories and generated declaration examples are frozen in [`save-bridge-contract.md`](save-bridge-contract.md). This stage does not change `nsh.json`, permissions, TSX or Remote.
 
+## Native Library artifact open
+
+`Session.openArtifactInBrowser(body)` and `Session.cancelArtifactOpen(requestId, generation)` are a separate local OS-open capability. It reuses the verified 5 MiB `readArtifact` path, atomically stages a private `<artifact-uuid>.html` file and submits only that native absolute path to NSH 0.8.0 `open_path`; no path, URL, shell string or generic write capability crosses to TSX. Request, receipt, cancellation, temporary-file retention, default-handler and gesture limitations are frozen in [`open-artifact-contract.md`](open-artifact-contract.md). The implementation does not add artifact-frame external navigation: `codync-artifact-view` continues to block all navigation beyond its initial local documents, and TSX must invoke the API only from an explicit Library user action.
+
 ## Adapter changes required in the integration tree
 
 Classify global versus Bot reads before adding the envelope. For `mutate`, await terminal `commands[requestId]`, check captured session/epoch/method/scope, map `outcome`, and ACK only a non-Unknown terminal result after the consumer records it. Preserve conflict value and evidence. `agentAuth` must use explicit `mutate`, never `read`. UI action labels should say requested/accepted when evidence is accepted. The integration tree's latest `app/protocol.ts`, `app/store.ts` and Extensions page now contain those corresponding adaptations; their validation belongs to the integrator. No TSX shared/store file is changed in this native-owned patch.
