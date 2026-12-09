@@ -429,6 +429,14 @@
 - **现有合同与接线**：hello 的 backends.loginProfiles、config.threadAgent/threadFallbacks 及 `updateBot` fallback 字段验证已经支持 backend/loginProfile/model/modelOptions。新增 `withAdvisorLogin` 与 `advisorLoginChoices`，界面沿既有 agentModels 读取目录；默认 null 与实际名为 default/null 的 profile 用不同 UI value。选择写入前复核 mutation 门控与当前同 ID Advisor 支持；只更新线程 Agent/链、重建线程行缓存、失效模板预览，不修改普通 fallbacks 或主 Agent 参数。
 - **验证/剩余**：新增2项测试源码覆盖同 Agent 保参、跨 Agent 清参、精确去重、无变更/禁用保护、已登出当前身份及默认登录值区分；执行0。本阶段只做官方/冻结 schema/NSH Select 文档的静态核对与 `git diff --check`；测试/build/check/fmt/Host/Remote/UI 均未运行。真实保存、目录变化与 UI 生命周期未验收；不新增多登录事件、运行状态或 switchBack，相关 native 精确契约仍缺失。
 
+### U2m — 长聊天摘要时机基础设置
+
+- **状态/范围**：部分静态接线待验收；parent `7de39a84d7183eed221ff81ca917120d0be2cd0d`。补入原编辑器尚无入口的 `compaction` 基础设置，只提供当前桥支持的 `off`（自动，交给 Agent）和 `early`（Codync 提前摘要）。已有数值阈值仅按原版 K 单位展示并保持，不自动改成预设。
+- **官方依据**：`renderer/views/bots/BotEditorView.tsx:193` 仅在 saved.compaction 非 null 时显示 `CompactionRow`；`CompactionRow.tsx` 选择值为 draft.compaction ?? bot.compaction，说明自动由 Agent 在上下文满时处理，其余策略由 Codync 更早处理。`renderer/lib/compaction-options.ts` 定义 off/early/nearLimit 和需要 compactionTokens 的自定义大小；本阶段不移植无合同支持的分支。
+- **现有合同/门控**：`nshm/src/bridge/features/schema.rs::config_field` 的 compaction 当前只接受 null、off、early 或正整数；`public_config` 按同一验证筛选字段，BOT_FIELDS 与 updateBot 已允许提交。TSX 要求已保存同 ID Bot 的当前投影为 off/early/正安全整数；缺省/null/非法值不由 draft 默认值推断能力。UI 回调再次复核身份支持和 mutation 门控，只允许 off/early，变更沿既有草稿/模板失效/updateBot 保存；未操作时保留原数值。
+- **具体依赖**：官方 `nearLimit` 当前被 config_field 拒绝且不会投影，不能提交或将它当 off；官方 compactionTokens `{min,max,step,presets}` 也未投影，因此不造预设大小、范围或承诺“下次回复后就可编辑”。完整迁移需 native owner 单独冻结 nearLimit 读写和受预算约束的 compactionTokens 投影，在批准 parent/文件范围后实施；本阶段不改 native。
+- **验证**：新增2项测试源码覆盖可信能力门控/缺失与无效值、已有阈值保留及禁用选项；执行0。只做源码/schema/NSH Select 文档静态核对与 `git diff --check`。测试/build/check/fmt/Host/Remote/UI 门禁不变，真实保存、Agent 摘要效果与视觉均未验收。
+
 ### 节点状态
 
 | 子节点 | 状态与实际产出 | 证据 / 下一动作 |
@@ -466,6 +474,7 @@
 | U2j Advisor mode 基础配置 | 静态接线待验收 | 已有 threadAgent/threadFallbacks 合同支持启停、默认线程 Agent 与模型设置；Advisor 线程 fallback 链编辑由 U2k 承接；运行状态/switchBack 未接；3项测试源码未运行 |
 | U2k Advisor 线程降级链编辑 | 静态接线待验收 | 复用冻结字段及 U2i 行编辑规则，链身份以 threadAgent 为头，至多3项；不增加协议；当前阶段未新增/运行测试，保存与 UI 未验收 |
 | U2l Advisor 线程登录与链去重 | 静态接线待验收 | 现有 loginProfiles/草稿写入支持线程主 Agent 登录选择；同 Agent 保参、跨 Agent 清参并移除准确重复身份；修正 U2k 添加缺参，新增2项测试源码执行0；运行状态/switchBack 仍阻断 |
+| U2m 长聊天摘要时机 | 部分静态接线待验收；完整阈值依赖阻断 | 已有 compaction 合同支持自动/提前，保留原数值；nearLimit 写入和 compactionTokens 投影尚缺，2项测试源码未运行，真实摘要行为未验收 |
 | U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
 | U4a 分组投影与 TSX 接线 | U4a.3/4 已推送；静态接线待验收 | native `f488f167a5bdacbba05df39e2b8409e8385907cc`；TSX `8ac4ab4ad7d0adbd9ac25f6f285f42fdce24a114`。新增7项 TSX、3项 native 用例源码未运行；U4a.5 name-event/computer.name fallback 仍阻断 |
 | U2a Bot 用量保护设置 | 已接线待验收；入口提交 `ecd5c96` 已推送 | `BotEditor.tsx` 对已保存且当前投影 `slowNearLimit` 为 boolean 的 Bot 显示原版开关与说明；静态续审将能力门控绑定 `client.botConfig()` 的当前相同 ID，不使用打开编辑器时的旧快照。复用 draft 与既有 `updateBot` 提交，未新增 native 协议。类型/构建/Host/UI/截图和既有测试均未运行；真实保存行为待合法验收 |
@@ -492,6 +501,7 @@
 
 | 行为与官方来源 | 当前缺口 / 最小交付 | Owner 与 TSX 完成门槛 |
 | --- | --- | --- |
+| Bot `CompactionRow` 的 nearLimit 与自定义摘要阈值（`compaction-options.ts`） | U2m 仅接 off/early；config_field 拒绝 nearLimit，public_config 不投 compactionTokens，故无法提供合法 min/max/step/presets | **native projection/schema owner** 冻结 nearLimit 读写及有界 compactionTokens 投影（含缺省/null/动态窗口语义）；**TSX owner** 随后按原 fitSize/parseTypedSize 接大小选择。需独立批准的 parent/范围，不能用任意数字输入绕过缺失边界 |
 | Routine Folder 字段由官方 `RoutineEditorView.tsx` 的 `FolderPicker` 选择、清空或保留；保存仅提交选择结果 | 当前 TSX 只有路径文本输入，`saveRoutine.folder` 不等于系统目录选择。既有搜索已停止，不复查猜测 API | **NSH 平台/OS owner** 提供受支持的目录选择器与取消/错误/平台能力契约；之后 **TSX owner** 接真实选择器、清空与旧路径展示，不把手输路径标为 Picker 验收 |
 | 线程列表电脑分组用官方 store `hostName`，来源 `hello.name ?? computer.name` 并由 name event 更新 | 当前只读到 Session `hello.name`；缺 `computer.name` fallback 及实时 name-event 更新 | **native Session owner** 冻结当前 Session computer 元数据、fallback 与事件/身份生命周期；之后 **TSX owner** 按同 Session 更新分组并在缺失时不造名字 |
 | Marketplace Agent 官方资格为 `available || installed === true || curated === true`（`MarketplaceView.tsx`） | native hello sanitizer 当前未投影 `curated`；TSX 不能识别 curated-only Agent | **native projection owner** 增加受限 boolean 白名单字段并保留预算/截断语义；之后 **TSX owner** 纳入谓词并在缺失时兼容旧快照，静态与真实 catalog 验收分开 |

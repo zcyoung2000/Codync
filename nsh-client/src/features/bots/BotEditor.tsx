@@ -15,6 +15,7 @@ import { botModels, withBotModel, withBotModelOption } from "./models";
 import { addBotFallback, botFallbackChoices, moveBotFallback, removeBotFallback } from "./fallbacks";
 import { FallbackEditor } from "./FallbackEditor";
 import { advisorLoginChoices, withAdvisor, withAdvisorLogin, withAdvisorModel } from "./advisor";
+import { botCompaction } from "./compaction";
 
 const editableFields = ["name", "description", "backend", "command", "loginProfile", "cwd", "permission", "mode", "model", "modelOptions", "fastMode", "fallbacks", "selfFallbacks", "threadAgent", "threadFallbacks", "pinned", "section", "hidden", "notify", "connectors", "skills", "computer", "manageTeam", "offeredToNetwork", "reachableByAssistants", "sharedMemory", "harnessMemory", "compaction", "maxThreads", "threadWorktrees", "slowNearLimit", "projects", "worktreeMode", "sharedFolders", "avatarColor", "avatarShape"];
 
@@ -96,6 +97,10 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
   const supportsFallbacks = () => {
     const current = props.client.botConfig();
     return !!capturedId && current.id === capturedId && typeof current.selfFallbacks === "boolean";
+  };
+  const compaction = () => {
+    const current = props.client.botConfig();
+    return capturedId && current.id === capturedId ? botCompaction(current, draft()) : null;
   };
   const modelPicker = () => botModels(draft(), object(models.value()));
   const advisorPicker = () => botModels(object(draft().threadAgent), object(advisorModels.value()));
@@ -239,6 +244,14 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
             }} />
             <Text class="text-xs text-muted-foreground">线程用量耗尽或无法回答时，按顺序尝试下一个 Agent。</Text>
           </If>
+        </Card></If>
+        <If when={compaction()}><Card title="长聊天摘要">
+          <Select label="摘要时机" value={compaction()?.value ?? null} items={compaction()?.choices ?? []} disabled={mutation.blocked()} onChange={value => {
+            if (mutation.blocked() || !compaction() || (value !== "off" && value !== "early")) return;
+            if (value !== compaction()?.value) change("compaction", value);
+          }} />
+          <Text class="text-xs text-muted-foreground">自动由 Agent 在聊天上下文满时生成摘要；提前由 Codync 更早生成摘要。</Text>
+          <Text class="text-xs text-muted-foreground">此版本尚不支持设置“接近上限”或自定义摘要阈值；已有阈值在更改前保留。</Text>
         </Card></If>
         <Button label="高级配置" variant="ghost" onPress={() => advanced.update(value => !value)} />
         <If when={advanced()}>
