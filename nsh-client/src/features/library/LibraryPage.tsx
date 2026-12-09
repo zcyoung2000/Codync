@@ -8,7 +8,7 @@ import { Menu } from "../../ui/Menu";
 import { Dialog } from "../../ui/Dialog";
 import { Badge, Card, Empty } from "../../ui/Content";
 import { Icon } from "../../ui/Icon";
-import { dateGroup, isImage, sameFile, type FileItem, type Filter, type Item } from "./model";
+import { canSaveBotFile, dateGroup, isImage, sameFile, type FileItem, type Filter, type Item } from "./model";
 import { HTMLPreview } from "./HTMLPreview";
 import { IsolatedHTMLPreview } from "./IsolatedHTMLPreview";
 import { ArtifactContainer } from "codync-artifact-view";
@@ -77,6 +77,9 @@ function ItemRow(props: { item: () => Item; store: LibraryStore; state: State })
   const kind = () => props.item().kind === "artifact" ? "产物" : props.item().kind === "file" ? "Bot 文件" : "用户附件";
   const picture = () => { const item = props.item(); const image = props.state().image; return item.kind !== "artifact" && image && sameFile(item, image.target) ? image : null; };
   const canOpen = () => { const item = props.item(); return item.kind === "artifact" || item.kind === "file" && !!item.sha256 && item.size <= 20 * 1048576 || item.kind === "attachment" && isImage(item); };
+  const saving = () => props.state().botFileSave;
+  const ownSave = () => { const item = props.item(); return item.kind === "file" && !!saving() && sameFile(item, saving()!.target); };
+  const saveLabel = () => ownSave() ? saving()?.phase === "cancelRequested" ? "等待取消结果…" : "取消文件保存" : "保存文件";
   const open = () => {
     const item = props.item();
     if (item.kind === "artifact") props.store.open(item.artifact); else props.store.preview(item);
@@ -91,6 +94,11 @@ function ItemRow(props: { item: () => Item; store: LibraryStore; state: State })
         <Text class="text-xs text-muted-foreground">{kind()} · {size(props.item().kind === "artifact" ? (props.item() as Extract<Item, { kind: "artifact" }>).artifact.size : (props.item() as FileItem).size)} · {new Date(props.item().at).toLocaleDateString()}</Text>
       </View>
       <Button label={props.item().kind === "artifact" ? "打开产物" : "预览"} disabled={!canOpen() || !props.state().loaded || !!props.state().busy} onPress={open} />
+      <If when={props.item().kind === "file"}>
+        <Button label={saveLabel()} disabled={ownSave() ? saving()?.phase === "cancelRequested"
+          : !!saving() || !props.store.client.saveBotFile || !props.state().online || !props.state().loaded || !canSaveBotFile(props.item() as FileItem)}
+          onPress={() => { const item = props.item(); if (ownSave()) props.store.cancelBotFileSave(); else if (item.kind === "file") void props.store.saveBotFile(item); }} />
+      </If>
       <Menu label="Library 项目操作" icon="more" items={[{ label: props.item().kind === "artifact" ? "查看并编辑标题" : "查看文件", disabled: !canOpen() || !props.state().loaded || !!props.state().busy, onSelect: open }]} />
     </View>
     <If when={!canOpen()}><Text class="text-xs text-muted-foreground">{props.item().kind === "attachment" ? "此附件仅显示名称和大小；图片预览支持 20 MiB 内的 PNG、JPEG、GIF 和 WebP。" : "此文件超出内存读取预算或缺少可校验元数据。"}</Text></If>
@@ -116,6 +124,7 @@ function ArtifactWorkspace(props: { store: LibraryStore; state: State; workspace
   const lock = () => { props.state(); return props.store.renameLock(); };
   const sendLock = () => { props.state(); return props.store.sendLock(); };
   const save = () => props.state().artifactSave;
+  const opening = () => props.state().artifactOpen;
   const saveLabel = () => save()?.phase === "cancelRequested" ? "等待系统面板关闭…"
     : save() ? save()?.artifactId === props.state().selected?.id ? "取消保存" : "等待上一个保存结束…" : "保存为 HTML";
   return <View testID="library-artifact-viewer" class="flex-1 min-h-0 min-w-0 gap-3 p-4">
@@ -123,6 +132,10 @@ function ArtifactWorkspace(props: { store: LibraryStore; state: State; workspace
       <Button label="返回 Library" variant="ghost" onPress={() => { if (props.store.scope() === epoch) props.store.closeArtifact(); }} />
       <Button label={saveLabel()} disabled={save()?.phase === "cancelRequested" || !!save() && save()?.artifactId !== props.state().selected?.id || !save() && !props.state().online}
         onPress={() => save() ? props.store.cancelArtifactSave() : void props.store.saveArtifact()} />
+      <Button label={opening()?.phase === "cancelRequested" ? "等待取消打开…" : opening() ? "取消打开" : "在浏览器中打开"}
+        disabled={opening()?.phase === "cancelRequested" || !!opening() && opening()?.artifactId !== props.state().selected?.id
+          || !opening() && (!props.store.client.openArtifactInBrowser || !props.state().online || !props.state().loaded)}
+        onPress={() => { if (current()) { if (opening()) props.store.cancelArtifactOpen(); else void props.store.openArtifactInBrowser(); } }} />
       <Button label="刷新产物" disabled={!!props.state().busy} onPress={() => { if (props.store.scope() === epoch) props.store.refresh(); }} />
     </View>
     <If when={!!props.state().selected} else={<Empty title="正在查找当前产物" description="从真实 Library 解析当前版本后再读取内容。" />}>

@@ -25,6 +25,10 @@ export interface FeatureClient {
   routineWebhook?(target: { botId: string; id: string; rotate: boolean }, consume: (value: JsonObject) => boolean): Promise<MutationResult>;
   saveArtifact?(requestId: string, artifact: JsonObject): Promise<JsonObject>;
   cancelArtifactSave?(requestId: string, generation: string): boolean;
+  openArtifactInBrowser?(requestId: string, artifact: JsonObject): Promise<JsonObject>;
+  cancelArtifactOpen?(requestId: string, generation: string): boolean;
+  saveBotFile?(requestId: string, target: JsonObject): Promise<JsonObject>;
+  cancelBotFileSave?(requestId: string, generation: string): boolean;
 }
 
 export function object(value: unknown): JsonObject {

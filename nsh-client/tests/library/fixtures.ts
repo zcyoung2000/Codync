@@ -24,6 +24,16 @@ export function fileRow(file: FileItem): Json {
   return json({ kind: file.kind, at: file.at, entryId: file.entryId, file: { id: file.id, name: file.name, size: file.size, ...(file.sha256 ? { sha256: file.sha256 } : {}) } });
 }
 
+export function botFile(): FileItem {
+  return { kind: "file", key: `file:agent_entry:${UPLOAD}`, at: 1500, botId: BOT, entryId: "agent_entry", id: UPLOAD,
+    name: "notes.txt", size: 0, sha256: createHash("sha256").update(new Uint8Array()).digest("hex") };
+}
+
+export function botFileSaved(target: JsonObject): JsonObject {
+  return { outcome: "saved", target: { botId: target.botId, entryId: target.entryId, fileId: target.id,
+    name: target.name, size: target.size, sha256: target.sha256 } };
+}
+
 export function uploadReply(target: FileItem, bytes: Uint8Array = PNG, generation = "0"): Json {
   return json({ size: target.size, data: Buffer.from(bytes).toString("base64"), integrity: "size-and-chunks-no-server-hash",
     target: { botId: target.botId, generation, entryId: target.entryId, uploadId: target.id, name: target.name, size: target.size } });
@@ -60,6 +70,12 @@ export class FakeClient implements FeatureClient {
   artifactSaves: { requestId: string; artifact: JsonObject }[] = [];
   artifactSaveReply: ((requestId: string, artifact: JsonObject) => Promise<JsonObject>) | null = null;
   artifactSaveCancels: { requestId: string; generation: string }[] = [];
+  artifactOpens: { requestId: string; artifact: JsonObject }[] = [];
+  artifactOpenReply: ((requestId: string, artifact: JsonObject) => Promise<JsonObject>) | null = null;
+  artifactOpenCancels: { requestId: string; generation: string }[] = [];
+  botFileSaves: { requestId: string; target: JsonObject }[] = [];
+  botFileSaveReply: ((requestId: string, target: JsonObject) => Promise<JsonObject>) | null = null;
+  botFileSaveCancels: { requestId: string; generation: string }[] = [];
   readReply: ((method: string, body: JsonObject) => Promise<Json> | Json) | null = null;
   mutateReply: ((method: string, body: JsonObject) => Promise<MutationResult> | MutationResult) | null = null;
   constructor() { this.projectReads(); }
@@ -76,6 +92,21 @@ export class FakeClient implements FeatureClient {
   }
   cancelArtifactSave(requestId: string, generation: string): boolean {
     this.artifactSaveCancels.push({ requestId, generation }); return true;
+  }
+  async openArtifactInBrowser(requestId: string, artifact: JsonObject): Promise<JsonObject> {
+    this.artifactOpens.push({ requestId, artifact });
+    return this.artifactOpenReply ? this.artifactOpenReply(requestId, artifact) : { outcome: "opened",
+      target: { botId: artifact.botId, artifactId: artifact.id, size: artifact.size, sha256: artifact.sha256 } };
+  }
+  cancelArtifactOpen(requestId: string, generation: string): boolean {
+    this.artifactOpenCancels.push({ requestId, generation }); return true;
+  }
+  async saveBotFile(requestId: string, target: JsonObject): Promise<JsonObject> {
+    this.botFileSaves.push({ requestId, target });
+    return this.botFileSaveReply ? this.botFileSaveReply(requestId, target) : botFileSaved(target);
+  }
+  cancelBotFileSave(requestId: string, generation: string): boolean {
+    this.botFileSaveCancels.push({ requestId, generation }); return true;
   }
   notify(message: string): void { this.notices.push(message); }
   list(): Json { return json({ items: [{ kind: "artifact", at: this.current.updatedAt, artifact: this.current }, ...this.extras] }); }

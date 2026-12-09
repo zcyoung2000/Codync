@@ -142,3 +142,29 @@ test("bitmap preflight rejects HTML/SVG and oversized pixels before native decod
   expect((await readPicture(client, target, () => true)).mime).toBe("image/png");
   expect(target.sha256).toBe(null);
 });
+
+test("retiring a Bot-file read discards the in-flight chunk and schedules no following chunk", async () => {
+  const client = new FakeClient(); const bytes = Buffer.alloc(CHUNK + 7, 1);
+  const target = { ...attachment(bytes), kind: "file" as const, name: "notes.txt", key: "file:user_entry:cccccccc-cccc-4ccc-8ccc-cccccccccccc", sha256: createHash("sha256").update(bytes).digest("hex") };
+  const pending = deferred<Json>(); let active = true;
+  client.readReply = method => method === "library" ? json({ items: [fileRow(target)] }) : pending.promise;
+  const reading = readFileBytes(client, target, () => active);
+  await Promise.resolve(); await Promise.resolve();
+  expect(client.reads.filter(read => read.method === "readFile").length).toBe(1);
+  active = false; pending.resolve(fileReply(target, bytes));
+  await expect(reading).rejects.toThrow();
+  expect(client.reads.filter(read => read.method === "readFile").length).toBe(1);
+});
+
+test("Library duplicates and same-Bot generation loss refuse the exact file target", async () => {
+  const client = new FakeClient(); const bytes = Buffer.from("file");
+  const target = { ...attachment(bytes), kind: "file" as const, name: "notes.txt", key: "file:user_entry:cccccccc-cccc-4ccc-8ccc-cccccccccccc", sha256: createHash("sha256").update(bytes).digest("hex") };
+  client.readReply = () => json({ items: [fileRow(target), fileRow(target)] });
+  await expect(readFileBytes(client, target, () => true)).rejects.toThrow();
+  expect(client.reads.some(read => read.method === "readFile")).toBe(false);
+  const pending = deferred<Json>();
+  client.readReply = method => method === "library" ? json({ items: [fileRow(target)] }) : pending.promise;
+  const reading = readFileBytes(client, target, () => true); await Promise.resolve(); await Promise.resolve();
+  client.generation = "1"; client.projectReads(); pending.resolve(fileReply(target, bytes));
+  await expect(reading).rejects.toThrow();
+});

@@ -9,6 +9,8 @@
 
 本文件是当前实施的统一调度与状态索引，不替代官方逐文件索引、功能 ID 矩阵、阶段证据和 frozen native contract。旧文档如有进度冲突，先以当前集成分支源码/提交、对应冻结交付物及原始验证日志核实，再更新状态；不得从 checkbox、页面存在或静态 patch 推导完成率。本计划不估算百分比或工期。
 
+2026-12-10 当前续作：从 `6038b5421ace099c1dd086a25df0a9e35a051e8b` 建干净集成分支 `codync/nsh-library-io-integration-20261210`，隔离树为 c39 同级 `library-integrate-20261210`。用户后续明确授权“继续执行，给你全部权限”，主会话确认可运行必要测试/check/build/package；下文历史熔断记录保留作历史，不覆盖此次新授权。生产 Host/凭据/Keychain、真实 Remote、旧 native owner 树、18 个保留路径与未跟踪 `docs/nsh-tsx-remote/` 仍不触碰。此次 U7.3 状态及实际验证以文末为准。
+
 ## 状态规则
 
 - **未开始**：尚无可确认的实现阶段。
@@ -687,3 +689,13 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **最终源码验证**：在 `08ac460` 上 `nsh check`、`nsh build`、macOS package 均通过；仅有 `codync-artifact-view` 缺 rustdoc warning。原始输出 `.nsh/validation-tsx/final-08ac460-check.log`、`final-08ac460-build.log`、`final-08ac460-package.log`。之前默认 headless 全量记录为528项481通过、47失败（大量 screenshot guard 要求平台绘制），在最终 fixture 修复后未重复全量运行；仅复验 headless 专属手势子集13/13。
 - **打包**：arm64 macOS `.app` 位于 `nsh-client/.nsh/out/final-macos-08ac460/Codync NSH.app`；从应用源码提交 `08ac460` 构建，之后仅统一计划文档变更。包大小42 MiB、Mach-O arm64、ad-hoc 签名且 `codesign --verify --deep --strict` 通过；执行文件 SHA-256 为 `7e2381589db9f0c835392993ae450993a6d06fc103ef5d43cff0e95e0d5d283a`。可分发压缩包 `nsh-client/.nsh/out/Codync-NSH-macos-arm64-08ac460.zip` 已通过 `unzip -tq`，ZIP SHA-256 `1dab51ea52987987083686ac0f3b0598ba6397361948249bc6fb0370a0aa2d7a`。未启动本地 app；真实 Host/网络行为未验收。
 - **仍未验收**：4 项 WebKit fixture 与 Artifact 容器渲染/隔离报告问题待 native/runtime owner 处理；日志提示 screenshot 在进程内绘制、WindowServer 图片为空，故没有真实视觉验收。没有连接真实 Host、执行系统保存 picker、运行生产网络/凭据流程或验证下载安装/升级；不宣称完整 release 完成。
+
+### U7.3 — Bot FileRow 保存与 Artifact 系统打开
+
+- **状态**：native 精确审入提交 `6dadf7a` 已推送隔离集成分支；TSX 接线、49 项 Library 测试和 24 项 native tests 已通过，正在进行全套测试及最终 build/package。此状态不是生产 Host 或真实 OS picker 验收。
+- **集成审计**：真实起点为 `6038b5421ace099c1dd086a25df0a9e35a051e8b`，共同祖先 `1dbd4d85a4e728b474bd4c42825b6bc4f995b50e`。`5b27a4f` readFile 的路径内容已在起点，不重复计为新功能；按精确路径应用 `e19b718` 与 `fa705a0`，只新增/更新 10 条 native 路径，未整分支 merge/cherry-pick。session/lib/open_artifact/bot_file_save/Cargo.toml 及两份新契约与 owner `fa705a0` 内容一致。没有改 owner 工作树。
+- **功能**：Library Bot 文件显式保存/取消；20 MiB 上限、零字节支持、无进度 API 不显示虚构百分比、附件不提供保存。FeatureClient 使用注入 Session 的 `saveBotFile`/`cancelBotFileSave`，仅传 exact requestId/Bot/generation/entry/file metadata；回执身份与完整 target 均匹配才显示保存成功。Artifact 显式按钮使用 `openArtifactInBrowser`/`cancelArtifactOpen`；仅报告系统接受，不宣称浏览器已启动。5 MiB Artifact、无 TSX 路径、Viewer 外链仍 fail-closed。
+- **生命周期**：Bot/生成代次/列表失效、关闭 Artifact 或卸载时显式取消；cancel boolean 只是请求接受，等待终态；迟到成功/失败不能污染当前视图，关闭再打开同一 Artifact 也不能接收旧回执。没有自动重试、假定 Promise drop 或强制关闭系统 picker。native 的 rename/open 派发后丢回执仍属不确定结果。
+- **初步验证**：`cargo test --offline -p codync-native --lib` 24/24；Library io 16、model 7、store 12、adapter 4、OS action 8、page UI 2，共49/49；UI 使用 FakeClient，不启动真实 picker/系统打开。`nsh check` 在恢复同一官方源码 commit 的只读 symlink 后通过。初次新隔离树缺 official-electron 的两次前置编译失败保留于日志；没有源码类型诊断。日志根为本隔离树 `nsh-client/.nsh/validation-library-io/`。
+- **全套验收组织**：`nsh-client/tools/validate-tests.py` 每个测试文件按最近 `nsh.json` 运行，Artifact fixture 得到自己的 test-hooks；仅两份包含 headless-only keyboard/touch 的 ModelAndGestures/Links Model 用 headless，其余 macOS。不跳过测试；逐文件 JUnit/日志和绝对计数保留。旧绝对 screenshot 路径改为本次 cwd 下 `.nsh/validation-tsx/`，避免覆盖旧工作树证据。Artifact loopback recorder 只绑定127.0.0.1:18761，不连接生产 Host/Remote。
+- **未验收/限制**：真实 Host 读写、系统 picker/覆盖/取消、OS 默认应用启动、跨平台替换、生产安装/升级/签名公证仍无运行证据。原计划 U7 上部“缺独立 native save/open seam”已由本阶段源码关闭，不能继续列为缺接口；外链 recent-user-gesture 与正式生产运行证据仍独立待办。

@@ -125,6 +125,13 @@ export function sameFile(left: FileItem, right: FileItem): boolean {
   return left.key === right.key && left.botId === right.botId && left.name === right.name && left.size === right.size && left.sha256 === right.sha256;
 }
 
+export function canSaveBotFile(file: FileItem): boolean {
+  return file.kind === "file" && /^[a-f0-9]{64}$/.test(file.sha256 ?? "") && Number.isSafeInteger(file.size) && file.size >= 0 && file.size <= MAX_IMAGE
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(file.id) && Buffer.byteLength(file.name, "utf8") >= 1
+    && Buffer.byteLength(file.name, "utf8") <= 200 && file.name !== "." && file.name !== ".."
+    && !/[\\/:\u0000-\u001f\u007f-\u009f]/.test(file.name);
+}
+
 export function dateGroup(at: number, now: number): string {
   const today = new Date(now);
   today.setHours(0, 0, 0, 0);

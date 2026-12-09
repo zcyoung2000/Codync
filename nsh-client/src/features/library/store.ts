@@ -1,7 +1,7 @@
 import type { FeatureClient, JsonObject } from "../contracts";
 import { readDocument, readFileBytes, readPicture, type Document } from "./io";
 import {
-  EventCursor, MAX_ITEMS, isImage, parseList, renameBody, sameArtifact, sameContent, sameFile,
+  EventCursor, MAX_ITEMS, canSaveBotFile, isImage, parseList, renameBody, sameArtifact, sameContent, sameFile,
   type Artifact, type CardIntent, type EventWindow, type FileItem, type Filter, type Item,
 } from "./model";
 import { acquire, attach, mutationChanged, renameLocks, sendLocks, sendPort, type RenameLock, type SendLock } from "./ports";
@@ -10,15 +10,17 @@ type Draft = { base: string; value: string; conflict: boolean };
 export type ImageState = { target: FileItem; url: string; width: number; height: number; request: number; decoded: boolean; large: boolean; zoom: number };
 export type FileState = { target: FileItem; text: string | null };
 export type ArtifactSaveState = { requestId: string; generation: string; artifactId: string; phase: "pending" | "cancelRequested" };
+export type ArtifactOpenState = { requestId: string; generation: string; artifactId: string; phase: "pending" | "cancelRequested" };
+export type BotFileSaveState = { requestId: string; generation: string; target: FileItem; phase: "pending" | "cancelRequested" };
 export type LibraryState = {
   botId: string | null; online: boolean; items: Item[]; loaded: boolean; busy: string | null; filter: Filter;
   selected: Artifact | null; wanted: string | null; document: Document | null; title: string; conflict: boolean;
   image: ImageState | null; file: FileState | null; error: string | null; notice: string; composer: string;
-  artifactSave: ArtifactSaveState | null;
+  artifactSave: ArtifactSaveState | null; artifactOpen: ArtifactOpenState | null; botFileSave: BotFileSaveState | null;
 };
 
 function empty(): LibraryState {
-  return { botId: null, online: false, items: [], loaded: false, busy: null, filter: "all", selected: null, wanted: null, document: null, title: "", conflict: false, image: null, file: null, error: null, notice: "", composer: "", artifactSave: null };
+  return { botId: null, online: false, items: [], loaded: false, busy: null, filter: "all", selected: null, wanted: null, document: null, title: "", conflict: false, image: null, file: null, error: null, notice: "", composer: "", artifactSave: null, artifactOpen: null, botFileSave: null };
 }
 
 export class LibraryStore {
@@ -49,6 +51,8 @@ export class LibraryStore {
   private emit(): void { if (!this.disposed) this.changed(); }
   private patch(value: Partial<LibraryState>): void { this.state = { ...this.state, ...value }; this.emit(); }
   private currentArtifactSave(): ArtifactSaveState | null { return this.state.artifactSave; }
+  private currentArtifactOpen(): ArtifactOpenState | null { return this.state.artifactOpen; }
+  private currentBotFileSave(): BotFileSaveState | null { return this.state.botFileSave; }
   private key(artifact: Artifact): string { return `${artifact.botId}/artifact/${artifact.id}`; }
   private draft(key: string): string {
     try { return sendPort(this.client)?.draft(key) ?? ""; }
@@ -69,7 +73,7 @@ export class LibraryStore {
 
   context(botId: string | null, online: boolean): void {
     if (this.state.botId === botId && this.state.online === online) return;
-    this.cancelArtifactSave();
+    this.cancelArtifactSave(); this.cancelArtifactOpen(); this.cancelBotFileSave();
     this.epoch++; this.request++;
     this.clearImage(); this.versions.clear(); this.cursor = new EventCursor(); this.intent = null; this.asset = null;
     this.state = { ...empty(), botId, online, busy: this.running ? "正在结束旧请求…" : null };
@@ -78,8 +82,9 @@ export class LibraryStore {
   }
 
   dispose(): void {
-    this.cancelArtifactSave();
+    this.cancelArtifactSave(); this.cancelArtifactOpen(); this.cancelBotFileSave();
     this.disposed = true; this.epoch++; this.request++; this.needsList = false; this.needsRead = false;
+    this.state = { ...this.state, artifactSave: null, artifactOpen: null, botFileSave: null };
     this.clearImage(); this.detach();
   }
 
@@ -96,6 +101,7 @@ export class LibraryStore {
   }
 
   private invalidate(): void {
+    this.cancelArtifactSave(); this.cancelArtifactOpen(); this.cancelBotFileSave();
     this.request++; this.needsList = true; this.needsRead = false; this.asset = null;
     this.clearImage(); this.patch({ loaded: false, document: null, file: null });
   }
@@ -164,6 +170,7 @@ export class LibraryStore {
 
   private select(artifact: Artifact): void {
     if (this.state.artifactSave && (!this.state.selected || !sameArtifact(this.state.selected, artifact))) this.cancelArtifactSave();
+    if (this.state.artifactOpen && (!this.state.selected || !sameArtifact(this.state.selected, artifact))) this.cancelArtifactOpen();
     const key = this.key(artifact);
     let draft = this.drafts.get(key);
     if (!draft) {
@@ -200,13 +207,14 @@ export class LibraryStore {
   }
 
   closeArtifact(): void {
-    this.cancelArtifactSave();
+    this.cancelArtifactSave(); this.cancelArtifactOpen();
     this.request++; this.intent = null; this.needsRead = false;
-    this.patch({ selected: null, wanted: null, document: null, title: "", conflict: false, composer: "" });
+    this.patch({ selected: null, wanted: null, document: null, title: "", conflict: false, composer: "", artifactSave: null, artifactOpen: null });
   }
 
   async saveArtifact(): Promise<void> {
     const artifact = this.state.selected;
+    const epoch = this.epoch;
     const generation = this.client.context?.()?.generation;
     if (!artifact || !generation || !this.workspace(artifact.botId, artifact.id, this.epoch) || !this.state.loaded || !this.client.saveArtifact
       || this.state.artifactSave) return;
@@ -217,7 +225,7 @@ export class LibraryStore {
       const result = await this.client.saveArtifact(requestId, artifact as unknown as JsonObject);
       const active = this.currentArtifactSave();
       if (!active || active.requestId !== requestId) return;
-      if (!this.workspace(artifact.botId, artifact.id, this.epoch)) { this.patch({ artifactSave: null }); return; }
+      if (!this.workspace(artifact.botId, artifact.id, epoch) || !this.state.selected || !sameArtifact(this.state.selected, artifact)) { this.patch({ artifactSave: null }); return; }
       if (result.outcome === "saved") {
         this.patch({ notice: `Artifact 已保存为 ${String(result.fileName ?? "HTML 文件")}。`, artifactSave: null });
       } else if (result.outcome === "cancelled") {
@@ -227,7 +235,7 @@ export class LibraryStore {
         this.patch({ error: typeof error.message === "string" ? error.message : "Artifact 保存失败；没有报告保存成功。", artifactSave: null });
       }
     } catch (error) {
-      if (this.currentArtifactSave()?.requestId === requestId) this.patch({ error: error instanceof Error ? error.message : "Artifact 保存失败；没有自动重试。", artifactSave: null });
+      if (this.currentArtifactSave()?.requestId === requestId) this.patch({ ...(this.workspace(artifact.botId, artifact.id, epoch) ? { error: error instanceof Error ? error.message : "Artifact 保存失败；没有自动重试。" } : {}), artifactSave: null });
     }
   }
 
@@ -236,6 +244,88 @@ export class LibraryStore {
     if (!save) return;
     if (this.client.cancelArtifactSave?.(save.requestId, save.generation)) {
       this.patch({ artifactSave: { ...save, phase: "cancelRequested" }, notice: "已请求取消；系统保存面板无法由应用强制关闭，请在系统面板中取消。" });
+    }
+  }
+
+  async openArtifactInBrowser(): Promise<void> {
+    const artifact = this.state.selected;
+    const epoch = this.epoch;
+    const generation = this.client.context?.()?.generation;
+    if (!artifact || !generation || !this.workspace(artifact.botId, artifact.id, this.epoch) || !this.state.loaded
+      || !this.client.openArtifactInBrowser || this.state.artifactOpen) return;
+    const requestId = crypto.randomUUID();
+    this.patch({ artifactOpen: { requestId, generation, artifactId: artifact.id, phase: "pending" }, error: null,
+      notice: "正在验证当前 Artifact 并请求系统默认应用打开…" });
+    try {
+      const result = await this.client.openArtifactInBrowser(requestId, artifact as unknown as JsonObject);
+      const active = this.currentArtifactOpen();
+      if (!active || active.requestId !== requestId) return;
+      if (!this.workspace(artifact.botId, artifact.id, epoch) || !this.state.selected || !sameArtifact(this.state.selected, artifact)) { this.patch({ artifactOpen: null }); return; }
+      const target = result.target && typeof result.target === "object" ? result.target as Record<string, unknown> : {};
+      if (result.outcome === "opened" && target.botId === artifact.botId && target.artifactId === artifact.id
+        && target.size === artifact.size && target.sha256 === artifact.sha256) {
+        this.patch({ notice: "系统已接受打开请求；不代表浏览器已启动或页面已加载。", artifactOpen: null });
+      } else if (result.outcome === "cancelled") {
+        this.patch({ notice: "已取消打开 Artifact。", artifactOpen: null });
+      } else {
+        const error = result.error && typeof result.error === "object" ? result.error as Record<string, unknown> : {};
+        this.patch({ error: result.outcome === "opened" ? "Artifact 打开目标回执不匹配；未自动重试。"
+          : typeof error.message === "string" ? error.message : "系统未确认 Artifact 打开；未自动重试。", artifactOpen: null });
+      }
+    } catch (error) {
+      if (this.currentArtifactOpen()?.requestId === requestId) this.patch({ ...(this.workspace(artifact.botId, artifact.id, epoch) ? { error: error instanceof Error ? error.message : "Artifact 打开结果未确认；未自动重试。" } : {}), artifactOpen: null });
+    }
+  }
+
+  cancelArtifactOpen(): void {
+    const opening = this.state.artifactOpen;
+    if (!opening) return;
+    if (this.client.cancelArtifactOpen?.(opening.requestId, opening.generation)) {
+      this.patch({ artifactOpen: { ...opening, phase: "cancelRequested" }, notice: "已请求取消 Artifact 打开；若系统已接收请求则无法撤回。" });
+    }
+  }
+
+  async saveBotFile(target: FileItem): Promise<void> {
+    if (!this.current() || !this.state.loaded || !canSaveBotFile(target)
+      || !this.state.items.some(item => item.kind === "file" && sameFile(item, target))
+      || !this.client.saveBotFile || this.state.botFileSave) return;
+    const epoch = this.epoch;
+    const generation = this.client.context?.()?.generation;
+    if (!generation || this.client.context?.()?.mainChat !== true) { this.patch({ error: "仅当前 Bot 主聊天的 Library 文件可保存。" }); return; }
+    const requestId = crypto.randomUUID();
+    const pending = { requestId, generation, target, phase: "pending" as const };
+    this.patch({ botFileSave: pending, error: null, notice: `正在验证 ${target.name} 并等待系统保存位置…` });
+    try {
+      const result = await this.client.saveBotFile(requestId, { id: target.id, botId: target.botId, entryId: target.entryId,
+        name: target.name, size: target.size, sha256: target.sha256 });
+      const active = this.currentBotFileSave();
+      if (!active || active.requestId !== requestId) return;
+      if (!this.current(epoch) || !this.state.items.some(item => item.kind === "file" && sameFile(item, target))) {
+        this.patch({ botFileSave: null }); return;
+      }
+      const receiptTarget = result.target && typeof result.target === "object" ? result.target as Record<string, unknown> : {};
+      const exactTarget = receiptTarget.botId === target.botId && receiptTarget.entryId === target.entryId
+        && receiptTarget.fileId === target.id && receiptTarget.name === target.name && receiptTarget.size === target.size
+        && receiptTarget.sha256 === target.sha256;
+      if (result.outcome === "saved" && exactTarget) {
+        this.patch({ notice: `Bot 文件“${target.name}”已完整校验并保存。`, botFileSave: null });
+      } else if (result.outcome === "cancelled") {
+        this.patch({ notice: result.reason === "userCancelled" ? "已取消文件保存；没有创建目标文件。" : "文件保存已取消；没有提交目标文件。", botFileSave: null });
+      } else {
+        const error = result.error && typeof result.error === "object" ? result.error as Record<string, unknown> : {};
+        this.patch({ error: result.outcome === "saved" ? "保存回执目标不匹配；实际结果未确认，不会自动重试。"
+          : typeof error.message === "string" ? error.message : "Bot 文件保存失败；未报告保存成功。", botFileSave: null });
+      }
+    } catch (error) {
+      if (this.currentBotFileSave()?.requestId === requestId) this.patch({ ...(this.current(epoch) ? { error: error instanceof Error ? error.message : "文件保存结果未确认；不会自动重试。" } : {}), botFileSave: null });
+    }
+  }
+
+  cancelBotFileSave(): void {
+    const saving = this.state.botFileSave;
+    if (!saving) return;
+    if (this.client.cancelBotFileSave?.(saving.requestId, saving.generation)) {
+      this.patch({ botFileSave: { ...saving, phase: "cancelRequested" }, notice: "已请求取消文件保存；系统对话框无法由应用强制关闭。" });
     }
   }
 
