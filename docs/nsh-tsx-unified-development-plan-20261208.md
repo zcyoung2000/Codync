@@ -349,6 +349,12 @@
 - **实现/契约**：`usage-model.ts::createUsageProviderList` 保留页面内首次出现次序，只输出本次 providers 中的条目并使用最新读数；读取状态变成 null 时清空局部缓存。`UsagePage` 用 NSH 0.8 官方 `computed` 在读取值变化时派生列表。冻结 `usage` read 已保留 providers/services，不需任何新字段；原 `setUsageOrder`、mutation terminal/Unknown 门控和显式刷新不改。
 - **验证与完成门槛**：已读 NSH 0.8 reactivity 文档、生成声明及官方源码，静态审查和 `git diff --check`；原 Domain 测试文件新增3项模型回归源码（服务顺序/成员、首次出现/读数替换、清空重置），执行0。没有运行测试/build/check/fmt/Host/Remote/UI，未声明真实排序、保存或视觉验收。后续需在合法门禁解除后核 Host 排序回读与页面显示；拖动仍是独立未实现交互，本阶段不以普通 mouse move 替代官方取消/失焦生命周期。
 
+### U8c — Usage 配置区无读数提示
+
+- **状态/范围**：静态接线待验收；仅补官方 UsageChooser 中已开启服务无任何账户读数时的说明，不扩服务/Host 接口或配置行为。
+- **官方依据与实现**：`official-electron/apps/desktop/src/renderer/lib/usage-order.ts::hasNoReading` 只对 `shown` 服务判断，并检查同 ID provider 的默认登录和所有 `loginProfiles` 是否至少有一个 window。TSX `usage-model.ts::usageHasNoReading` 与之相同；`UsagePage.tsx` 在对应服务行显示“尚无读数”。已关闭服务不显示该提示，profile 有读数即可视为有读数。
+- **验证/风险**：沿用已读 `usage` projection 的 `providers/services` 字段和 NSH 0.8 `Each/If/Text`；新增1项纯模型回归源码覆盖无 provider、空 profiles、默认登录读数、profile 读数及关闭服务，执行0。仅静态审查/diff-check；测试/build/check/fmt/Host/Remote/UI不运行，配置区真实外观与Host数据仍待验收。
+
 ### 节点状态
 
 | 子节点 | 状态与实际产出 | 证据 / 下一动作 |
@@ -373,6 +379,7 @@
 | U0b Library 路由映射 | 静态对照完成；系统保存/导出未接入 | 官方 DetailsPanel pane 对应正式注入的 TSX `LibraryPage` 主路由/产物卡入口；读取和 rename 已接线，系统保存/浏览器导出未接入。仅静态映射；真实 Host/UI 未验收 |
 | U8a Usage label/旧读数状态 | 已静态接线待验收 | 按官方 windowTitle/isOutOfDate 消费 label/failedAt，缺 label 兼容旧别名；新增2项模型用例及既有 UI fixture 修订执行0；无原生修改或真实服务请求 |
 | U8b Usage 读数顺序 | 已静态接线待验收 | 按当前 services 顺序排列，未列入项保留首次出现次序；显示成员来自 providers，读数更新不复用旧值；新增3项模型回归源码执行0，既有排序 action/Unknown 门控不改 |
+| U8c Usage 配置区无读数提示 | 已静态接线待验收 | 对 shown service 按官方语义检查默认及全部 login profile 的 windows；新增1项模型回归源码执行0，未改原生或 mutation 行为 |
 | U6a Routine Follow-up 时间 | 已静态接线待验收 | 对照官方 `followUpLine` 实现到期/同日/跨日显示，使用所选语言和系统时区；新增 formatter 回归源码及隔离 Routine fixture/UI 断言，执行0；无原生改动 |
 | U2b 并行线程能力门控 | 本轮实现完成，静态审查后提交 | 官方 BotEditor 仅在 saved.maxThreads 可用时显示；TSX 使用同 ID 的当前 `botConfig()` 字段存在性区分缺省（不支持）与 null（Unlimited），新 Bot/不支持 Host 不显示控件。沿现有 draft/updateBot，无 native 扩展；熔断测试/build/UI 未运行 |
 | U1a 启动/选择/恢复源码复核 | 本次只读复核完成；完整运行验收阻塞 | `App.tsx` 建立 Session/Store 而不自动 connect；`store.ts` 保留 fault、selection/readiness、explicit connect/refresh 路径；未发现本轮可据此独立修正的新缺陷。当前生成绑定/build/Host/截图门禁未变，转入 U2 的独立源码遗漏 |
@@ -392,6 +399,7 @@
 7. U6f 收敛 Routine editor 到原版支持的 Schedule/Webhook/Set by bot；Bot 创建的 interval/once/multi-trigger 仅按 Host 原触发器保留，列表轮询实现已按源码和现有 `routines` read 接口闭合。新增测试仍是未执行源码，后续优先只推进与这些节点无关且现成接口可支持的产品差异。
 8. U6e/U6f 实现阶段均已静态闭合，运行验收等待熔断条件改变；本轮筛查未发现聊天/Settings/Workflows 中可安全用现有接口复现官方行为的下一项，不再围绕 Routine 做微改。执行下列 owner handoff 后再选新功能，不能把这些依赖当作已完成。
 9. U8b 续作确认并修正 Usage 读数排序这一现成契约支持的差异；该发现补充第8项的阶段性筛查结论，不解除任何 native/OS/运行门禁。下一步只选择有具体源码依据的独立项；已知阻断按下表交接，不重复扫描或为保持运行添加文档微改。
+10. U8c 补齐 UsageChooser 对已开启但尚无任何登录读数的明确提示，数据完全来自现有 projection；拖动排序、实时 usage event 和更广设置行为未因此闭合，后续需选另一个有精确现成能力的实际差异。
 
 ### 可执行依赖交接清单（当前已知阻断）
 

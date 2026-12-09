@@ -25,6 +25,12 @@ export function createUsageProviderList() {
   };
 }
 
+export function usageHasNoReading(service: JsonObject, usage: JsonObject): boolean {
+  if (service.shown !== true) return false;
+  return !array(usage.providers).map(object).some(provider => string(provider.id) === string(service.id)
+    && (array(provider.windows).length > 0 || array(provider.loginProfiles).map(object).some(login => array(login.windows).length > 0)));
+}
+
 export function usageWindowTitle(window: JsonObject): string {
   const label = string(window.label, string(window.name ?? window.title ?? window.id));
   if (label === "5-hour") return "会话";

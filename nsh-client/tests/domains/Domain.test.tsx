@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { createUsageProviderList, usageOutOfDate, usageWindowTitle } from "../../src/features/settings/usage-model";
+import { createUsageProviderList, usageHasNoReading, usageOutOfDate, usageWindowTitle } from "../../src/features/settings/usage-model";
 import { followUpLine } from "../../src/features/routines/follow-up";
 
 test("Routine follow-ups distinguish due, same-day, and another-day times", () => {
@@ -49,6 +49,19 @@ test("Usage clears first-seen ordering when the read state is cleared", () => {
   expect(providers({ providers: [] })).toEqual([]);
   expect(providers(null)).toEqual([]);
   expect(providers({ providers: [{ id: "beta" }, { id: "alpha" }] }).map(provider => provider.id)).toEqual(["beta", "alpha"]);
+});
+
+test("Usage chooser marks shown services without readings across all login profiles", () => {
+  const usage = { providers: [
+    { id: "default-reading", windows: [{ id: "one", percent: 10 }] },
+    { id: "profile-reading", windows: [], loginProfiles: [{ id: "work", windows: [{ id: "two", percent: 20 }] }] },
+    { id: "empty", windows: [], loginProfiles: [{ id: "work", windows: [] }] },
+  ] };
+  expect(usageHasNoReading({ id: "missing", shown: true }, usage)).toBe(true);
+  expect(usageHasNoReading({ id: "empty", shown: true }, usage)).toBe(true);
+  expect(usageHasNoReading({ id: "default-reading", shown: true }, usage)).toBe(false);
+  expect(usageHasNoReading({ id: "profile-reading", shown: true }, usage)).toBe(false);
+  expect(usageHasNoReading({ id: "missing", shown: false }, usage)).toBe(false);
 });
 
 test("Routine editor submits previewed triggers and a numeric bounded timeout", async () => {

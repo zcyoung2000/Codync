@@ -4,7 +4,7 @@ import { createMutation, createRead } from "../requests";
 import { Button } from "../../ui/Button";
 import { Card, Empty } from "../../ui/Content";
 import { Switch } from "../../ui/Switch";
-import { createUsageProviderList, usageOutOfDate, usageWindowTitle } from "./usage-model";
+import { createUsageProviderList, usageHasNoReading, usageOutOfDate, usageWindowTitle } from "./usage-model";
 
 export function UsagePage(props: { client: FeatureClient }) {
   const usage = createRead(props.client, "usage", () => ({ refresh: true }));
@@ -30,7 +30,7 @@ export function UsagePage(props: { client: FeatureClient }) {
       </Card>}
     </List>
     <If when={services().length}><View class="max-h-48 border-t border-border p-3"><Text class="text-sm font-semibold text-foreground">显示与顺序</Text><List each={services()} keyExtractor={row => string(row.id)} estimatedItemSize={40}>
-      {service => <View class="flex-row items-center gap-2"><Switch label={string(service().name, string(service().id))} checked={service().shown !== false} disabled={mutation.blocked()} onChange={shown => void mutation.run("setUsageShown", { id: service().id ?? null, shown }, "更新用量显示")} /><View class="flex-1" /><Button label="上移" disabled={mutation.blocked()} onPress={() => reorder(string(service().id), -1)} /><Button label="下移" disabled={mutation.blocked()} onPress={() => reorder(string(service().id), 1)} /></View>}
+      {service => <View class="flex-row items-center gap-2"><Switch label={string(service().name, string(service().id))} checked={service().shown !== false} disabled={mutation.blocked()} onChange={shown => void mutation.run("setUsageShown", { id: service().id ?? null, shown }, "更新用量显示")} /><If when={usageHasNoReading(service(), object(usage.value()))}><Text class="text-xs text-muted-foreground">尚无读数</Text></If><View class="flex-1" /><Button label="上移" disabled={mutation.blocked()} onPress={() => reorder(string(service().id), -1)} /><Button label="下移" disabled={mutation.blocked()} onPress={() => reorder(string(service().id), 1)} /></View>}
     </List></View></If>
   </View>;
 }
