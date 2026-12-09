@@ -1,4 +1,4 @@
-import { cleanup, mount, signal, Text, View, ScrollView } from "nsh";
+import { cleanup, mount, signal, Text, View, Scroll } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "nsh/base";
 import { harness, type Operation } from "./controller";
@@ -29,7 +29,7 @@ function Fixture() {
     </View>
     <Text testID="status" class="text-sm text-foreground">{status()}</Text>
     <Text class="text-sm text-foreground">Cancel accepted is not terminal. A pending picker may remain open; dismiss it manually. A lost receipt must not trigger an automatic retry. Reopen this app for a new Session.</Text>
-    <ScrollView class="flex-1"><Text testID="transcript" class="text-xs text-foreground">{transcript().join("\n\n")}</Text></ScrollView>
+    <Scroll class="flex-1"><Text testID="transcript" class="text-xs text-foreground">{transcript().join("\n\n")}</Text></Scroll>
   </View>;
 }
 

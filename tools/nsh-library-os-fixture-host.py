@@ -479,7 +479,7 @@ def validate_run_dir(run_dir):
     path = Path(run_dir).absolute()
     if path.exists() or path.is_symlink() or not path.name.startswith("nsh-library-os-fixture-"):
         raise ValueError("run directory must be a new, non-symlink path")
-    parent = path.parent.resolve(strict=True)
+    parent = path.parent.resolve(strict=False)
     candidate = parent / path.name
     home = Path.home().resolve(strict=True)
     repository = ROOT.resolve(strict=True)
