@@ -1,5 +1,6 @@
 use nsh_core::prelude::*;
 use sha2::{Digest, Sha256};
+mod bot_file_save;
 mod open_artifact;
 mod remote_session;
 mod save;
@@ -50,6 +51,8 @@ mod tests {
             "read(method: string, body:",
             "saveArtifact(body:",
             "cancelArtifactSave(requestId:",
+            "saveBotFile(body:",
+            "cancelBotFileSave(requestId:",
             "openArtifactInBrowser(body:",
             "cancelArtifactOpen(requestId:",
             "Promise<",

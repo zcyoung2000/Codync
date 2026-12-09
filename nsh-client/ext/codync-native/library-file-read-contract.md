@@ -1,6 +1,6 @@
 # Native Library Bot-file reads
 
-This adds Library-row eligibility to the existing `readFile` read. It does not add a save, filesystem, path, arbitrary Host-route, or `openInBrowser` capability.
+This contract adds Library-row eligibility to the existing `readFile` read only. That read seam does not add a save, filesystem, path, arbitrary Host-route, or `openInBrowser` capability. The separate native Bot-file save API is frozen in [`bot-file-save-contract.md`](bot-file-save-contract.md).
 
 ## Official source behavior
 
@@ -54,7 +54,7 @@ The c39 adapter can keep its existing chunk request and target comparison. Its r
 - The 20 MiB file limit and 384 KiB chunk limit are hard. Host response size/base64/chunk length must match the authorized file target. No truncation is accepted.
 - There is no native `begin/finish/cancel` transfer API or per-file cancel receipt. TSX cancellation must stop issuing later chunk reads and ignore replies after its `current()` guard fails. Native checks Session, Bot, generation and target before/after the request; the shared-file worker has a 20-second per-chunk deadline and discards a late/cancelled consumer result.
 - The Rust bridge's `PendingRead` drop marks its permit cancelled, but the exported `Session.read()` currently waits through `blocking(pending.wait())` without wiring a cancellation handle. Therefore JS Promise/component disposal is **not** a guaranteed immediate abort of the in-flight Host call. Do not claim it closes the request or auto-retry it. The in-flight bounded request can finish up to its deadline; stale results are discarded. Closing the Session invalidates its work and clears target leases.
-- This is read-only. There is no native partial destination file to clean up and no file save API in this contract.
+- This read contract is read-only: it has no destination path or partial file to clean up. The separate Bot-file save seam streams this `readFile` channel through a native-only partial sink and is defined in [`bot-file-save-contract.md`](bot-file-save-contract.md).
 
 ## Native implementation and tests
 

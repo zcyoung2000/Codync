@@ -8,6 +8,7 @@ use serde_json::json;
 pub struct Session {
     backend: codync_nshm::bridge::Session,
     saves: super::save::Controller,
+    bot_file_saves: super::bot_file_save::Controller,
     artifact_opens: super::open_artifact::Controller,
 }
 
@@ -18,6 +19,7 @@ impl Session {
         Ok(Self {
             backend: codync_nshm::bridge::Session::new()?,
             saves: super::save::Controller::new(),
+            bot_file_saves: super::bot_file_save::Controller::new(),
             artifact_opens: super::open_artifact::Controller::new(),
         })
     }
@@ -259,6 +261,23 @@ impl Session {
         }))
     }
 
+    /// Saves one exact Library Bot FileRow through the native system picker.
+    pub fn save_bot_file(
+        this: Instance<Self>,
+        body: JsonValue,
+    ) -> Result<Later<JsonValue>, String> {
+        let request = super::bot_file_save::Request::parse(&body)?;
+        let (backend, session_id, lease) = this.with(|session| {
+            let poll = session.backend.poll();
+            let session_id = request.check_admission(&poll)?;
+            let lease = session.bot_file_saves.begin(&request)?;
+            Ok::<_, String>((session.backend.clone(), session_id, lease))
+        })?;
+        Ok(Later::new(async move {
+            super::bot_file_save::run(backend, session_id, request, lease).await
+        }))
+    }
+
     /// Opens the newest verified Library artifact in the system default application for HTML.
     pub fn open_artifact_in_browser(
         this: Instance<Self>,
@@ -433,6 +452,11 @@ impl Session {
         self.saves.cancel(&request_id, &generation)
     }
 
+    /// Cancels only the exact in-flight Bot-file save in this Session.
+    pub fn cancel_bot_file_save(&self, request_id: String, generation: String) -> bool {
+        self.bot_file_saves.cancel(&request_id, &generation)
+    }
+
     /// Appends at most 384 KiB from File.slice().arrayBuffer() to an identity-bound upload stage.
     pub fn upload_chunk(
         this: Instance<Self>,
@@ -450,6 +474,7 @@ impl Session {
     /// Refuses new work immediately and disposes the Runtime on its background worker.
     pub fn close(&self) {
         self.saves.close();
+        self.bot_file_saves.close();
         self.artifact_opens.close();
         self.backend.close();
     }
@@ -458,6 +483,7 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.saves.close();
+        self.bot_file_saves.close();
         self.artifact_opens.close();
         self.backend.close();
     }
