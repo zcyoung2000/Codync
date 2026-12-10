@@ -310,7 +310,7 @@ function Composer(props: PaneProps) {
     </View>}</Each>
     <Input ref={input} testID="chat-input" accessibilityLabel={target.threadId ? "线程消息" : "聊天消息输入"} value={draft().text}
       onChange={({ value }) => run(props.client, () => session().editCurrent(port, target, { text: value }))} multiline readonly={port.activity().talk === false}
-      submitBehavior="newline" placeholder={target.threadId ? "回复此工作线程…" : "输入消息…"} autoCorrect={false}
+      submitBehavior="submit" returnKeyType="send" onSubmit={() => send()} placeholder={target.threadId ? "回复此工作线程…" : "输入消息…"} autoCorrect={false}
       onContentSizeChange={({ size }) => height.set(Math.max(40, Math.min(160, size.height)))} style={{ height: height() + 16 }}
       pasteMaxSize={MAX_FILE_BYTES} pasteBehavior="report" onPaste={event => {
         if (!sameTarget(port.target(), target) || port.activity().talk === false) return;

@@ -789,3 +789,9 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 
 - `BotEditor` 群聊提交现在与官方 `NewGroupView` 对齐：选择一个 Bot 即可创建或保存群聊，空成员仍拒绝；此前错误的“两名成员”本地门槛已移除。
 - 改动只复用现有 `createBot`/`updateBot` 字段和 receipt contract，没有新增 native 字段、Host 推断或生产数据调用；`nsh check App.tsx` 通过。该改动有代码级依据，但没有为 `BotEditor` 新增独立 UI fixture，因此不把它计为真实 Host/UI 验收。
+
+### 2026-12-10 CHAT-02 Composer Return 提交
+
+- **实现**：按官方 `ComposerField.tsx` 的 Return 发送行为，将 NSH 多行 `Input` 配为 `submitBehavior="submit"`、`returnKeyType="send"` 并接入现有 `send()`；NSH契约明确 Shift/Option/Alt-Return仍换行且IME composition Return不提交。未改变发送状态机、草稿、队列或 native contract。
+- **结构测试与构建**：`nsh test tests/chat/ChatPage.test.tsx --target macos --junit .nsh/validation-tsx/chat-composer-submit-20261210/ChatPage.xml` 为10/10通过，覆盖 Return发送与 Shift-Return 的多行文本回执；`nsh check App.tsx`、`nsh build App.tsx --out .nsh/out-chat-composer-submit-20261210` 通过。日志/XML位于 `nsh-client/.nsh/validation-tsx/chat-composer-submit-20261210/`。
+- **层级/剩余门槛**：这只提供 CHAT-02 源码与定向结构测试证据；真实 Host发送/回执、物理键盘/IME、WindowServer可见UI、OS附件/clipboard未验，完整测试runner和package未重跑。没有将 headless/process screenshot 视作视觉验收；完整runner已知环境失败不重跑。U0 27-ID严格完成率仍0/27。Remote保持默认关闭、SSH unsupported，未跟踪 `docs/nsh-tsx-remote/` 未修改。

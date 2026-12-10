@@ -63,6 +63,17 @@ test("streaming queue and stop use actual ChatPage controls with a fake port onl
   expect(app.texts().join("\n")).toContain('"operation":"stop"');
 }, 30_000);
 
+test("composer submits with Return and preserves Shift-Return line breaks", async () => {
+  const app = await open("./ChatFixture.tsx", { width: 800, height: 800 });
+  await app.type("id:chat-input", "第一行");
+  await app.keyboard.press("shift+enter");
+  await app.type("id:chat-input", "第二行");
+  expect(app.value("id:chat-input")).toBe("第一行\n第二行");
+  await app.submit("id:chat-input");
+  expect(app.texts().join("\n")).toContain('"operation":"send"');
+  expect(app.texts().join("\n")).toContain('"text":"第一行\\n第二行"');
+}, 30_000);
+
 test("narrow TSX fixture preserves the long-content controls for later visual inspection", async () => {
   const app = await open("./ChatFixture.tsx", { width: 520, height: 900 });
   await app.type("id:chat-input", "第一行\n第二行\n第三行\n第四行\n第五行\n第六行");
