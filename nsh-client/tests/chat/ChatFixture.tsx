@@ -51,7 +51,7 @@ function Fixture() {
   const client: FeatureClient = {
     online: () => online(), botId: () => target().botId, botConfig: (): JsonObject => {
       const config: JsonObject = groupMode()
-        ? { id: groupOwner(), kind: "group", members: ["bot-a", "bot-b"] }
+      ? { id: groupOwner(), kind: "group", members: ["bot-a", "bot-b"] }
         : { id: target().botId, kind: "agent", skills: ["pdf"] };
       const commands = agentCommands();
       if (commands !== undefined) config.agentCommands = commands;
@@ -66,8 +66,8 @@ function Fixture() {
   };
   const conversation: Conversation = {
     session, target: () => target(), bots: () => [
-      { id: "bot-a", name: "Ada Lovelace", online: online(), description: "Fixture 分析 Bot", avatarColor: "violet", avatarShape: "squircle" },
-      { id: "bot-b", name: "Alan Turing", online: online(), description: "Fixture 编码 Bot", avatarColor: "blue", avatarShape: "hex" },
+      { id: "bot-a", name: "Ada Lovelace", online: online(), description: "Fixture 分析 Bot", avatarColor: "violet", avatarShape: "squircle", skills: [] },
+      { id: "bot-b", name: "Alan Turing", online: online(), description: "Fixture 编码 Bot", avatarColor: "blue", avatarShape: "hex", skills: ["pdf"] },
     ],
     bot: () => ({ id: target().botId, name: target().botId === "bot-a" ? "Ada Lovelace" : "Alan Turing", online: online() }),
     messages: () => messages(),

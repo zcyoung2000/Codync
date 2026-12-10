@@ -24,7 +24,7 @@ test("enabled locally installed skills appear by ID or display name and insert t
   expect(app.value("id:chat-input")).toBe("/pdf ");
 }, 30_000);
 
-test("legacy missing command list stays empty and a group never borrows Agent commands", async () => {
+test("legacy missing command list stays empty and a group aggregates member skills, never Agent commands", async () => {
   const legacy = await open("./ChatFixture.tsx", { width: 900, height: 800 });
   await legacy.type("id:chat-input", "/rev");
   expect(legacy.shows("id:chat-slash-suggestions")).toBe(false);
@@ -34,6 +34,12 @@ test("legacy missing command list stays empty and a group never borrows Agent co
   await group.press("label:Fixture 群聊");
   await group.type("id:chat-input", "/rev");
   expect(group.shows("id:chat-slash-suggestions")).toBe(false);
+  await group.clear("id:chat-input");
+  await group.type("id:chat-input", "/pdf");
+  await group.waitFor("id:chat-slash-option-0");
+  expect(group.texts()).toContain("/pdf");
+  await group.press("id:chat-slash-option-0");
+  expect(group.value("id:chat-input")).toBe("/pdf ");
 }, 30_000);
 
 test("an invalid list is not partially consumed and a thread can use its selected Agent commands", async () => {

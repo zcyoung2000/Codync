@@ -298,7 +298,7 @@ function Composer(props: PaneProps) {
     if (!props.client.online() || props.client.botId() !== target.botId
       || dismissedDraft() === draft().text || !caretAtEnd()) return [];
     const config = props.client.botConfig();
-    return config.id === target.botId ? slashSuggestions(config, draft().text, props.skills?.() ?? []) : [];
+    return config.id === target.botId ? slashSuggestions(config, draft().text, props.skills?.() ?? [], port.bots()) : [];
   };
   const mentionIndex = () => {
     const text = draft().text;
@@ -337,7 +337,7 @@ function Composer(props: PaneProps) {
   };
   const chooseCommand = (command: { name: string; skillId?: string }) => {
     const config = props.client.botConfig();
-    const current = slashSuggestions(config, draft().text, props.skills?.() ?? []);
+    const current = slashSuggestions(config, draft().text, props.skills?.() ?? [], port.bots());
     const value = current.find(item => item.name === command.name && item.skillId === command.skillId);
     if (!sameTarget(port.target(), target) || !props.client.online() || props.client.botId() !== target.botId
       || !caretAtEnd() || dismissedDraft() === draft().text || config.id !== target.botId || !value) return;

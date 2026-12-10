@@ -12,7 +12,7 @@ test("Agent command projection keeps only documented keys and preserves order an
   ]);
 });
 
-test("legacy missing commands and group bots produce an empty list", () => {
+test("legacy missing commands and group bots never borrow Agent commands", () => {
   expect(projectAgentCommands({ id: "legacy" })).toEqual([]);
   expect(projectAgentCommands({ id: "group", kind: "group", agentCommands: [{ name: "review", description: "No group command" }] })).toEqual([]);
 });
@@ -42,4 +42,15 @@ test("only explicitly enabled installed skills become slash commands and insert 
   expect(slashSuggestions(config, "/PDF", skills).map(command => command.name)).toEqual(["pdf"]);
   expect(withSlashCommand("/pdf", commands[0]!)).toBe("/pdf ");
   expect(installedSkills({ items: [{ id: "ok", name: "ok", description: "ok" }, { id: 3, name: "bad", description: "bad" }] })).toEqual([]);
+});
+
+test("group slash candidates aggregate only skills enabled by every resolved explicit member", () => {
+  const group = { id: "group", kind: "group", members: ["a", "b"], agentCommands: [{ name: "raw", description: "not a group command" }] };
+  const skills = [{ id: "pdf", name: "PDF guide", description: "Read PDF files" }, { id: "unused", name: "Unused", description: "Disabled" }];
+  const members = [{ id: "a", skills: [] }, { id: "b", skills: ["pdf", "not-installed"] }];
+  expect(slashSuggestions(group, "/pdf", skills, members)).toEqual([{ name: "pdf", description: "Read PDF files", skillId: "pdf" }]);
+  expect(slashSuggestions(group, "/raw", skills, members)).toEqual([]);
+  expect(slashSuggestions(group, "/pdf", skills, [{ id: "a", skills: [] }])).toEqual([]);
+  expect(slashSuggestions({ ...group, members: ["a", "a"] }, "/pdf", skills, members)).toEqual([]);
+  expect(slashSuggestions(group, "/pdf", skills, [{ id: "a", skills: [] }, { id: "b" }])).toEqual([]);
 });

@@ -34,15 +34,28 @@ export function slashQuery(draft: string): string | null {
   return match ? match[1]! : null;
 }
 
-export function slashSuggestions(config: JsonObject, draft: string, skills: readonly { id: string; name: string; description: string }[] = []): SlashCommand[] {
+export function slashSuggestions(config: JsonObject, draft: string, skills: readonly { id: string; name: string; description: string }[] = [], members: readonly { id: string; skills?: readonly string[] }[] = []): SlashCommand[] {
   const query = slashQuery(draft);
-  if (query === null || config.kind === "group") return [];
+  if (query === null) return [];
   const needle = query.toLowerCase();
-  const enabled = new Set(array(config.skills).filter((value): value is string => typeof value === "string"));
-  const skillCommands = skills.filter(skill => enabled.has(skill.id)
+  let enabled: string[];
+  if (config.kind === "group") {
+    if (!Array.isArray(config.members) || !config.members.every(value => typeof value === "string" && value.length > 0)) return [];
+    const memberIds = config.members as string[];
+    if (new Set(memberIds).size !== memberIds.length) return [];
+    const resolved = memberIds.map(id => {
+      const matches = members.filter(member => member.id === id);
+      return matches.length === 1 ? matches[0] : undefined;
+    });
+    if (resolved.some(member => !member || !member.skills || !member.skills.every(skill => typeof skill === "string"))) return [];
+    enabled = resolved.flatMap(member => [...member!.skills!]);
+  } else {
+    enabled = Array.isArray(config.skills) && config.skills.every(value => typeof value === "string") ? config.skills as string[] : [];
+  }
+  const skillCommands = skills.filter(skill => enabled.includes(skill.id)
     && (skill.id.toLowerCase().includes(needle) || skill.name.toLowerCase().includes(needle)))
     .map(skill => ({ name: skill.id, description: skill.description, skillId: skill.id }));
-  return [...projectAgentCommands(config).filter(command => command.name.toLowerCase().includes(needle)), ...skillCommands];
+  return [...(config.kind === "group" ? [] : projectAgentCommands(config).filter(command => command.name.toLowerCase().includes(needle))), ...skillCommands];
 }
 
 export function withSlashCommand(draft: string, command: SlashCommand): string | null {

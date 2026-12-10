@@ -15,6 +15,7 @@ export interface ChatBot {
   description?: string;
   avatarColor?: string;
   avatarShape?: string;
+  skills?: readonly string[];
 }
 
 export interface ChatEntry {

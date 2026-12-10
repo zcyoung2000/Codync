@@ -878,3 +878,11 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **实现**：`features/chat/handoff.ts` 对已知 handoff status、Agent身份及可选 carried 文本做严格投影；`ChatPage` 显示 status/身份，并要求显式展开/收起携带文本。未知状态或缺身份字段不进入专用卡片，走普通 notice。没有将 Skill slash 插入文本说成命令执行，也没有添加任何 transfer/continue action。
 - **验证**：`nsh test tests/chat/handoff.test.ts --target macos` 2/2；`nsh test tests/chat/HandoffNotice.test.tsx --target macos` 1/1；`nsh check App.tsx`、`nsh build App.tsx --out .nsh/out/chat-handoff-notices`通过（951.4 KB JS、3.7 MB bytecode）。`ThreadBrief.test.tsx` 同轮先前通过1/1。隔离fixture并非真实Host/可见窗口验收。
 - **未闭合**：draft handoff 编辑/keep、Continue chain 的准确动作合同与结果生命周期、真实Host事件及视觉/a11y仍未完成；CHAT-03和27-ID严格率不变。Remote默认关闭、SSH unsupported，`docs/nsh-tsx-remote/`不触碰。
+
+### U3zzzz — CHAT-02 群聊 Skill slash 候选
+
+- **基线**：`codync/nsh-tsx` HEAD/upstream `7701b15361becafd79a1f5c926e7fa72783c406a`；预存未跟踪 `docs/nsh-tsx-remote/` 保持不动。
+- **官方依据**：`official-electron/apps/desktop/src/renderer/views/chat/slash-commands.ts` 群聊候选聚合群成员已启用的 Skills；Agent command 不属于群聊。Skill候选来自已安装清单，选择只插入 `/<skill-id> ` 文本。
+- **实现**：Conversation 只读 Bot roster rows增加已投影 `config.skills`；group成员 IDs必须显式、无重复，且每个成员唯一解析并有有效 skills 数组，才聚合本地已安装Skill候选。缺失/不完整成员元数据时 fail closed；没有改 Native/Host API或把插入文本称作执行。
+- **验证**：slash逻辑 6/6，`AgentCommands.test.tsx` 5/5；`nsh check App.tsx`、`nsh build App.tsx --out .nsh/out/group-skill-slash-20261210`通过（952.2 KB JS、3.7 MB bytecode）。UI是隔离fixture，不是实时Host、IME或WindowServer视觉验收。
+- **边界**：此子项不改变27-ID严格完成率。CHAT-03 handoff draft edit/Keep/Continue仍待当前 native/Host action白名单和安全receipt核实；不猜方法。Remote默认关闭、SSH unsupported，未跟踪Remote材料原样保留。
