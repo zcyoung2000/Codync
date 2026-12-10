@@ -20,7 +20,7 @@ function ShellFixture() {
     catch { result.set("已拒绝迟到结果"); }
   };
   cleanup(() => { store.close(); preferences.close(); });
-  return <View class="flex-1"><MainWindow store={store} preferences={preferences} chat={() => <View class="flex-1 items-center justify-center gap-4"><Text testID="selected-bot-name" class="text-base text-foreground">当前 Bot：{String(store.bot().name ?? "")}</Text><Text class="text-base text-foreground">隔离 Shell fixture · 无 Host 网络</Text><Button label="测试迟到读取" onPress={() => void delayed()} /><Text testID="read-result" class="text-sm text-foreground">{result()}</Text></View>} /></View>;
+  return <View class="flex-1"><MainWindow store={store} preferences={preferences} chat={() => <View class="flex-1 items-center justify-center gap-4"><Text testID="selected-bot-name" class="text-base text-foreground">当前 Bot：{String(store.bot().name ?? "")}</Text><Text class="text-base text-foreground">隔离 Shell fixture · 无 Host 网络</Text><Button label="测试迟到读取" onPress={() => void delayed()} /><Button label="模拟截断空 Bot 列表" onPress={() => { native.incompleteEmptyRoster = true; store.tick(); }} /><Text testID="read-result" class="text-sm text-foreground">{result()}</Text></View>} /></View>;
 }
 
 mount(() => <Window id="main" title="Codync · isolated fixture" defaultSize={{ width: 1200, height: 800 }} titleBar={{ style: "hidden", height: 56, controlsOffset: { x: 12, y: 22 } }}><ShellFixture /></Window>);

@@ -84,3 +84,12 @@ test("search from a non-list page falls back to Bot selection", async () => {
   await app.press("id:search-result-0");
   await app.waitFor("text:当前 Bot：Writing");
 }, 30_000);
+
+test("an incomplete empty Bot projection is not presented as a genuinely empty roster", async () => {
+  const app = await open("./ShellFixture.tsx", { width: 1200, height: 800 });
+  await app.press("label:模拟截断空 Bot 列表");
+  await app.waitFor("text:Bot 列表尚不完整");
+  expect(app.texts()).toContain("当前投影被截断或缺少完整列表；暂时无法确认没有匹配的 Bot。请刷新后重试。");
+  expect(app.texts()).not.toContain("没有匹配的 Bot");
+  expect(app.count("label:重新读取 Bot 列表")).toBe(1);
+}, 30_000);

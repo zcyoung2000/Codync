@@ -140,7 +140,11 @@ export function MainWindow(props: { store: AppStore; preferences: AppPreferences
         <View class="px-3 pb-3"><Field label={page() === "threads" ? "搜索线程" : "搜索 Bot"} value={search()} onChange={search.set} testID="roster-search" /></View>
         <If when={page() === "bots"}>
           <WorkflowPins client={props.store.feature} onOpen={id => { workflowFocus.set(id); page.set("workflows"); }} />
-          <List each={rows()} keyExtractor={row => row.key} class="flex-1 min-h-0" estimatedItemSize={64} empty={<Empty title={props.store.online() ? "没有匹配的 Bot" : "尚未连接"} description={props.store.online() ? "从右上角新建 Bot。" : "前往 Computers 连接本机 Host。"} />}>
+          <List each={rows()} keyExtractor={row => row.key} class="flex-1 min-h-0" estimatedItemSize={64} empty={props.store.online()
+            ? rosterIncomplete(props.store.snapshot())
+              ? <Empty title="Bot 列表尚不完整" description="当前投影被截断或缺少完整列表；暂时无法确认没有匹配的 Bot。请刷新后重试。"><Button label={props.store.connectionAction() ? "正在刷新…" : "重新读取 Bot 列表"} disabled={!!props.store.connectionAction()} onPress={() => { void props.store.refresh(); }} /></Empty>
+              : <Empty title="没有匹配的 Bot" description="从右上角新建 Bot。" />
+            : <Empty title="尚未连接" description="前往 Computers 连接本机 Host。" />}>
             {row => <If when={row().bot} else={<Button label={row().section} variant="ghost" selected={!folded().includes(row().section)} onPress={() => folded.update(current => current.includes(row().section) ? current.filter(section => section !== row().section) : [...current, row().section])}><Icon name={folded().includes(row().section) ? "folder" : "down"} /></Button>}>
               <View class="px-2 py-0.5"><View class="flex-row items-center"><View class="min-w-0 flex-1"><Button label={props.store.selectionAction() === row().bot?.id ? "正在切换…" : string(row().bot?.name)} variant="ghost" busy={props.store.selectionAction() === row().bot?.id} disabled={!!props.store.selectionAction() || props.store.threadOpenState()?.pending === true || visibility.pending() !== null} selected={props.store.botId() === row().bot?.id} onPress={() => choose(string(row().bot?.id))} testID={`bot-${string(row().bot?.id)}`} /></View>
                 <If when={!rosterIncomplete(props.store.snapshot()) && visibilityEligible(row().bot ?? undefined, true)}><Menu label={`Bot 显示操作 ${string(row().bot?.name)}`} icon="more" items={[{ label: "从侧栏隐藏…", disabled: !visibility.canChange(string(row().bot?.id), true), onSelect: () => { void hideBot(string(row().bot?.id)); } }]} /></If>

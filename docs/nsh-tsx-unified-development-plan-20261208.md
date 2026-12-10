@@ -833,3 +833,11 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **实现/范围**：NSH `BotEditor` 为新建与编辑群聊补齐同一 fallback；显式输入优先，成员名称无法从当前 roster 得到时继续拒绝空值。只复用冻结 `createBot/updateBot` 的现有字段，不加 native seam。
 - **验证**：`tests/bot-group/GroupName.test.ts` 2/2；`nsh check App.tsx` 与 `nsh build App.tsx` 通过。仅测试纯逻辑函数，没有真实 BotEditor UI 或 Host mutation 证据。
 - **状态**：BOT-02 U0 矩阵已更新；其余群聊 CRUD、导入冲突、FolderPicker、真实 Host 读回仍未闭合；本阶段不改变27-ID严格完成率。截图/冻结 runner未运行。
+
+### U2x — BOT-01 不完整 roster 空状态
+
+- **状态**：TSX 已实现并定向验证；U2 仍进行中。
+- **基线/来源**：起始 `codync/nsh-tsx` HEAD/upstream=`b0fbeb3c15bedde2bb7b3eced46c1171a7e62966`。官方 Bot roster 依 `pinned` band、`position`、`lastAt` 排序（`official-electron/apps/desktop/src/shared/models.ts`、`renderer/lib/computer-roster.ts::rosterOrder`）；当前 NSH poll 不投影 `position`，排序写入亦无冻结 native contract，本阶段不猜实现或扩 native。
+- **实现**：`MainWindow` 对空但不完整的 Bot 投影显示明确不完整状态和手动刷新入口；仅完整在线投影显示“没有匹配的 Bot”，未连接仍展示离线状态。只复用现有 `rosterIncomplete` 与 `store.refresh()`。
+- **验证**：`nsh test tests/shell/Shell.test.tsx` 9/9；`nsh check App.tsx` 与 `nsh build App.tsx` 通过（939.4 KB JS、3.7 MB bytecode）。隔离 fake Session，不代表 Host/SSE、真实 UI screenshot 或 package 验收。
+- **剩余**：BOT-01 真实 roster/SSE 和 position 拖放需 native 精确读/写契约；agentCommands 只读投影等待 e5 独立交付。Remote默认关闭、SSH unsupported，`docs/nsh-tsx-remote/` 不改。

@@ -13,6 +13,7 @@ export class FixtureSession implements NativeSession {
   private selectedThread: JsonObject | null = null;
   private pendingRead?: { resolve: (value: JsonObject) => void; method: string; body: JsonObject };
   hold = false;
+  incompleteEmptyRoster = false;
   private bots: JsonObject[] = [
     { id: "fixture-bot-a", name: "Research", backend: "fixture", status: "idle", activity: "等待下一项工作", unread: 2, config: { pinned: true, sharedMemory: true, harnessMemory: null, kind: "agent", section: "工作", work: [{ id: "task-a", thread: "thread-a", title: "Review notes", status: "done" }] } },
     { id: "fixture-bot-b", name: "Writing", backend: "fixture", status: "idle", activity: "准备就绪", unread: 0, config: { sharedMemory: true, harnessMemory: true, kind: "agent", section: "个人", work: [{ id: "task-b", thread: "thread-b", title: "Review notes", status: "done" }] } },
@@ -21,7 +22,7 @@ export class FixtureSession implements NativeSession {
   poll(): JsonObject {
     return { contract: 1, sessionId: "isolated-shell-fixture", closed: this.closed, connected: true, generation: this.generation, selecting: false, commands: { ...this.results }, snapshot: {
       online: !this.closed, hostStatus: "隔离 UI fixture · 无网络", hostVersion: "fixture", revision: 1, selectedBot: this.selectedBot, selectedThread: this.selectedThread, historyGeneration: this.generation,
-      bots: this.bots, messages: [], threadMessages: [], history: { loading: false, exhausted: true, error: "" }, sendReceipts: [], apiReceipts: [], reactions: [],
+      bots: this.incompleteEmptyRoster ? [] : this.bots, truncated: this.incompleteEmptyRoster ? { bots: true } : { bots: false }, messages: [], threadMessages: [], history: { loading: false, exhausted: true, error: "" }, sendReceipts: [], apiReceipts: [], reactions: [],
     } };
   }
 
