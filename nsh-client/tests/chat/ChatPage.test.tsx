@@ -27,6 +27,15 @@ test("real message menu reply uses the actual entry and sends a bound quote", as
   expect(texts).toContain('"text":"引用回答"');
 }, 30_000);
 
+test("verified image attachments expand inline and collapse without rendering unchecked data", async () => {
+  const app = await open("./ChatFixture.tsx", { width: 900, height: 800 });
+  await app.press("id:chat-attachment-open:fixture-image");
+  await app.waitFor("id:chat-attachment-inline-image", { timeout: 30_000 });
+  expect(app.texts().join("\n")).toContain("fixture.png");
+  await app.press("id:chat-attachment-open:fixture-image");
+  expect(app.shows("id:chat-attachment-inline-image")).toBe(false);
+}, 30_000);
+
 test("real message menu creates a new thread with the exact loaded quote", async () => {
   const app = await open("./ChatFixture.tsx", { width: 1000, height: 800 });
   await app.press("label:消息操作 latest-message");

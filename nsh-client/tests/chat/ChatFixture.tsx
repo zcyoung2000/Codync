@@ -12,7 +12,10 @@ const mainMessages: ChatEntry[] = [
   { ...message("long-message"), seq: 1, text: `${paragraph.repeat(5)}\n\n\`\`\`typescript\nconst message = \"${"long-code-token-".repeat(18)}\";\n\`\`\``, data: { final: true, author: "bot-a" } },
   { ...permission(), seq: 2 },
   { ...decision(), seq: 3 },
-  { ...message("file-message"), seq: 4, text: "附件展示", data: { final: true, author: "bot-a", attachments: [{ id: "fixture-file", name: "中文长文件名-布局验收.txt", size: 24 }] } },
+  { ...message("file-message"), seq: 4, text: "附件展示", data: { final: true, author: "bot-a", attachments: [
+    { id: "fixture-file", name: "中文长文件名-布局验收.txt", size: 24 },
+    { id: "fixture-image", name: "fixture.png", size: 68, type: "image/png" },
+  ] } },
   { ...message("queue-message"), seq: 5, kind: "user", text: "等待执行的消息", data: { status: "queued" } },
   { ...message("latest-message"), seq: 6, text: "最后一条可引用消息", data: { final: true, author: "bot-a", reactions: ["👍"] } },
 ];
@@ -90,7 +93,9 @@ function Fixture() {
     readReactions: async (_owner, entry) => ({ id: "fixture-read", target: entry, outcome: "notSent", message: "fixture 未模拟 Host 核对能力" }),
     stageUpload: async (_owner, file) => ({ id: `fixture-upload-${file.name}`, name: file.name, size: file.size, type: file.type }),
     sharedFiles: () => messages().flatMap(row => entryFiles(row).filter(file => file.kind === "shared").map(file => ({ entry: entryTarget(row), file }))),
-    readAttachment: async (_owner, entry, file) => ({ target: entry, fileId: file.id, verified: true, kind: "text", text: "fixture 附件内容，非真实 Host 下载。" }),
+    readAttachment: async (_owner, entry, file) => file.name.endsWith(".png")
+      ? { target: entry, fileId: file.id, verified: true, kind: "image", src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/6WkAAAAASUVORK5CYII=" }
+      : { target: entry, fileId: file.id, verified: true, kind: "text", text: "fixture 附件内容，非真实 Host 下载。" },
   };
   return <View class="min-w-0 min-h-0 flex-1 bg-background">
     <Text class="text-xs text-muted-foreground">隔离 TSX fixture · 无 Host、系统 picker 或剪贴板调用</Text>

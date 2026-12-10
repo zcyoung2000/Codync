@@ -36,11 +36,21 @@ interface FileRequest {
   file: Attachment;
 }
 
+interface PreviewState {
+  request: FileRequest;
+  busy: boolean;
+  value?: FilePreview;
+  error: string;
+}
+
 interface RowProps extends PaneProps {
   entry: ChatEntry;
   queue?: boolean;
   findActive?: boolean;
   onPreview: (request: FileRequest) => void;
+  preview: () => PreviewState | null;
+  onClosePreview: () => void;
+  onCopyImage: (state: PreviewState) => void;
   onQuoteJump: (id: string) => void;
   onNewThread: (entry: EntryTarget) => void;
 }
@@ -75,7 +85,7 @@ function ConversationPane(props: PaneProps) {
   const findOpen = signal(false);
   const findFocus = signal(0);
   const findEntry = signal<string | null>(null);
-  const preview = signal<{ request: FileRequest; busy: boolean; value?: FilePreview; error: string } | null>(null);
+  const preview = signal<PreviewState | null>(null);
   const newThread = signal<{ entry: EntryTarget; quote: string; rev?: number; truncated: boolean } | null>(null);
   const previewRequest = new PreviewRequest();
   let list: ListRef | undefined;
@@ -122,6 +132,14 @@ function ConversationPane(props: PaneProps) {
     }
   };
   const closePreview = () => { previewRequest.cancel(); preview.set(null); };
+  const copyPreviewImage = (state: PreviewState | null = preview()) => {
+    if (!state?.value || state.value.kind !== "image") return;
+    void copyVerifiedImage(state.value, state.request.entry, state.request.file,
+      () => alive && preview() === state && sameTarget(port.target(), target) && props.client.online() && fileCurrent(port, target, state.request.entry, state.request.file),
+      src => Clipboard.writeImage(src))
+      .then(copied => { if (alive && preview() === state) props.client.notify(copied ? "已复制图片。" : "图片复制已取消：目标已变化或被更新的复制操作覆盖。因系统尚未确认剪贴板写入，请勿视为已复制。"); })
+      .catch(reason => { if (alive && preview() === state) props.client.notify(`复制图片未完成：${String(reason)}`); });
+  };
   const jumpToQuote = (id: string) => {
     if (!sameTarget(port.target(), target)) return;
     const index = rows().messages.findIndex(entry => entry.id === id);
@@ -135,7 +153,8 @@ function ConversationPane(props: PaneProps) {
     const quote = threadContext(current);
     newThread.set({ entry: { ...entry }, quote: quote.text, ...(current.rev !== undefined ? { rev: current.rev } : {}), truncated: quote.truncated });
   };
-  const paneProps = { client: props.client, conversation: port, target, pulse: () => props.pulse(), composerAccessory: props.composerAccessory };
+  const paneProps = { client: props.client, conversation: port, target, pulse: () => props.pulse(), composerAccessory: props.composerAccessory,
+    preview: () => preview(), onClosePreview: closePreview, onCopyImage: copyPreviewImage };
   return <View testID="chat-conversation" accessibilityLabel={target.threadId ? "工作线程聊天" : "Bot 聊天"} class="min-h-0 min-w-0 flex-1 pb-[env(keyboard-inset-height)]">
     <View class="flex-row flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2">
       <View class="min-w-0 flex-1 gap-1">
@@ -205,16 +224,8 @@ function ConversationPane(props: PaneProps) {
         {row => <AttachmentRow {...paneProps} entry={row().entry} file={row().file} onPreview={request => { void openPreview(request); }} />}
       </List>
     </Dialog>
-    <Dialog title={preview()?.request.file.name ?? "附件预览"} open={!!preview()} onOpenChange={open => { if (!open) closePreview(); }} footer={<>
-      <If when={preview()?.value?.kind === "image"}><Button label="复制图片" onPress={() => {
-        const state = preview();
-        if (!state?.value || state.value.kind !== "image") return;
-        void copyVerifiedImage(state.value, state.request.entry, state.request.file,
-          () => alive && preview() === state && sameTarget(port.target(), target) && props.client.online() && fileCurrent(port, target, state.request.entry, state.request.file),
-          src => Clipboard.writeImage(src))
-          .then(copied => { if (alive && preview() === state) props.client.notify(copied ? "已复制图片。" : "图片复制已取消：目标已变化或被更新的复制操作覆盖。"); })
-          .catch(reason => { if (alive && preview() === state) props.client.notify(`复制图片未完成：${String(reason)}`); });
-      }} /></If>
+    <Dialog title={preview()?.request.file.name ?? "附件预览"} open={!!preview() && preview()?.value?.kind !== "image"} onOpenChange={open => { if (!open) closePreview(); }} footer={<>
+      <If when={preview()?.value?.kind === "image"}><Button label="复制图片" onPress={() => copyPreviewImage()} /></If>
       <Button label="关闭预览" onPress={closePreview} />
     </>}>
       <If when={preview()?.busy}><Text class="text-sm text-muted-foreground">正在读取并校验附件…</Text></If>
@@ -495,7 +506,7 @@ function MessageRow(props: RowProps) {
       </Card>
     </If>
     <Each of={entryFiles(props.entry)} key={file => fileKey(file)}>{file => <AttachmentRow client={props.client} conversation={props.conversation} target={props.target} pulse={props.pulse}
-      entry={wanted()} file={file()} onPreview={props.onPreview} />}</Each>
+      preview={props.preview} onClosePreview={props.onClosePreview} onCopyImage={props.onCopyImage} entry={wanted()} file={file()} onPreview={props.onPreview} />}</Each>
     <If when={props.entry.kind === "agent" && props.entry.data.final === true && object(props.entry.data.artifact).id}>
       <Card title={string(object(props.entry.data.artifact).title, "产物")}><Button label="在 Library 查看产物" disabled={!props.client.online() || !props.conversation.openArtifact} onPress={() => {
         if (!props.conversation.openArtifact?.(props.target, wanted())) props.client.notify("当前产物卡片不可打开；可从 Library 读取当前版本。");
@@ -568,16 +579,27 @@ function OwnAnswer(props: PaneProps & { entry: EntryTarget }) {
   </View>;
 }
 
-function AttachmentRow(props: PaneProps & { entry: EntryTarget; file: Attachment; onPreview: (request: FileRequest) => void }) {
+function AttachmentRow(props: PaneProps & { entry: EntryTarget; file: Attachment; onPreview: (request: FileRequest) => void; preview: () => PreviewState | null; onClosePreview: () => void; onCopyImage: (state: PreviewState) => void }) {
   const session = () => { props.pulse(); return props.conversation.session; };
   const key = () => saveFileKey(props.entry, props.file);
   const state = () => session().actionState(key());
   const current = () => props.client.online() && fileCurrent(props.conversation, props.target, props.entry, props.file);
+  const inlineImage = () => {
+    const state = props.preview();
+    const value = state?.value;
+    return state && value?.kind === "image" && previewValid(value, props.entry, props.file) ? value : null;
+  };
   return <View class="gap-1 rounded-md border border-border bg-muted p-2">
     <View class="flex-row flex-wrap items-center gap-2"><Icon name="attach" /><Text class="min-w-0 flex-1 text-sm text-foreground">{props.file.name} · {formatSize(props.file.size)}</Text>
-      <Button label="查看附件" variant="ghost" disabled={!current()} onPress={() => {
-        if (current()) props.onPreview({ entry: { ...props.entry }, file: { ...props.file } });
+      <Button label={inlineImage() ? "收起图片预览" : "查看附件"} variant="ghost" testID={`chat-attachment-open:${props.file.id}`} disabled={!current()} onPress={() => {
+        if (!current()) return;
+        if (inlineImage()) props.onClosePreview();
+        else props.onPreview({ entry: { ...props.entry }, file: { ...props.file } });
       }} />
+      <If when={inlineImage()}><Button label="复制图片" variant="ghost" onPress={() => {
+        const state = props.preview();
+        if (state) props.onCopyImage(state);
+      }} /></If>
       <If when={!!props.conversation.saveAttachment}><Button label="保存附件" variant="ghost" busy={state()?.pending}
         disabled={!current() || session().actionBlocked(key())} onPress={() => {
           const target = { ...props.target };
@@ -586,6 +608,9 @@ function AttachmentRow(props: PaneProps & { entry: EntryTarget; file: Attachment
           void session().saveFile(props.conversation, target, entry, file, () => props.client.online() && fileCurrent(props.conversation, target, entry, file));
         }} /></If>
     </View>
+    <If when={inlineImage()}>{value => <Image testID="chat-attachment-inline-image" accessibilityLabel={props.file.name}
+      src={value().src} style={{ width: "100%", maxWidth: 480, height: 280, objectFit: "contain" }}
+      onError={event => props.client.notify(`图片无法显示：${event.message}`)} />}</If>
     <If when={!props.conversation.saveAttachment}><Text class="text-xs text-muted-foreground">当前适配器未提供系统保存能力，尚未保存到本地。</Text></If>
     <If when={state()?.notice}><Text role="summary" class="text-xs text-muted-foreground">{state()?.notice}</Text></If>
     <If when={props.file.kind === "shared"}><Text class="text-xs text-muted-foreground">Agent 共享文件；读取后校验完整性。</Text></If>
