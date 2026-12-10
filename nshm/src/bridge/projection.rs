@@ -69,11 +69,38 @@ fn main_history_window(snapshot: &Snapshot, messages: &Value) -> Value {
         "windowId":window_id.to_string(),"beforeSeq":before_seq})
 }
 
+fn agent_commands(config: &Value) -> Option<Value> {
+    if config["kind"] == "group" {
+        return Some(json!([]));
+    }
+    let Some(commands) = config.get("agentCommands") else {
+        return Some(json!([]));
+    };
+    let commands = commands
+        .as_array()?
+        .iter()
+        .map(|command| {
+            let mut row = json!({
+                "name": command.get("name")?.as_str()?,
+                "description": command.get("description")?.as_str()?,
+            });
+            if let Some(hint) = command.get("hint") {
+                row["hint"] = hint.as_str()?.into();
+            }
+            Some(row)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Value::Array(commands))
+}
+
 fn public_config(config: &Value) -> Value {
     let mut result = super::features::public_config(config)
         .as_object()
         .expect("public config")
         .clone();
+    if let Some(commands) = agent_commands(config) {
+        result.insert("agentCommands".into(), commands);
+    }
     for key in ["engine", "permissionMode"] {
         if let Some(value) = config
             .get(key)
