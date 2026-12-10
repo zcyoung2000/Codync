@@ -819,3 +819,10 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **验证**：新增 ChatPage fixture 用合成图片和 fake Conversation port；内联展开与收起断言通过。`nsh test tests/chat/ChatPage.test.tsx` 为 12 passed、1 failed、0 skipped；唯一失败是原有 thread-quote 测试的 `app.screenshot` 要求真实平台窗口绘制，按runner提示需 `--target`，本阶段未为截图改参数重跑。`nsh check App.tsx` 与 `nsh build App.tsx` 通过；artifact-view 缺 rustdoc 注释 warning 保留。真实 Host 图片读取、系统 Clipboard 权限与窗口视觉未验。
 - **交付**：功能与U0矩阵更新在 `e5d75ea39d2c584dc1789b997ac0c1bd0350048f`；分支 `codync/nsh-tsx` 已推送并与 upstream 同步。未跟踪 `docs/nsh-tsx-remote/` 未暂存/修改。
 - **后续依赖**：slash command 官方证据为 `official-electron/apps/desktop/src/shared/models.ts::Bot.agentCommands`、`AgentCommand` 与 `normalizeBot`，消费端 `renderer/views/chat/slash-commands.ts`；已请 e5 原生 owner 只读核权威 Host/ACP 来源、NSH生成声明缺口、精确字段预算和身份 fencing，收到冻结契约后才接线。当前不透传 raw、不猜命令，也不访问生产 Host/Remote。
+
+### 2026-12-10 CHAT-04 Host 初始线程说明
+
+- **基线/官方对照**：本阶段起始 HEAD/upstream `7f201cbd974f10498a0061ac7fb873bf31e07aee`。官方 `shared/threads.ts::isTold` 用 `kind=user` 与 `data.from=host` 识别 Host 注入指令；`shared/work.ts::threadEntries` 折叠第一条；`renderer/views/chat/ThreadChat.tsx::Told` 控制展开，后续 Host 指令作为引用文本展示。
+- **实现/范围**：仅对当前线程且 entry.botId 与 threadId 相符的条目应用上述呈现；首条可展开/收起，后续 Host brief 作为可选择文本显示。没有改变消息读取、游标、发送或 native contracts。
+- **验证**：`nsh test tests/chat/ThreadBrief.test.tsx` 1/1；`nsh check App.tsx` 与 `nsh build App.tsx` 通过。fixture使用合成 thread rows，不证明真实 Host transcript；未运行受平台限制的 screenshot 用例或完整测试runner。
+- **状态**：U0 inventory 已更新 `CHAT-04`，完整真实 Host/历史门槛保留；不改变27-ID严格率。Remote仍默认关闭、SSH unsupported，`docs/nsh-tsx-remote/` 不变。

@@ -47,6 +47,7 @@ interface RowProps extends PaneProps {
   entry: ChatEntry;
   queue?: boolean;
   findActive?: boolean;
+  toldEntryId: () => string | null;
   onPreview: (request: FileRequest) => void;
   preview: () => PreviewState | null;
   onClosePreview: () => void;
@@ -76,6 +77,9 @@ function ConversationPane(props: PaneProps) {
   const port = props.conversation;
   const session = () => { props.pulse(); return port.session; };
   const rows = computed(() => timeline(port.messages(), port.activity().working));
+  const toldEntryId = computed(() => target.threadId
+    ? rows().messages.find(entry => entry.botId === target.threadId && entry.kind === "user" && entry.data.from === "host")?.id ?? null
+    : null);
   const paging = signal(false);
   const refreshing = signal(false);
   const switching = signal(false);
@@ -154,7 +158,7 @@ function ConversationPane(props: PaneProps) {
     newThread.set({ entry: { ...entry }, quote: quote.text, ...(current.rev !== undefined ? { rev: current.rev } : {}), truncated: quote.truncated });
   };
   const paneProps = { client: props.client, conversation: port, target, pulse: () => props.pulse(), composerAccessory: props.composerAccessory,
-    preview: () => preview(), onClosePreview: closePreview, onCopyImage: copyPreviewImage };
+    preview: () => preview(), onClosePreview: closePreview, onCopyImage: copyPreviewImage, toldEntryId: () => toldEntryId() };
   return <View testID="chat-conversation" accessibilityLabel={target.threadId ? "工作线程聊天" : "Bot 聊天"} class="min-h-0 min-w-0 flex-1 pb-[env(keyboard-inset-height)]">
     <View class="flex-row flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2">
       <View class="min-w-0 flex-1 gap-1">
@@ -443,6 +447,9 @@ function MessageRow(props: RowProps) {
   const state = () => session().reactionState(wanted());
   const allowedReaction = () => session().canReact(props.conversation, props.target, wanted(), props.client.online());
   const actionState = () => session().actionState(entryKey(wanted()));
+  const hostBrief = () => !!props.target.threadId && props.entry.botId === props.target.threadId
+    && props.entry.kind === "user" && props.entry.data.from === "host";
+  const initialBrief = () => hostBrief() && props.entry.id === props.toldEntryId();
   const doAction = (kind: EntryAction["kind"], value?: string) => {
     const entry = wanted();
     const action: EntryAction = kind === "permission" ? { kind, entry, optionId: value ?? "" } : kind === "decision" ? { kind, entry, choice: value ?? "" } : { kind, entry };
@@ -474,14 +481,16 @@ function MessageRow(props: RowProps) {
   };
   return <View testID={`chat-entry:${entryKey(wanted())}`} class={`min-w-0 gap-2 rounded-lg border ${props.findActive ? "border-primary" : "border-border"} p-3 ${props.entry.kind === "user" ? "bg-secondary" : "bg-card"}`}>
     <View class="flex-row items-center justify-between gap-2">
-      <Text class="min-w-0 flex-1 text-xs font-medium text-muted-foreground">{messageLabel(props.entry)}</Text>
+      <Text class="min-w-0 flex-1 text-xs font-medium text-muted-foreground">{hostBrief() ? "线程任务说明" : messageLabel(props.entry)}</Text>
       <If when={statusLabel(props.entry)}><Badge text={statusLabel(props.entry)} /></If>
-      <Menu label={`消息操作 ${props.entry.id}`} icon="more" items={menuItems()} />
+      <If when={!hostBrief()}><Menu label={`消息操作 ${props.entry.id}`} icon="more" items={menuItems()} /></If>
     </View>
     <If when={object(props.entry.data.thread).title}><Text class="text-xs text-muted-foreground">工作 · {string(object(props.entry.data.thread).title)}</Text></If>
     <If when={object(props.entry.data.replyTo).id}><Button label={`引用：${string(object(props.entry.data.replyTo).text)}`} variant="ghost"
       onPress={() => props.onQuoteJump(string(object(props.entry.data.replyTo).id))} /></If>
-    <If when={props.entry.kind === "permission"} else={<If when={props.entry.kind === "notice" && props.entry.data.decision === true} else={
+    <If when={initialBrief()}><ThreadBrief entryId={props.entry.id} text={string(props.entry.data.text)} /></If>
+    <If when={hostBrief() && !initialBrief()}><View selectable><Text class="text-sm text-muted-foreground">{string(props.entry.data.text)}</Text></View></If>
+    <If when={!hostBrief()}><If when={props.entry.kind === "permission"} else={<If when={props.entry.kind === "notice" && props.entry.data.decision === true} else={
       <If when={props.entry.kind === "user"} else={<Markdown text={props.entry.text || string(props.entry.data.output)} />}><View selectable><Text class="text-sm text-foreground">{props.entry.text}</Text></View></If>
     }>
       <Card title={string(props.entry.data.question, props.entry.text)}>
@@ -504,7 +513,7 @@ function MessageRow(props: RowProps) {
           <If when={permissionOptions(props.entry).length === 0}><Text class="text-sm text-muted-foreground">Host 未提供可用批准选项，未代拟选项。</Text></If>
         </If>
       </Card>
-    </If>
+    </If></If>
     <Each of={entryFiles(props.entry)} key={file => fileKey(file)}>{file => <AttachmentRow client={props.client} conversation={props.conversation} target={props.target} pulse={props.pulse}
       preview={props.preview} onClosePreview={props.onClosePreview} onCopyImage={props.onCopyImage} entry={wanted()} file={file()} onPreview={props.onPreview} />}</Each>
     <If when={props.entry.kind === "agent" && props.entry.data.final === true && object(props.entry.data.artifact).id}>
@@ -563,6 +572,15 @@ function CreateThreadFromMessage(props: { client: FeatureClient; conversation: C
     </View>
     <Field label="线程任务指令" value={instruction()} onChange={instruction.set} multiline description="填写希望新工作线程继续完成的任务。" error={error()} testID="chat-new-thread-instruction" />
   </Dialog>;
+}
+
+function ThreadBrief(props: { entryId: string; text: string }) {
+  const expanded = signal(false);
+  return <View class="gap-2 rounded-md border border-border bg-muted p-3">
+    <Button label={expanded() ? "收起线程最初说明" : "展开线程最初说明"} variant="ghost"
+      testID={`thread-initial-brief:${props.entryId}`} onPress={() => expanded.update(value => !value)} />
+    <If when={expanded()}><View selectable><Text class="text-sm text-muted-foreground">{props.text}</Text></View></If>
+  </View>;
 }
 
 function OwnAnswer(props: PaneProps & { entry: EntryTarget }) {

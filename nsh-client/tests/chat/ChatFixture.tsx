@@ -37,7 +37,11 @@ function Fixture() {
   const move = (next: ChatTarget) => batch(() => {
     target.set({ ...next, epoch: target().epoch + 1 });
     const owner = next.threadId ?? next.botId;
-    messages.set(next.taskId ? [{ ...message(`message-${next.taskId}`, owner), text: `工作 ${next.taskId}` }] : next.botId === "bot-a" ? mainMessages : [message("message-b", "bot-b")]);
+    messages.set(next.taskId ? next.threadId === "thread-1" ? [
+      { ...message("thread-host-brief", owner), seq: 1, kind: "user", text: "", data: { from: "host", text: "线程启动时由 Host 提供的初始任务说明。" } },
+      { ...message("thread-host-update", owner), seq: 2, kind: "user", text: "", data: { from: "host", text: "后续 Host 补充说明以引用样式显示。" } },
+      { ...message(`message-${next.taskId}`, owner), seq: 3, text: `工作 ${next.taskId}` },
+    ] : [{ ...message(`message-${next.taskId}`, owner), text: `工作 ${next.taskId}` }] : next.botId === "bot-a" ? mainMessages : [message("message-b", "bot-b")]);
   });
   const client: FeatureClient = {
     online: () => online(), botId: () => target().botId, botConfig: (): JsonObject => {
