@@ -189,7 +189,7 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     changeModel(next);
   };
   const submit = async () => {
-    if (!string(draft().name).trim() || (group() && members().length < 2)) { notice.set("填写名称；群聊至少选择两个 Bot。"); return; }
+    if (!string(draft().name).trim() || (group() && members().length < 1)) { notice.set("填写名称；群聊至少选择一个 Bot。"); return; }
     if (capturedId && props.client.botConfig().id !== capturedId) { notice.set("当前 Bot 已变化，草稿保留，本次未保存。"); return; }
     const payload: JsonObject = {};
     for (const field of editableFields) if (draft()[field] !== undefined) payload[field] = draft()[field];

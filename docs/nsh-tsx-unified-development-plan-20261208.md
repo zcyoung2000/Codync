@@ -784,3 +784,8 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - 不再重跑 578 项 runner。对 2 个 Scroll 与 1 个 WorkflowCamera 失败，仅审原测试、NSH app manifest 执行方式、同一基线之前的逐 manifest JUnit 与官方源。`ConnectorConfig.test.tsx` 的 12/12、`ThreadModel.test.tsx` 的 12/12、`Camera.test.tsx` 的 7/7 在 `full-suite-527077e/` 都有此前通过证据；本次 578 runner 是从客户端根目录以根 app 配置直接 `nsh test`，没有用 `tools/validate-tests.py` 的“每测试目录向上寻找最近 `nsh.json`、非 headless suite 显式 `--target macos`”方式。该工具实现见 `nsh-client/tools/validate-tests.py`。两项 Scroll 错误是该根 runner 下滚动节点报告 `0 of 0` / `40 of 40`，不是 connector/model 断言；Camera 失败出现在切到 empty workflow 后只等待 `workflowId==='empty' && scale===1`，过早读取尚未完成 200ms fit timer 的 `{x:40,y:40}`，而官方 `WorkflowCanvas` 在 ready/viewport 合法后延迟 fit；正确逐 manifest 的既往 7/7 通过。结论：runner/视口时序不匹配，不改产品逻辑或放宽断言。
 - 同轮其他剩余失败分类保持：40 项明确要求真实平台 screenshot；4 项 WebKit local document 未加载；3 项 OS fixture readiness 等待（未启动 OS fixture）；这些作为环境门槛保留。没有因失败改参数、改 filter 或重跑同一 runner。其他 1 个 WorkflowCamera 精确为 fit-time assertion 的竞态，已在上段说明；scroll+camera 合计三项非业务逻辑证据已由之前逐 manifest run佐证。
 - 27-ID 三层状态矩阵已加在 `nsh-tsx-u0-inventory-20261210.md`；25 项标为部分源码+局部结构测试，SCREEN-01/ISLAND-01 标未实现/无结构测试；27 项均保留各自未闭合真实 Host/OS/视觉/发行门槛，严格率仍是 0/27。Notifications 的官方 Host `alert` 事件与 Native bridge projection 目前无冻结 contract；自动更新可信 feed/roots 不存在；实时 Call 也无等价 API，因此不新增猜测性 TSX 行为或外联。
+
+### 2026-12-10 纯 TSX 群聊创建门槛修复
+
+- `BotEditor` 群聊提交现在与官方 `NewGroupView` 对齐：选择一个 Bot 即可创建或保存群聊，空成员仍拒绝；此前错误的“两名成员”本地门槛已移除。
+- 改动只复用现有 `createBot`/`updateBot` 字段和 receipt contract，没有新增 native 字段、Host 推断或生产数据调用；`nsh check App.tsx` 通过。该改动有代码级依据，但没有为 `BotEditor` 新增独立 UI fixture，因此不把它计为真实 Host/UI 验收。

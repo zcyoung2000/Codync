@@ -68,6 +68,12 @@ test("real native canvas pans without editing graph and center zoom resets and c
   expect(proof(app).graph).toEqual(graph); expect(proof(app).moves).toBe(0);
   await app.press("label:空画布");
   await app.waitUntil(() => proof(app).workflowId === "empty" && proof(app).camera.scale === 1, { timeout: 30_000 });
+  await app.waitUntil(() => {
+    const current = proof(app);
+    return current.workflowId === "empty" && current.camera.scale === 1
+      && Math.abs(current.camera.x - current.viewport.width / 2) < 0.01
+      && Math.abs(current.camera.y - current.viewport.height / 2) < 0.01;
+  }, { timeout: 30_000 });
   near(proof(app).camera.x, proof(app).viewport.width / 2); near(proof(app).camera.y, proof(app).viewport.height / 2);
 }, 60_000);
 
