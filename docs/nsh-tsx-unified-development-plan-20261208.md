@@ -795,3 +795,10 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **实现**：按官方 `ComposerField.tsx` 的 Return 发送行为，将 NSH 多行 `Input` 配为 `submitBehavior="submit"`、`returnKeyType="send"` 并接入现有 `send()`；NSH契约明确 Shift/Option/Alt-Return仍换行且IME composition Return不提交。未改变发送状态机、草稿、队列或 native contract。
 - **结构测试与构建**：`nsh test tests/chat/ChatPage.test.tsx --target macos --junit .nsh/validation-tsx/chat-composer-submit-20261210/ChatPage.xml` 为10/10通过，覆盖 Return发送与 Shift-Return 的多行文本回执；`nsh check App.tsx`、`nsh build App.tsx --out .nsh/out-chat-composer-submit-20261210` 通过。日志/XML位于 `nsh-client/.nsh/validation-tsx/chat-composer-submit-20261210/`。
 - **层级/剩余门槛**：这只提供 CHAT-02 源码与定向结构测试证据；真实 Host发送/回执、物理键盘/IME、WindowServer可见UI、OS附件/clipboard未验，完整测试runner和package未重跑。没有将 headless/process screenshot 视作视觉验收；完整runner已知环境失败不重跑。U0 27-ID严格完成率仍0/27。Remote保持默认关闭、SSH unsupported，未跟踪 `docs/nsh-tsx-remote/` 未修改。
+
+### 2026-12-10 CHAT-02 群聊 @成员提及
+
+- **基线/官方对照**：起始 HEAD `fe47087494f99f3910e2e2b24894a624ca9baa51`。官方 `official-electron/apps/desktop/src/renderer/views/chat/mentions.ts` 与 `docs/features/groups-and-replies.md` 规定仅群聊成员参与建议，按 draft 尾部独立 `@partial` 匹配，选择写入完整名称；全名及其空格结束候选，`@all`/`@everyone` 不应被按建议抢先消费。
+- **实现/范围**：新增纯逻辑 `features/chat/mentions.ts`，`ChatPage` 只在当前目标仍是选中主聊天、当前 Bot 身份匹配且 `botConfig.kind === "group"` 时，从该群显式 `members` ID 与当前 Bot roster 交叉取名；输入时显示过滤候选，点选或候选活跃时第一次 Return 选中，下一次 Return 发送。对 `@all`/`@everyone` Return 保持发送；离开群聊、切换目标或 roster 不匹配则不显示/不接受陈旧候选。另将 Composer 提示文案改为与已实现 Return 行为一致。
+- **定向验证**：`tests/chat/mentions.test.ts` 2/2；`tests/chat/ChatPage.test.tsx` 11/11（含 group fixture 的成员过滤、Return 先选再发）；`nsh check App.tsx` 与 `nsh build App.tsx --out .nsh/out-group-mentions-20261210` 通过。JUnit/log 位于 `nsh-client/.nsh/validation-tsx/group-mentions-20261210/`。没有重跑完整 runner或 package。
+- **尚未移植/验收**：未实现官方 suggestion 菜单的 ↑/↓ 高亮、Tab 选择、Escape 暂时隐藏、头像/描述及语音/斜线命令共享列表；当前 Return 选择首个匹配项，需进一步对齐完整键盘交互。fixture 仅模拟显式 group config/成员 roster，不证明真实 Host 配置或群聊路由；无真实 Host、IME、物理键盘、WindowServer视觉/OS验收。CHAT-02 仍为部分实现，27-ID严格完成率不变；Remote默认关闭、SSH unsupported，`docs/nsh-tsx-remote/` 未修改。

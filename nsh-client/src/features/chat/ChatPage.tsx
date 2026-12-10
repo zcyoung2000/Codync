@@ -2,7 +2,7 @@ import { Clipboard, Image, keymap, List, Picker, Scroll, Text, View, cleanup, co
 import { Input } from "nsh/base";
 import * as fileSystem from "fs/promises";
 import type { FeatureClient } from "../contracts";
-import { object, string } from "../contracts";
+import { array, object, string } from "../contracts";
 import { Button } from "../../ui/Button";
 import { Badge, Card, Empty, Markdown } from "../../ui/Content";
 import { Dialog } from "../../ui/Dialog";
@@ -16,6 +16,7 @@ import { canCopy, copyText, decisionChoices, entryFiles, fileCurrent, fileKey, f
 import { copyChatText, copyVerifiedImage } from "./copy-image";
 import { readGrantedFiles } from "./uploads";
 import { createComposerAccessory } from "./accessory";
+import { mentionSuggestions, returnMentions, withMention } from "./mentions";
 import { FindBar } from "./FindBar";
 
 export interface ChatPageProps {
@@ -232,6 +233,17 @@ function Composer(props: PaneProps) {
   const session = () => { props.pulse(); return port.session; };
   const draft = () => session().draft(target);
   const state = () => session().sendState(target);
+  const mentions = () => {
+    const config = props.client.botConfig();
+    if (target.taskId || target.threadId || props.client.botId() !== target.botId || config.id !== target.botId || config.kind !== "group") return [];
+    const ids = new Set(array(config.members).map(value => string(value)).filter(Boolean));
+    return props.conversation.bots().filter(bot => ids.has(bot.id) && bot.id !== target.botId && bot.name.trim()).map(bot => ({ id: bot.id, name: bot.name }));
+  };
+  const suggestions = () => mentionSuggestions(draft().text, mentions());
+  const chooseMention = (member: { id: string; name: string }) => {
+    if (!sameTarget(port.target(), target) || !suggestions().some(candidate => candidate.id === member.id)) return;
+    run(props.client, () => session().editCurrent(port, target, { text: withMention(draft().text, member) }));
+  };
   const height = signal(40);
   const picking = signal(false);
   const readingFiles = signal(false);
@@ -266,6 +278,11 @@ function Composer(props: PaneProps) {
     finally { if (alive) readingFiles.set(false); }
   };
   const send = () => { void session().send(port, target, props.client.online()); };
+  const submit = () => {
+    const choices = suggestions();
+    if (choices.length && returnMentions(draft().text)) chooseMention(choices[0]!);
+    else send();
+  };
   const stop = () => { void session().stop(port, target, props.client.online()); };
   const accessoryContext = createComposerAccessory(port, target, {
     session,
@@ -308,9 +325,12 @@ function Composer(props: PaneProps) {
       <Icon name="attach" /><Text class="min-w-0 flex-1 text-xs text-foreground">{file().name} · {formatSize(file().size)}</Text>
       <Button label={`移除附件 ${file().name}`} variant="ghost" onPress={() => run(props.client, () => session().editCurrent(port, target, { files: draft().files.filter(item => item.id !== file().id) }))} />
     </View>}</Each>
+    <If when={suggestions().length}><View testID="chat-mention-suggestions" class="flex-row flex-wrap gap-2">
+      <Each of={suggestions()}>{member => <Button label={`@${member().name}`} variant="secondary" onPress={() => chooseMention(member())} />}</Each>
+    </View></If>
     <Input ref={input} testID="chat-input" accessibilityLabel={target.threadId ? "线程消息" : "聊天消息输入"} value={draft().text}
       onChange={({ value }) => run(props.client, () => session().editCurrent(port, target, { text: value }))} multiline readonly={port.activity().talk === false}
-      submitBehavior="submit" returnKeyType="send" onSubmit={() => send()} placeholder={target.threadId ? "回复此工作线程…" : "输入消息…"} autoCorrect={false}
+      submitBehavior="submit" returnKeyType="send" onSubmit={submit} placeholder={target.threadId ? "回复此工作线程…" : "输入消息…"} autoCorrect={false}
       onContentSizeChange={({ size }) => height.set(Math.max(40, Math.min(160, size.height)))} style={{ height: height() + 16 }}
       pasteMaxSize={MAX_FILE_BYTES} pasteBehavior="report" onPaste={event => {
         if (!sameTarget(port.target(), target) || port.activity().talk === false) return;
@@ -341,7 +361,7 @@ function Composer(props: PaneProps) {
     <If when={session().notice(target)}><Text testID="chat-send-notice" role="summary" class="text-xs text-muted-foreground">{session().notice(target)}</Text></If>
     <If when={session().stopState(target)?.notice}><Text role="summary" class="text-xs text-muted-foreground">{session().stopState(target)?.notice}</Text></If>
     <If when={port.activity().working}><Text class="text-xs text-muted-foreground">Bot 正在工作；消息的接收或排队状态由 Host 确认。</Text></If>
-    <Text class="text-xs text-muted-foreground">回车换行，使用发送按钮提交。发送中仍可编辑下一版草稿。</Text>
+    <Text class="text-xs text-muted-foreground">回车发送，Shift+回车换行。发送中仍可编辑下一版草稿。</Text>
   </View>;
 }
 

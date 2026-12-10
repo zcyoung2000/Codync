@@ -74,6 +74,19 @@ test("composer submits with Return and preserves Shift-Return line breaks", asyn
   expect(app.texts().join("\n")).toContain('"text":"第一行\\n第二行"');
 }, 30_000);
 
+test("group composer offers configured members and Return selects before sending", async () => {
+  const app = await open("./ChatFixture.tsx", { width: 800, height: 800 });
+  await app.press("label:Fixture 群聊");
+  await app.type("id:chat-input", "请看一下 @al");
+  expect(app.shows("label:@Alan Turing")).toBe(true);
+  await app.submit("id:chat-input");
+  expect(app.value("id:chat-input")).toBe("请看一下 @Alan Turing ");
+  expect(app.texts().join("\n")).not.toContain('"operation":"send"');
+  await app.submit("id:chat-input");
+  expect(app.texts().join("\n")).toContain('"operation":"send"');
+  expect(app.texts().join("\n")).toContain('"text":"请看一下 @Alan Turing "');
+}, 30_000);
+
 test("narrow TSX fixture preserves the long-content controls for later visual inspection", async () => {
   const app = await open("./ChatFixture.tsx", { width: 520, height: 900 });
   await app.type("id:chat-input", "第一行\n第二行\n第三行\n第四行\n第五行\n第六行");

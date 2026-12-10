@@ -2,7 +2,7 @@ import { batch, mount, signal, Text, View } from "nsh";
 import { Button } from "../../src/ui/Button";
 import { ChatPage } from "../../src/features/chat/ChatPage";
 import type { ChatEntry, ChatTarget, ComposerAccessoryContext, Conversation, DraftInsertion, ReactionResult } from "../../src/features/chat/contracts";
-import type { FeatureClient } from "../../src/features/contracts";
+import type { FeatureClient, JsonObject } from "../../src/features/contracts";
 import { ChatSession, entryTarget, laneKey } from "../../src/features/chat/session";
 import { entryFiles, threadContext, threadPrompt } from "../../src/features/chat/model";
 import { actionReceipt, decision, message, permission, sendReceipt, targetA, targetB, threadOne, threadTwo } from "./harness";
@@ -21,6 +21,7 @@ function Fixture() {
   const target = signal<ChatTarget>({ ...targetA });
   const messages = signal<ChatEntry[]>(mainMessages);
   const online = signal(true);
+  const groupMode = signal(false);
   const working = signal(false);
   const filesAllowed = signal(true);
   const hasOlder = signal(true);
@@ -35,14 +36,18 @@ function Fixture() {
     messages.set(next.taskId ? [{ ...message(`message-${next.taskId}`, owner), text: `工作 ${next.taskId}` }] : next.botId === "bot-a" ? mainMessages : [message("message-b", "bot-b")]);
   });
   const client: FeatureClient = {
-    online: () => online(), botId: () => target().botId, botConfig: () => ({}),
+    online: () => online(), botId: () => target().botId, botConfig: (): JsonObject => {
+      const id = target().botId;
+      if (groupMode()) return { id, kind: "group", members: ["bot-a", "bot-b"] };
+      return { id, kind: "agent" };
+    },
     read: async () => { throw new Error("fixture 不调用真实读取 API"); },
     mutate: async () => { throw new Error("fixture 不调用真实变更 API"); },
     notify: value => notice.set(value),
   };
   const conversation: Conversation = {
-    session, target: () => target(), bots: () => ["bot-a", "bot-b"].map(id => ({ id, name: "同名 Bot", online: online() })),
-    bot: () => ({ id: target().botId, name: target().botId === "bot-a" ? "中文聊天 Bot" : "另一 Bot", online: online() }),
+    session, target: () => target(), bots: () => [{ id: "bot-a", name: "Ada Lovelace", online: online() }, { id: "bot-b", name: "Alan Turing", online: online() }],
+    bot: () => ({ id: target().botId, name: target().botId === "bot-a" ? "Ada Lovelace" : "Alan Turing", online: online() }),
     messages: () => messages(),
     threads: () => [threadOne, threadTwo].map(row => ({ botId: row.botId, taskId: row.taskId!, threadId: row.threadId!, title: row.taskId === "task-1" ? "可回复任务" : "只读任务", status: "working" })),
     history: () => ({ loading: false, loadingOlder: false, hasOlder: !target().threadId && hasOlder(), error: "",
@@ -88,6 +93,7 @@ function Fixture() {
     <Text class="text-xs text-muted-foreground">隔离 TSX fixture · 无 Host、系统 picker 或剪贴板调用</Text>
     <View class="flex-row flex-wrap gap-1 p-2">
       <Button label="Fixture Bot A" onPress={() => move(targetA)} />
+      <Button label="Fixture 群聊" onPress={() => { groupMode.set(true); move(targetA); }} />
       <Button label="Fixture Bot B" onPress={() => move(targetB)} />
       <Button label="Fixture 线程一" onPress={() => move(threadOne)} />
       <Button label="Fixture 只读线程" onPress={() => move(threadTwo)} />
