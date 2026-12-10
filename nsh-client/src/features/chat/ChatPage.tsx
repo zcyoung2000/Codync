@@ -17,6 +17,7 @@ import { copyChatText, copyVerifiedImage } from "./copy-image";
 import { readGrantedFiles } from "./uploads";
 import { createComposerAccessory } from "./accessory";
 import { mentionMenuAction, mentionSuggestions, returnMentions, withMention } from "./mentions";
+import { slashCommandReturnPicks, slashSuggestions, withSlashCommand } from "./slash-commands";
 import { BOT_AVATAR_COLORS } from "../bots/avatar";
 import { FindBar } from "./FindBar";
 
@@ -288,9 +289,20 @@ function Composer(props: PaneProps) {
     return props.conversation.bots().filter(bot => ids.has(bot.id) && bot.id !== target.botId && bot.name.trim());
   };
   const suggestions = () => dismissedDraft() === draft().text ? [] : mentionSuggestions(draft().text, mentions());
+  const commands = () => {
+    if (!props.client.online() || props.client.botId() !== target.botId
+      || dismissedDraft() === draft().text || !caretAtEnd()) return [];
+    const config = props.client.botConfig();
+    return config.id === target.botId ? slashSuggestions(config, draft().text) : [];
+  };
   const mentionIndex = () => {
     const text = draft().text;
     const count = suggestions().length;
+    return count && highlight().draft === text ? Math.min(highlight().index, count - 1) : 0;
+  };
+  const commandIndex = () => {
+    const text = draft().text;
+    const count = commands().length;
     return count && highlight().draft === text ? Math.min(highlight().index, count - 1) : 0;
   };
   const caretAtEnd = () => selection().start === draft().text.length && selection().end === draft().text.length;
@@ -303,14 +315,45 @@ function Composer(props: PaneProps) {
     }
     return keys;
   };
+  const composerCaptureKeys = () => {
+    const keys = new Set(mentionCaptureKeys());
+    const items = commands();
+    if (inputFocused() && !composing() && items.length && caretAtEnd()) {
+      keys.add("arrowup");
+      keys.add("arrowdown");
+      if (slashCommandReturnPicks(items[commandIndex()]!, draft().text)) keys.add("enter");
+    }
+    return [...keys];
+  };
   const chooseMention = (member: { id: string; name: string }) => {
     if (!sameTarget(port.target(), target) || !suggestions().some(candidate => candidate.id === member.id)) return;
     run(props.client, () => session().editCurrent(port, target, { text: withMention(draft().text, member) }));
     input?.focus();
   };
+  const chooseCommand = (command: { name: string }) => {
+    const config = props.client.botConfig();
+    const current = slashSuggestions(config, draft().text);
+    const value = current.find(item => item.name === command.name);
+    if (!sameTarget(port.target(), target) || !props.client.online() || props.client.botId() !== target.botId
+      || !caretAtEnd() || dismissedDraft() === draft().text || config.id !== target.botId || !value) return;
+    const text = withSlashCommand(draft().text, value);
+    if (text !== null) run(props.client, () => session().editCurrent(port, target, { text }));
+    input?.focus();
+  };
   const onMentionKeyDown = (event: { key: string; modifiers: { shift: boolean; alt: boolean; control: boolean; platform: boolean } }) => {
-    const items = suggestions();
     const text = draft().text;
+    const commandItems = commands();
+    if (commandItems.length) {
+      const action = mentionMenuAction(event.key, event.modifiers, { focused: inputFocused(), composing: composing(), caretAtEnd: caretAtEnd(), visible: true,
+        returnPicks: slashCommandReturnPicks(commandItems[commandIndex()]!, text) });
+      if (action === "up" || action === "down") {
+        const index = commandIndex();
+        highlight.set({ draft: text, index: (index + (action === "down" ? 1 : commandItems.length - 1)) % commandItems.length });
+      } else if (action === "pick") chooseCommand(commandItems[commandIndex()]!);
+      else if (action === "dismiss") dismissedDraft.set(text);
+      if (action) return;
+    }
+    const items = suggestions();
     const action = mentionMenuAction(event.key, event.modifiers, { focused: inputFocused(), composing: composing(), caretAtEnd: caretAtEnd(), visible: items.length > 0, returnPicks: returnMentions(text) });
     if (action === "up" || action === "down") {
       const index = mentionIndex();
@@ -322,12 +365,14 @@ function Composer(props: PaneProps) {
   const avatarRadius = (member: { avatarShape?: string }) => member.avatarShape === "tablet" ? 7
     : member.avatarShape === "squircle" ? 8 : member.avatarShape === "wedge" ? 5 : member.avatarShape === "hex" ? 4 : 12;
   effect(() => {
-    const active = inputFocused() && !composing() && suggestions().length > 0;
+    const active = inputFocused() && !composing() && (suggestions().length > 0 || commands().length > 0);
     if (!active) return;
     const unbindEscape = keymap.bind("escape", () => {
-      if (inputFocused() && !composing() && suggestions().length) dismissedDraft.set(draft().text);
+      if (inputFocused() && !composing() && (suggestions().length || commands().length)) dismissedDraft.set(draft().text);
     }, { when: "always", overFocused: true });
     const unbindTab = caretAtEnd() ? keymap.bind("tab", () => {
+      const commandItems = commands();
+      if (inputFocused() && !composing() && caretAtEnd() && commandItems.length) { chooseCommand(commandItems[commandIndex()]!); return; }
       const items = suggestions();
       if (inputFocused() && !composing() && caretAtEnd() && items.length) chooseMention(items[mentionIndex()]!);
     }, { when: "always", overFocused: true }) : undefined;
@@ -368,6 +413,11 @@ function Composer(props: PaneProps) {
   };
   const send = () => { void session().send(port, target, props.client.online()); };
   const submit = () => {
+    const commandItems = commands();
+    const command = commandItems[commandIndex()];
+    if (command && mentionMenuAction("Enter", { shift: false, alt: false, control: false, platform: false }, {
+      focused: inputFocused(), composing: composing(), caretAtEnd: caretAtEnd(), visible: true, returnPicks: slashCommandReturnPicks(command, draft().text),
+    }) === "pick") { chooseCommand(command); return; }
     const choices = suggestions();
     const action = mentionMenuAction("Enter", { shift: false, alt: false, control: false, platform: false }, {
       focused: inputFocused(), composing: composing(), caretAtEnd: caretAtEnd(), visible: choices.length > 0, returnPicks: returnMentions(draft().text),
@@ -417,6 +467,14 @@ function Composer(props: PaneProps) {
       <Icon name="attach" /><Text class="min-w-0 flex-1 text-xs text-foreground">{file().name} · {formatSize(file().size)}</Text>
       <Button label={`移除附件 ${file().name}`} variant="ghost" onPress={() => run(props.client, () => session().editCurrent(port, target, { files: draft().files.filter(item => item.id !== file().id) }))} />
     </View>}</Each>
+    <If when={commands().length}><View testID="chat-slash-suggestions" class="flex-row flex-wrap gap-2">
+      <Each of={commands()}>{(command, index) => <Button testID={`chat-slash-option-${index()}`} label={`/${command().name}`} selected={commandIndex() === index()} variant="secondary"
+        onMouseEnter={() => highlight.set({ draft: draft().text, index: index() })} onPress={() => chooseCommand(command())}>
+        <View class="min-w-0 flex-1 items-start"><Text class="text-sm text-foreground">/{command().name}</Text>
+          <If when={command().description || command().hint}><Text class="text-xs text-muted-foreground">{command().description || command().hint || ""}</Text></If>
+        </View>
+      </Button>}</Each>
+    </View></If>
     <If when={suggestions().length}><View testID="chat-mention-suggestions" class="flex-row flex-wrap gap-2">
       <Each of={suggestions()}>{(member, index) => <Button testID={`chat-mention-option-${index()}`} label={`@${member().name}`} selected={mentionIndex() === index()} variant="secondary"
         onMouseEnter={() => highlight.set({ draft: draft().text, index: index() })} onPress={() => chooseMention(member())}>
@@ -429,7 +487,7 @@ function Composer(props: PaneProps) {
       </Button>}</Each>
     </View></If>
     <Input ref={input} testID="chat-input" accessibilityLabel={target.threadId ? "线程消息" : "聊天消息输入"} value={draft().text}
-      captureKeys={mentionCaptureKeys()} onFocus={() => inputFocused.set(true)} onBlur={() => inputFocused.set(false)}
+      captureKeys={composerCaptureKeys()} onFocus={() => inputFocused.set(true)} onBlur={() => inputFocused.set(false)}
       onCompositionChange={event => composing.set(event.composing)} onSelectionChange={event => selection.set({ start: event.start, end: event.end })}
       onKeyDown={onMentionKeyDown}
       onChange={({ value }) => { if (dismissedDraft() !== null && dismissedDraft() !== value) dismissedDraft.set(null); run(props.client, () => session().editCurrent(port, target, { text: value })); }} multiline readonly={port.activity().talk === false}

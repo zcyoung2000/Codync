@@ -2,7 +2,7 @@ import { batch, mount, signal, Text, View } from "nsh";
 import { Button } from "../../src/ui/Button";
 import { ChatPage } from "../../src/features/chat/ChatPage";
 import type { ChatEntry, ChatTarget, ComposerAccessoryContext, Conversation, DraftInsertion, ReactionResult } from "../../src/features/chat/contracts";
-import type { FeatureClient, JsonObject } from "../../src/features/contracts";
+import type { FeatureClient, Json, JsonObject } from "../../src/features/contracts";
 import { ChatSession, entryTarget, laneKey } from "../../src/features/chat/session";
 import { entryFiles, threadContext, threadPrompt } from "../../src/features/chat/model";
 import { actionReceipt, decision, message, permission, sendReceipt, targetA, targetB, threadOne, threadTwo } from "./harness";
@@ -26,6 +26,7 @@ function Fixture() {
   const online = signal(true);
   const groupMode = signal(false);
   const groupOwner = signal("bot-a");
+  const agentCommands = signal<Json | undefined>(undefined);
   const working = signal(false);
   const filesAllowed = signal(true);
   const hasOlder = signal(true);
@@ -49,8 +50,12 @@ function Fixture() {
   });
   const client: FeatureClient = {
     online: () => online(), botId: () => target().botId, botConfig: (): JsonObject => {
-      if (groupMode()) return { id: groupOwner(), kind: "group", members: ["bot-a", "bot-b"] };
-      return { id: target().botId, kind: "agent" };
+      const config: JsonObject = groupMode()
+        ? { id: groupOwner(), kind: "group", members: ["bot-a", "bot-b"] }
+        : { id: target().botId, kind: "agent" };
+      const commands = agentCommands();
+      if (commands !== undefined) config.agentCommands = commands;
+      return config;
     },
     read: async () => { throw new Error("fixture 不调用真实读取 API"); },
     mutate: async () => { throw new Error("fixture 不调用真实变更 API"); },
@@ -118,6 +123,8 @@ function Fixture() {
     <View class="flex-row flex-wrap gap-1 p-2">
       <Button label="Fixture Bot A" onPress={() => move(targetA)} />
       <Button label="Fixture 群聊" onPress={() => { groupOwner.set("bot-a"); groupMode.set(true); move(targetA); }} />
+      <Button label="Fixture Agent commands" onPress={() => agentCommands.set([{ name: "review", description: "Review these changes", hint: "Inspect first", privateValue: "must not display" }, { name: "refactor", description: "Refactor code" }])} />
+      <Button label="Fixture invalid Agent commands" onPress={() => agentCommands.set([{ name: "review", description: "Valid prefix" }, { name: "broken", description: 5 }])} />
       <Button label="Fixture Bot B" onPress={() => move(targetB)} />
       <Button label="Fixture 线程一" onPress={() => move(threadOne)} />
       <Button label="Fixture 只读线程" onPress={() => move(threadTwo)} />
