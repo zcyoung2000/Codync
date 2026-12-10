@@ -125,6 +125,8 @@ function Fixture() {
     <Text class="text-xs text-muted-foreground">隔离 TSX fixture · 无 Host、系统 picker 或剪贴板调用</Text>
     <View class="flex-row flex-wrap gap-1 p-2">
       <Button label="Fixture Bot A" onPress={() => move(targetA)} />
+      <Button label="Fixture Handoff" onPress={() => messages.update(rows => [...rows, { ...message("handoff-notice"), seq: Math.max(0, ...rows.map(row => row.seq)) + 1, kind: "notice", text: "", data: { handoff: { status: "sent", text: "Carry the investigation notes and open questions." } } }])} />
+      <Button label="Fixture Agent switch" onPress={() => messages.update(rows => [...rows, { ...message("switch-notice"), seq: Math.max(0, ...rows.map(row => row.seq)) + 1, kind: "notice", text: "Agent fallback", data: { agentSwitch: { from: "claude", to: "codex", back: false, reason: "error", resetsAt: null, carried: "Continue from the verified state.", manual: true, state: "handedOff", fromName: "Claude Work", toName: "Codex" } } }])} />
       <Button label="Fixture 群聊" onPress={() => { groupOwner.set("bot-a"); groupMode.set(true); move(targetA); }} />
       <Button label="Fixture Agent commands" onPress={() => agentCommands.set([{ name: "review", description: "Review these changes", hint: "Inspect first", privateValue: "must not display" }, { name: "refactor", description: "Refactor code" }])} />
       <Button label="Fixture invalid Agent commands" onPress={() => agentCommands.set([{ name: "review", description: "Valid prefix" }, { name: "broken", description: 5 }])} />

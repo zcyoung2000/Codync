@@ -871,3 +871,10 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **实现**：Chat目标内以 `createRead` 做带生命周期/迟到响应保护的本地 Skills读取；候选需同时命中当前 Bot `config.skills` 与已安装条目，支持按 ID 或名称筛选，但始终插入精确 ID。非法/缺失元数据 fail closed；群聊成员Skills不猜。
 - **验证**：slash纯逻辑 5/5、AgentCommands交互 5/5、mentions纯逻辑 3/3；`nsh check App.tsx` 与 `nsh build App.tsx --out .nsh/out/chat-skills-slash` 通过（947.6 KB JS、3.7 MB bytecode）。构建留存已知 rustdoc警告；fixture Skills read 不是真实 Host，未做实时窗口、IME、视觉或 package验收。
 - **剩余**：只完成已安装 Bot Skill候选子项；官方群聊多成员聚合、Fast mode/side built-ins未接，需基于各自完整数据/行为合同另做。CHAT-02及CHAT-03总体仍部分实现，27-ID严格率维持 `0/27`。
+
+### U3zzz — CHAT-03 Handoff / AgentSwitch notice 呈现
+
+- **合同审查**：官方字段来自 `shared/models.ts::HandoffCard/AgentSwitch`，呈现参考 `renderer/views/chat/HandoffNotice.tsx`。现有 chat entry `data` 提供这些字段；无需新增 API 才能静态展示，但编辑 handoff、Keep、继续链等 action 不属于只读数据合同。
+- **实现**：`features/chat/handoff.ts` 对已知 handoff status、Agent身份及可选 carried 文本做严格投影；`ChatPage` 显示 status/身份，并要求显式展开/收起携带文本。未知状态或缺身份字段不进入专用卡片，走普通 notice。没有将 Skill slash 插入文本说成命令执行，也没有添加任何 transfer/continue action。
+- **验证**：`nsh test tests/chat/handoff.test.ts --target macos` 2/2；`nsh test tests/chat/HandoffNotice.test.tsx --target macos` 1/1；`nsh check App.tsx`、`nsh build App.tsx --out .nsh/out/chat-handoff-notices`通过（951.4 KB JS、3.7 MB bytecode）。`ThreadBrief.test.tsx` 同轮先前通过1/1。隔离fixture并非真实Host/可见窗口验收。
+- **未闭合**：draft handoff 编辑/keep、Continue chain 的准确动作合同与结果生命周期、真实Host事件及视觉/a11y仍未完成；CHAT-03和27-ID严格率不变。Remote默认关闭、SSH unsupported，`docs/nsh-tsx-remote/`不触碰。

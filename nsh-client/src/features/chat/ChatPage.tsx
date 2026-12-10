@@ -21,6 +21,7 @@ import { installedSkills, slashCommandReturnPicks, slashSuggestions, withSlashCo
 import { BOT_AVATAR_COLORS } from "../bots/avatar";
 import { FindBar } from "./FindBar";
 import { createRead } from "../requests";
+import { transferNotice } from "./handoff";
 
 export interface ChatPageProps {
   client: FeatureClient;
@@ -538,6 +539,7 @@ function MessageRow(props: RowProps) {
   const actionState = () => session().actionState(entryKey(wanted()));
   const hostBrief = () => !!props.target.threadId && props.entry.botId === props.target.threadId
     && props.entry.kind === "user" && props.entry.data.from === "host";
+  const transfer = () => props.entry.kind === "notice" ? transferNotice(props.entry.data) : null;
   const initialBrief = () => hostBrief() && props.entry.id === props.toldEntryId();
   const doAction = (kind: EntryAction["kind"], value?: string) => {
     const entry = wanted();
@@ -580,7 +582,9 @@ function MessageRow(props: RowProps) {
     <If when={initialBrief()}><ThreadBrief entryId={props.entry.id} text={string(props.entry.data.text)} /></If>
     <If when={hostBrief() && !initialBrief()}><View selectable><Text class="text-sm text-muted-foreground">{string(props.entry.data.text)}</Text></View></If>
     <If when={!hostBrief()}><If when={props.entry.kind === "permission"} else={<If when={props.entry.kind === "notice" && props.entry.data.decision === true} else={
-      <If when={props.entry.kind === "user"} else={<Markdown text={props.entry.text || string(props.entry.data.output)} />}><View selectable><Text class="text-sm text-foreground">{props.entry.text}</Text></View></If>
+      <If when={props.entry.kind === "user"} else={<If when={transfer()} else={<Markdown text={props.entry.text || string(props.entry.data.output)} />}>
+        {notice => <TransferNoticeView entryId={props.entry.id} notice={notice()} />}
+      </If>}><View selectable><Text class="text-sm text-foreground">{props.entry.text}</Text></View></If>
     }>
       <Card title={string(props.entry.data.question, props.entry.text)}>
         <If when={props.entry.data.status === "pending"} else={<Text class="text-sm text-muted-foreground">{string(props.entry.data.selected, statusLabel(props.entry) || "此选择已结束。")}</Text>}>
@@ -669,6 +673,22 @@ function ThreadBrief(props: { entryId: string; text: string }) {
     <Button label={expanded() ? "收起线程最初说明" : "展开线程最初说明"} variant="ghost"
       testID={`thread-initial-brief:${props.entryId}`} onPress={() => expanded.update(value => !value)} />
     <If when={expanded()}><View selectable><Text class="text-sm text-muted-foreground">{props.text}</Text></View></If>
+  </View>;
+}
+
+function TransferNoticeView(props: { entryId: string; notice: NonNullable<ReturnType<typeof transferNotice>> }) {
+  const expanded = signal(false);
+  const title = () => props.notice.kind === "handoff"
+    ? props.notice.status === "draft" ? "上下文转交草稿" : props.notice.status === "sent" ? "上下文已转交" : "已保留当前会话"
+    : props.notice.title;
+  const switchNames = () => props.notice.kind === "agentSwitch" ? `${props.notice.from} → ${props.notice.to}` : "";
+  const detail = () => props.notice.kind === "handoff" ? props.notice.text : props.notice.carried;
+  return <View class="gap-2 rounded-md border border-border bg-muted p-3" testID={`chat-transfer:${props.entryId}`}>
+    <Text class="text-sm font-medium text-foreground">{title()}</Text>
+    <If when={props.notice.kind === "agentSwitch"}><Text class="text-xs text-muted-foreground">{switchNames()}</Text></If>
+    <If when={detail()}><Button label={expanded() ? `收起${title()}` : `展开${title()}`} variant="ghost"
+      testID={`chat-transfer-toggle:${props.entryId}`} onPress={() => expanded.update(value => !value)} /></If>
+    <If when={expanded() && detail()}><View selectable><Text class="text-sm text-muted-foreground">{detail()}</Text></View></If>
   </View>;
 }
 
