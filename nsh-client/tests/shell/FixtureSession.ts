@@ -10,6 +10,7 @@ export class FixtureSession implements NativeSession {
   private results: JsonObject = {};
   private generation = "1";
   private selectedBot = "fixture-bot-a";
+  private selectedThread: JsonObject | null = null;
   private pendingRead?: { resolve: (value: JsonObject) => void; method: string; body: JsonObject };
   hold = false;
   private bots: JsonObject[] = [
@@ -19,7 +20,7 @@ export class FixtureSession implements NativeSession {
 
   poll(): JsonObject {
     return { contract: 1, sessionId: "isolated-shell-fixture", closed: this.closed, connected: true, generation: this.generation, selecting: false, commands: { ...this.results }, snapshot: {
-      online: !this.closed, hostStatus: "隔离 UI fixture · 无网络", hostVersion: "fixture", revision: 1, selectedBot: this.selectedBot, selectedThread: null, historyGeneration: this.generation,
+      online: !this.closed, hostStatus: "隔离 UI fixture · 无网络", hostVersion: "fixture", revision: 1, selectedBot: this.selectedBot, selectedThread: this.selectedThread, historyGeneration: this.generation,
       bots: this.bots, messages: [], threadMessages: [], history: { loading: false, exhausted: true, error: "" }, sendReceipts: [], apiReceipts: [], reactions: [],
     } };
   }
@@ -28,7 +29,8 @@ export class FixtureSession implements NativeSession {
     this.commands.push({ name, payload });
     if (this.closed) return { ok: false, error: { message: "fixture closed" } };
     if (name === "ackCommand") { delete this.results[string(payload.id)]; return { ok: true, requestId: payload.id ?? null }; }
-    if (name === "select") { this.selectedBot = string(payload.botId); this.generation = String(Number(this.generation) + 1); }
+    if (name === "select") { this.selectedBot = string(payload.botId); this.selectedThread = null; this.generation = String(Number(this.generation) + 1); }
+    if (name === "loadThread") this.selectedThread = { botId: payload.botId, taskId: payload.taskId, threadId: payload.threadId };
     const id = String(++this.sequence);
     this.results[id] = { ok: true, pending: false, kind: "fixtureCommand", command: name, generation: this.generation, context: payload.generation === undefined ? null : readContext(object(this.poll().snapshot), true) };
     return { ok: true, requestId: id };
