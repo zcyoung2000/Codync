@@ -288,6 +288,44 @@ mod work_projection_tests {
     use super::*;
 
     #[test]
+    fn agent_command_projection_keeps_only_documented_fields_and_order() {
+        let config = public_config(&json!({
+            "agentCommands": [
+                {"name":"review","description":"Inspect changes","hint":"Check tests","private":"drop"},
+                {"name":"refactor","description":"Improve structure"}
+            ]
+        }));
+
+        assert_eq!(config["agentCommands"], json!([
+            {"name":"review","description":"Inspect changes","hint":"Check tests"},
+            {"name":"refactor","description":"Improve structure"}
+        ]));
+    }
+
+    #[test]
+    fn agent_command_projection_defaults_legacy_and_group_bots_to_empty() {
+        assert_eq!(public_config(&json!({}))["agentCommands"], json!([]));
+        assert_eq!(public_config(&json!({
+            "kind":"group",
+            "agentCommands":[{"name":"member-command","description":"Not group-owned"}]
+        }))["agentCommands"], json!([]));
+    }
+
+    #[test]
+    fn malformed_agent_command_list_is_omitted_as_a_whole() {
+        let config = public_config(&json!({
+            "agentCommands": [
+                {"name":"valid","description":"Must not leak as a prefix"},
+                {"name":"invalid","description":5}
+            ]
+        }));
+
+        assert!(config.get("agentCommands").is_none());
+        assert_eq!(agent_commands(&json!({"agentCommands":null})), None);
+        assert_eq!(agent_commands(&json!({"agentCommands":[{"name":"x","description":"x","hint":false}]})), None);
+    }
+
+    #[test]
     fn work_projection_preserves_official_location_and_activity_fields() {
         let config = public_config(&json!({
             "work": [{
