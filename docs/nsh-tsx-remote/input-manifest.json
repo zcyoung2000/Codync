@@ -1,0 +1,400 @@
+{
+  "capturedAt": "2026-12-07T08:36:29.823Z",
+  "taskId": "e7595e06-f6fe-46a4-94c6-d183b26f0e22",
+  "taskHead": "e8d854a557babc74d00760ddf9f336c1b9678c96",
+  "taskBranch": "codync/nsh-tsx-2",
+  "integrationHead": "e8d854a557babc74d00760ddf9f336c1b9678c96",
+  "officialCodyncHead": "4e24cd9faf3fdf8fffb6799e88dbc61d128b535b",
+  "officialNshCommit": "9a8afffa70042b74600217e0862ae7e364635e61",
+  "note": "Working-file hashes are authoritative; integration TSX is not in Git HEAD. Snapshots are minimal public source only.",
+  "files": [
+    {
+      "origin": "integration",
+      "source": "integration:nsh-client/src/features/contracts.ts",
+      "path": "nsh-client/src/features/contracts.ts",
+      "sha256": "51c398dbb14dc4255cecaa2427c5a90d29f7e76fa5e220c3572b55e529ccf9f0",
+      "bytes": 1101,
+      "snapshot": "inputs/nsh-client/src/features/contracts.ts"
+    },
+    {
+      "origin": "integration",
+      "source": "integration:nsh-client/tsconfig.json",
+      "path": "nsh-client/tsconfig.json",
+      "sha256": "fef5aeb64a6cbf33965e3b2427d7be8547b95229c13218378ba4f8d0e79df3f2",
+      "bytes": 132,
+      "snapshot": "inputs/nsh-client/tsconfig.json"
+    },
+    {
+      "origin": "integration",
+      "source": "integration:nsh-client/src/ui/Button.tsx",
+      "path": "nsh-client/src/ui/Button.tsx",
+      "sha256": "cacfac561b2827fff6f51a3b9f32c79157cdc0acd26976aa6b640f818bdcbe53",
+      "bytes": 1430,
+      "snapshot": "inputs/nsh-client/src/ui/Button.tsx"
+    },
+    {
+      "origin": "integration",
+      "source": "integration:nsh-client/src/ui/Content.tsx",
+      "path": "nsh-client/src/ui/Content.tsx",
+      "sha256": "0a403126355b8273e8be668010d451569c2b17df39a29b0d1d43ebc8edf80adb",
+      "bytes": 1377,
+      "snapshot": "inputs/nsh-client/src/ui/Content.tsx"
+    },
+    {
+      "origin": "integration",
+      "source": "integration:nsh-client/src/ui/Dialog.tsx",
+      "path": "nsh-client/src/ui/Dialog.tsx",
+      "sha256": "3be92e8ac13a0528ffe84f145cf860e700af21c537ec9a957f010744c28ef5b2",
+      "bytes": 780,
+      "snapshot": "inputs/nsh-client/src/ui/Dialog.tsx"
+    },
+    {
+      "origin": "integration",
+      "source": "integration:nsh-client/src/ui/Field.tsx",
+      "path": "nsh-client/src/ui/Field.tsx",
+      "sha256": "d8bfc79117bc9c9e8cd77860a282e9bfb9aa685166321021808c7b7820a480d8",
+      "bytes": 1358,
+      "snapshot": "inputs/nsh-client/src/ui/Field.tsx"
+    },
+    {
+      "origin": "integration",
+      "source": "integration:nsh-client/src/ui/Select.tsx",
+      "path": "nsh-client/src/ui/Select.tsx",
+      "sha256": "cc8f47967578deaa67bbec55a6e709d453636f7ec5298e6fe8a0aaac35c257e9",
+      "bytes": 1281,
+      "snapshot": "inputs/nsh-client/src/ui/Select.tsx"
+    },
+    {
+      "origin": "integration",
+      "source": "integration:nsh-client/src/ui/Switch.tsx",
+      "path": "nsh-client/src/ui/Switch.tsx",
+      "sha256": "86c0ed8b835b381d844a1974fcf0fa15175f1e9d2db4b9f7701f00a0c9a293ac",
+      "bytes": 852,
+      "snapshot": "inputs/nsh-client/src/ui/Switch.tsx"
+    },
+    {
+      "origin": "integration",
+      "source": "integration:nsh-client/src/ui/Tabs.tsx",
+      "path": "nsh-client/src/ui/Tabs.tsx",
+      "sha256": "b5d8c1181feab252dbc135093648700daab0ed36444a15666b0b7f625971b5ac",
+      "bytes": 807,
+      "snapshot": "inputs/nsh-client/src/ui/Tabs.tsx"
+    },
+    {
+      "origin": "integration",
+      "source": "integration:nsh-client/src/ui/Icon.tsx",
+      "path": "nsh-client/src/ui/Icon.tsx",
+      "sha256": "be17ced541cc01625fc8ba00bbe93c5b24da763a1db651bca3263233ea67da34",
+      "bytes": 2857,
+      "snapshot": "inputs/nsh-client/src/ui/Icon.tsx"
+    },
+    {
+      "origin": "integration",
+      "source": "integration:docs/nsh-tsx-architecture.md",
+      "path": "docs/nsh-tsx-architecture.md",
+      "sha256": "fcc302744be0faaedcb08ff65ebdc9eb1c5cdc4e311e23ad83644280046a31dd",
+      "bytes": 4337
+    },
+    {
+      "origin": "integration",
+      "source": "integration:docs/nsh-tsx-feature-contract.md",
+      "path": "docs/nsh-tsx-feature-contract.md",
+      "sha256": "31202f156cb14a808e881a7037722b8d07c02b4a9e3278cb79f5cfcbd4d24fac",
+      "bytes": 2959
+    },
+    {
+      "origin": "integration",
+      "source": "integration:nsh-client/src/app/store.ts",
+      "path": "nsh-client/src/app/store.ts",
+      "sha256": "6ca5fddcde21ac6dadaca8c2903954e58fadeffd69eca4b61376af4e0fd223bd",
+      "bytes": 6506
+    },
+    {
+      "origin": "integration",
+      "source": "integration:nsh-client/src/features/settings/ComputersPage.tsx",
+      "path": "nsh-client/src/features/settings/ComputersPage.tsx",
+      "sha256": "6bbadda2029c6f9e7e6253fb96410b3a8a00e90c7cbc2935887998927ad13b0c",
+      "bytes": 1701
+    },
+    {
+      "origin": "integration",
+      "source": "integration:nsh-client/src/features/settings/NetworkPage.tsx",
+      "path": "nsh-client/src/features/settings/NetworkPage.tsx",
+      "sha256": "f50dcbaac0cef712420c2aae7ec13d8e389a2a402eb432188ed8fccbb12ece97",
+      "bytes": 5807
+    },
+    {
+      "origin": "official-nsh-v0.8.0",
+      "source": "official-nsh-v0.8.0:skills/nsh/references/mixed.md",
+      "path": "skills/nsh/references/mixed.md",
+      "sha256": "94d5d8829e7ced9b9ae704b1124156209c5eab613ce0d3b465a082bf631cd4e7",
+      "bytes": 26351
+    },
+    {
+      "origin": "official-nsh-v0.8.0",
+      "source": "official-nsh-v0.8.0:website/docs/reactivity.md",
+      "path": "website/docs/reactivity.md",
+      "sha256": "4b06d3d71ff9366bea7ab5cf80229c3d79d5bbde74fe7557356f689f4f44a343",
+      "bytes": 21351
+    },
+    {
+      "origin": "official-nsh-v0.8.0",
+      "source": "official-nsh-v0.8.0:website/docs/forms-and-keyboard.md",
+      "path": "website/docs/forms-and-keyboard.md",
+      "sha256": "8ad752daf9b96e599889d46a196cfd8d1bcdd513b4f899c0f0b34c18f603c77c",
+      "bytes": 42300
+    },
+    {
+      "origin": "official-nsh-v0.8.0",
+      "source": "official-nsh-v0.8.0:website/docs/testing-and-trace.md",
+      "path": "website/docs/testing-and-trace.md",
+      "sha256": "205c1aef386fc6796ae3580e8e8eb8ba16a91f09b64c64ac214fea54e8f866aa",
+      "bytes": 79756
+    },
+    {
+      "origin": "official-nsh-v0.8.0",
+      "source": "official-nsh-v0.8.0:website/modules/nsh.md",
+      "path": "website/modules/nsh.md",
+      "sha256": "7a67f8b1e3fbc9fcbbe80bfb3968c04ecf618c5790c26d6030722ed3106b705f",
+      "bytes": 186435
+    },
+    {
+      "origin": "official-nsh-v0.8.0",
+      "source": "official-nsh-v0.8.0:website/elements/list.md",
+      "path": "website/elements/list.md",
+      "sha256": "3b614d67b10a9b5e2647be5fc8337595880edd7fb790a8281b64676e926f3142",
+      "bytes": 15694
+    },
+    {
+      "origin": "official-nsh-v0.8.0",
+      "source": "official-nsh-v0.8.0:website/elements/scroll.md",
+      "path": "website/elements/scroll.md",
+      "sha256": "3983b77b2263bce539b512ba5253ddbab41067b8f065029bf860595b2e984514",
+      "bytes": 11309
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/shared/ssh.ts",
+      "path": "apps/desktop/src/shared/ssh.ts",
+      "sha256": "9d28266c0747109af4efd76b584fbb2dd4aa2362c518182949de4412ed3ff4c9",
+      "bytes": 4708
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/preload/ssh.ts",
+      "path": "apps/desktop/src/preload/ssh.ts",
+      "sha256": "4c49210be816cacf83821089231ac26a5d288ec837ab1fa96c4cf1af1a7d4c4e",
+      "bytes": 1188
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/main/ssh.ts",
+      "path": "apps/desktop/src/main/ssh.ts",
+      "sha256": "2f243e380a00e600e4314d58ed143c6d275059f5c722b049ec0d8f00f1f7d183",
+      "bytes": 20049
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/main/ssh-profile.ts",
+      "path": "apps/desktop/src/main/ssh-profile.ts",
+      "sha256": "156f04630eb01ba96c6aea777df0bbb2a827177f02593752efa30442f81b26d7",
+      "bytes": 1204
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/main/account.ts",
+      "path": "apps/desktop/src/main/account.ts",
+      "sha256": "41a36bc702af2e129107f1be711fe15050a2addef38f7a564c70d5444ecee283",
+      "bytes": 17071
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/main/cloud.ts",
+      "path": "apps/desktop/src/main/cloud.ts",
+      "sha256": "ca5b00eedcb55d994de7182a14636348fc50f51844b53ca5e2c6b44f1e6dbffb",
+      "bytes": 6700
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/store/account.ts",
+      "path": "apps/desktop/src/renderer/store/account.ts",
+      "sha256": "220559d2feddb48b31eb972220e65ef3697df2f4c23130b5c8787b1ebfd511d4",
+      "bytes": 2118
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/store/cloud.ts",
+      "path": "apps/desktop/src/renderer/store/cloud.ts",
+      "sha256": "ac547641ecf56df1a0926e1166f63454b857d2175bc1b047297519377c904780",
+      "bytes": 19875
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/store/cloud-computer.ts",
+      "path": "apps/desktop/src/renderer/store/cloud-computer.ts",
+      "sha256": "2a70d89fc595ed76caeb86a764c53710dd8e17c444cca0500481505094a6b161",
+      "bytes": 10783
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/lib/cloud-computer.ts",
+      "path": "apps/desktop/src/renderer/lib/cloud-computer.ts",
+      "sha256": "a04b34fb40a5aab50cf2847b077e37823af2035e68be08c51c5806c18a39409e",
+      "bytes": 9771
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/lib/account-copy.ts",
+      "path": "apps/desktop/src/renderer/lib/account-copy.ts",
+      "sha256": "426fcff7b1c207e77e9042304848f579052f9a9145ca93eb428b38a31ef16f09",
+      "bytes": 3551
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/views/settings/ComputersView.tsx",
+      "path": "apps/desktop/src/renderer/views/settings/ComputersView.tsx",
+      "sha256": "1d600b50d33d43e756bae33110b07e4cdc07bae18fa1c8eaea0c47f07e2a4b37",
+      "bytes": 25394
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/views/settings/SSHRow.tsx",
+      "path": "apps/desktop/src/renderer/views/settings/SSHRow.tsx",
+      "sha256": "4e082f5ac1a74cf8c7e7ea178a5da6ecbefce6d68851e9573e59d59611debcba",
+      "bytes": 5065
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/views/settings/SSHConfigSuggestions.tsx",
+      "path": "apps/desktop/src/renderer/views/settings/SSHConfigSuggestions.tsx",
+      "sha256": "1cbf0e894dd299b794cbe009adb272f092a43b4722d6c86bfe1a1a54e43892bb",
+      "bytes": 2654
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/views/settings/CodyncCloudSection.tsx",
+      "path": "apps/desktop/src/renderer/views/settings/CodyncCloudSection.tsx",
+      "sha256": "555c019237e6e130b359ea2160d4ed8dc79a5b3fd07efbddbee08f0ced3c4d98",
+      "bytes": 7466
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/views/settings/CloudKeySheet.tsx",
+      "path": "apps/desktop/src/renderer/views/settings/CloudKeySheet.tsx",
+      "sha256": "c349575b0719229233cc660c3cd5df897b92b0960a847994684713324f6975e1",
+      "bytes": 8497
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/views/settings/NewCloudComputerSheet.tsx",
+      "path": "apps/desktop/src/renderer/views/settings/NewCloudComputerSheet.tsx",
+      "sha256": "b3559031649dbb3807ed3fde493ffd20b411b9b6c02986c0195abb82f45d7602",
+      "bytes": 7881
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/views/settings/AuthorizedDevicesSection.tsx",
+      "path": "apps/desktop/src/renderer/views/settings/AuthorizedDevicesSection.tsx",
+      "sha256": "5a3783c5a4f88d8b1082f19e93f10f9806df1b8fc6221fa754c92de1e5c0d940",
+      "bytes": 4144
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/views/settings/RelayFields.tsx",
+      "path": "apps/desktop/src/renderer/views/settings/RelayFields.tsx",
+      "sha256": "da5008061ee9645389b971b6caa7207e84023459f662c69d9f869440e80fb479",
+      "bytes": 1035
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/views/settings/ApprovalSheet.tsx",
+      "path": "apps/desktop/src/renderer/views/settings/ApprovalSheet.tsx",
+      "sha256": "b22b407e75c717a86e700c4f9b972ae7154c26460808d35323e07b4e2c2af933",
+      "bytes": 3501
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/views/PairingCode.tsx",
+      "path": "apps/desktop/src/renderer/views/PairingCode.tsx",
+      "sha256": "6cbd8138345dc78ce405ae81d5e352c28789429ea2a43e7785a17fd28c6d1a85",
+      "bytes": 4449
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/views/PairingRequestPrompt.tsx",
+      "path": "apps/desktop/src/renderer/views/PairingRequestPrompt.tsx",
+      "sha256": "f92acda8862d0bf5a0a8a434a03a989782796452f7d1288d6b05f8ac55d40de4",
+      "bytes": 1542
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:apps/desktop/src/renderer/views/DeleteAccountPrompt.tsx",
+      "path": "apps/desktop/src/renderer/views/DeleteAccountPrompt.tsx",
+      "sha256": "711caaa3bebf6f8718f0d0e2a3b241d0c92f620c2ae56466e8181fe632e5cea1",
+      "bytes": 1025
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:host/src/api/remote.rs",
+      "path": "host/src/api/remote.rs",
+      "sha256": "8a0202a1ce325db8dfe7c718066bba56a6ed16fe267f24cdd0a06299b4456abc",
+      "bytes": 10792
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:host/src/remote/short_code.rs",
+      "path": "host/src/remote/short_code.rs",
+      "sha256": "248a9909d2ba3b97a00ac7c0242aa13f9149d4f62e61f36228edb48a4a91b485",
+      "bytes": 949
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:cloud/src/routes/cloud-computers.ts",
+      "path": "cloud/src/routes/cloud-computers.ts",
+      "sha256": "0e704e7180e55ade01b5accd990af540e15fb0ec1b167c450b28ff09efba76cc",
+      "bytes": 10229
+    },
+    {
+      "origin": "official-codync",
+      "source": "official-codync:cloud/src/routes/cloud-credentials.ts",
+      "path": "cloud/src/routes/cloud-credentials.ts",
+      "sha256": "617319e5aaac000ab70a50a2390d86fc51d909d0c44894525a46c7a2adb1b2f0",
+      "bytes": 4354
+    },
+    {
+      "origin": "task-git-baseline",
+      "source": "task-git-baseline:nshm/src/remote/account.rs",
+      "path": "nshm/src/remote/account.rs",
+      "sha256": "ff624dd32018358ea13c8b8a9212a262f2eccd27c7698642e2a3aa8553f6b3ee",
+      "bytes": 17709
+    },
+    {
+      "origin": "task-git-baseline",
+      "source": "task-git-baseline:nshm/src/remote/runtime.rs",
+      "path": "nshm/src/remote/runtime.rs",
+      "sha256": "f3bb39c285b02b154780c9ad2718ed4bea74afe5e8cb0693b140bb50863c4537",
+      "bytes": 31606
+    },
+    {
+      "origin": "task-git-baseline",
+      "source": "task-git-baseline:nshm/src/remote/host.rs",
+      "path": "nshm/src/remote/host.rs",
+      "sha256": "4280785eb0f915c4e3cf1d627be312bd47222df122c7cec200b4dc44c414480e",
+      "bytes": 6916
+    },
+    {
+      "origin": "task-git-baseline",
+      "source": "task-git-baseline:nshm/src/remote/cloud.rs",
+      "path": "nshm/src/remote/cloud.rs",
+      "sha256": "eb54f03d5ba34e318b301a6b389487eb8f3954e1cb1b1623286a16cd1dd64f9d",
+      "bytes": 7508
+    },
+    {
+      "origin": "task-git-baseline",
+      "source": "task-git-baseline:nshm/src/remote/lifecycle.rs",
+      "path": "nshm/src/remote/lifecycle.rs",
+      "sha256": "585a67b08b1e4f2fc11dc365f33138e0be311ea92f26de18e6a8f5883095c2d7",
+      "bytes": 1195
+    }
+  ]
+}
