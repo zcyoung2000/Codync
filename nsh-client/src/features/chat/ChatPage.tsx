@@ -94,7 +94,8 @@ function ConversationPane(props: PaneProps) {
   const previewRequest = new PreviewRequest();
   let list: ListRef | undefined;
   let alive = true;
-  cleanup(() => { alive = false; previewRequest.cancel(); });
+  let quoteJumpRequest = 0;
+  cleanup(() => { alive = false; quoteJumpRequest++; previewRequest.cancel(); });
   effect(() => port.session.reconcile(port.messages()));
   const openFind = () => { findOpen.set(true); findFocus.update(value => value + 1); };
   keymap.bind("mod+f", openFind);
@@ -144,11 +145,27 @@ function ConversationPane(props: PaneProps) {
       .then(copied => { if (alive && preview() === state) props.client.notify(copied ? "已复制图片。" : "图片复制已取消：目标已变化或被更新的复制操作覆盖。因系统尚未确认剪贴板写入，请勿视为已复制。"); })
       .catch(reason => { if (alive && preview() === state) props.client.notify(`复制图片未完成：${String(reason)}`); });
   };
-  const jumpToQuote = (id: string) => {
+  const jumpToQuote = async (id: string) => {
+    const request = ++quoteJumpRequest;
     if (!sameTarget(port.target(), target)) return;
-    const index = rows().messages.findIndex(entry => entry.id === id);
-    if (index < 0) { props.client.notify("引用消息尚未载入；可先加载更早消息。"); return; }
-    list?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+    for (let page = 0; page < 20; page++) {
+      if (!alive || request !== quoteJumpRequest || !sameTarget(port.target(), target)) return;
+      const index = rows().messages.findIndex(entry => entry.id === id);
+      if (index >= 0) {
+        list?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+        return;
+      }
+      const history = port.history();
+      if (error() || history.error) { props.client.notify("引用消息仍未载入；请先重试历史读取。"); return; }
+      if (!history.hasOlder) { props.client.notify("引用消息不在可读取的历史范围内。"); return; }
+      if (paging() || history.loading || history.loadingOlder) { props.client.notify("历史读取正在进行；完成后可再次打开引用。"); return; }
+      const before = rows().messages.length;
+      await loadOlder(true);
+      if (!alive || request !== quoteJumpRequest || !sameTarget(port.target(), target)) return;
+      if (error() || port.history().error) { props.client.notify("引用消息读取失败；请先重试历史读取。"); return; }
+      if (rows().messages.length <= before && !rows().messages.some(entry => entry.id === id) && port.history().hasOlder) { props.client.notify("历史读取未返回新消息；引用跳转已停止。"); return; }
+    }
+    if (alive && request === quoteJumpRequest && sameTarget(port.target(), target)) props.client.notify("引用消息较早；已达到本次自动读取页数上限，请手动继续加载。");
   };
   const openNewThread = (entry: EntryTarget) => {
     if (target.threadId || !port.createThreadFromEntry) return;

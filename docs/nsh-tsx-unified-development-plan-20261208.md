@@ -841,3 +841,11 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **实现**：`MainWindow` 对空但不完整的 Bot 投影显示明确不完整状态和手动刷新入口；仅完整在线投影显示“没有匹配的 Bot”，未连接仍展示离线状态。只复用现有 `rosterIncomplete` 与 `store.refresh()`。
 - **验证**：`nsh test tests/shell/Shell.test.tsx` 9/9；`nsh check App.tsx` 与 `nsh build App.tsx` 通过（939.4 KB JS、3.7 MB bytecode）。隔离 fake Session，不代表 Host/SSE、真实 UI screenshot 或 package 验收。
 - **剩余**：BOT-01 真实 roster/SSE 和 position 拖放需 native 精确读/写契约；agentCommands 只读投影等待 e5 独立交付。Remote默认关闭、SSH unsupported，`docs/nsh-tsx-remote/` 不改。
+
+### U3x — CHAT-01 引用跳转按需读取旧页
+
+- **状态**：TSX 实现、定向测试/check/build通过；真实 Host history 仍未验。
+- **依据**：官方 `renderer/views/chat/ChatRows.tsx::QuoteRow` 支持点引用后定位原消息；本客户端已有冻结 `feature-contract.md` mainHistory 分页契约及 `Conversation.loadOlder`，不需要新 native API。
+- **实现**：显式点击未载入引用后顺序读取最多20个旧页，命中 exact entry ID 后滚动；target/组件身份变化后不再发后续页，失败、无进展、无更多历史和页数上限均停止并提示。没有重试或越过 cursor/window/journal 规则。
+- **验证**：最终实现复验 `nsh test tests/chat/QuoteJump.test.tsx` 1/1；`nsh check App.tsx`、`nsh build App.tsx` 通过（940.7 KB JS、3.7 MB bytecode）。隔离 fixture，不代表真实 Host/SSE 或大历史 WindowServer 体验；full runner/package 未运行。
+- **剩余**：CHAT-01 与27-ID严格完成率不变；真实分页/event stream、滚动稳定性和屏幕阅读器验收未闭合。U0 矩阵已同步。

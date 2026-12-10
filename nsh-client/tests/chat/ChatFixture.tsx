@@ -17,7 +17,7 @@ const mainMessages: ChatEntry[] = [
     { id: "fixture-image", name: "fixture.png", size: 68, type: "image/png" },
   ] } },
   { ...message("queue-message"), seq: 5, kind: "user", text: "等待执行的消息", data: { status: "queued" } },
-  { ...message("latest-message"), seq: 6, text: "最后一条可引用消息", data: { final: true, author: "bot-a", reactions: ["👍"] } },
+  { ...message("latest-message"), seq: 6, text: "最后一条可引用消息", data: { final: true, author: "bot-a", reactions: ["👍"], replyTo: { id: "older-message", author: "bot-a", text: "更早的历史消息" } } },
 ];
 
 function Fixture() {
