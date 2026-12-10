@@ -1087,6 +1087,31 @@ pub(super) fn public_config(config: &Value) -> Value {
             output.insert((*key).into(), value.clone());
         }
     }
+    if let Some(value) = config.get("gitRepo").filter(|value| value.is_boolean()) {
+        output.insert("gitRepo".into(), value.clone());
+    }
+    if let Some(value) = config.get("fastModeSupport").and_then(Value::as_str).filter(|value| {
+        matches!(*value, "unknown" | "offered" | "unsupported" | "refused")
+    }) {
+        output.insert("fastModeSupport".into(), json!(value));
+    }
+    if let Some(value) = config
+        .get("fastModeIssue")
+        .filter(|value| value.is_null() || text(value, 4096, true).is_ok())
+    {
+        output.insert("fastModeIssue".into(), value.clone());
+    }
+    if config
+        .get("compaction")
+        .is_some_and(|value| value == "nearLimit")
+    {
+        output.insert("compaction".into(), json!("nearLimit"));
+    }
+    if let Some(value) = config.get("compactionTokens")
+        && (value.is_null() || compaction_tokens(value))
+    {
+        output.insert("compactionTokens".into(), value.clone());
+    }
     for key in [
         "harnessMemoryShared",
         "managedWorkspace",
@@ -1114,6 +1139,57 @@ pub(super) fn public_config(config: &Value) -> Value {
     Value::Object(output)
 }
 
+fn compaction_tokens(value: &Value) -> bool {
+    const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+    const MAX_PRESETS: usize = 100;
+
+    let Some(object) = value.as_object().filter(|object| object.len() == 4) else {
+        return false;
+    };
+    let Some(minimum) = object
+        .get("min")
+        .and_then(Value::as_i64)
+        .filter(|value| (1..=MAX_SAFE_INTEGER).contains(value))
+    else {
+        return false;
+    };
+    let Some(maximum) = object
+        .get("max")
+        .and_then(Value::as_i64)
+        .filter(|value| (minimum..=MAX_SAFE_INTEGER).contains(value))
+    else {
+        return false;
+    };
+    let Some(_step) = object
+        .get("step")
+        .and_then(Value::as_i64)
+        .filter(|value| (1..=MAX_SAFE_INTEGER).contains(value))
+    else {
+        return false;
+    };
+    let Some(presets) = object
+        .get("presets")
+        .and_then(Value::as_array)
+        .filter(|presets| presets.len() <= MAX_PRESETS)
+    else {
+        return false;
+    };
+    let mut previous = 0;
+    for preset in presets {
+        let Some(tokens) = preset
+            .as_i64()
+            .filter(|value| (minimum..=maximum).contains(value))
+        else {
+            return false;
+        };
+        if tokens <= previous {
+            return false;
+        }
+        previous = tokens;
+    }
+    true
+}
+
 fn pick(value: &Value, fields: &[&str]) -> Value {
     Value::Object(
         fields
@@ -1129,6 +1205,30 @@ fn rows(value: &Value, fields: &[&str]) -> Result<Value, String> {
         .filter(|rows| rows.len() <= 1000)
         .ok_or("invalid or oversized public list")?;
     Ok(rows.iter().map(|row| pick(row, fields)).collect())
+}
+
+fn public_backends(value: &Value) -> Result<Value, String> {
+    let fields = [
+        "id",
+        "name",
+        "description",
+        "available",
+        "installed",
+        "signedIn",
+        "detail",
+        "loginProfiles",
+        "models",
+        "options",
+    ];
+    let mut output = rows(value, &fields)?;
+    let input_rows = value.as_array().expect("validated public list");
+    let output_rows = output.as_array_mut().expect("projected public list");
+    for (input, output) in input_rows.iter().zip(output_rows) {
+        if let Some(value) = input.get("curated").filter(|value| value.is_boolean()) {
+            output["curated"] = value.clone();
+        }
+    }
+    Ok(output)
 }
 
 fn public_connector(value: &Value) -> Result<Value, String> {
@@ -1253,21 +1353,7 @@ pub(super) fn read_value(method: &str, body: &Value, value: &Value) -> Result<Va
                     "threadKeepDays",
                 ],
             );
-            output["backends"] = rows(
-                &value["backends"],
-                &[
-                    "id",
-                    "name",
-                    "description",
-                    "available",
-                    "installed",
-                    "signedIn",
-                    "detail",
-                    "loginProfiles",
-                    "models",
-                    "options",
-                ],
-            )?;
+            output["backends"] = public_backends(&value["backends"])?;
             output
         }
         "credentialLogins" => json!({"items":rows(&value["items"],&["id","site","username"])?}),
@@ -1279,17 +1365,23 @@ pub(super) fn read_value(method: &str, body: &Value, value: &Value) -> Result<Va
             text(&value["markdown"], 300 * 1024, true)?;
             pick(value, &["markdown"])
         }
-        "agentModels" => pick(
-            value,
-            &[
-                "models",
-                "currentModelId",
-                "options",
-                "mode",
-                "modes",
-                "error",
-            ],
-        ),
+        "agentModels" => {
+            let mut output = pick(
+                value,
+                &[
+                    "models",
+                    "currentModelId",
+                    "options",
+                    "mode",
+                    "modes",
+                    "error",
+                ],
+            );
+            if let Some(value) = value.get("fastMode").filter(|value| value.is_boolean()) {
+                output["fastMode"] = value.clone();
+            }
+            output
+        }
         "usage" => pick(value, &["providers", "services"]),
         "networkView" => pick(
             value,
