@@ -10,7 +10,10 @@ test("normal bilingual visual fixture: proportions, Markdown, code and full-size
   expect(app.texts().some((text) => text.includes("fixture · 非模型"))).toBe(true);
   expect(app.shows("label:停止 Bot")).toBe(false);
   if (app.shows("label:关闭状态提示")) await app.press("label:关闭状态提示");
-  expect(app.layout("label:窗口工具栏")?.height).toBe(46);
+  expect((app.layout("label:原生窗口标题区")?.height ?? 0) >= 46).toBe(true);
+  expect(app.shows("label:窗口工具栏")).toBe(false);
+  expect(app.shows("label:后退")).toBe(false);
+  expect(app.shows("label:前进")).toBe(false);
   expect(app.layout("label:导航轨")?.width).toBe(64);
   expect(app.layout("label:Bot侧栏")?.width).toBe(264);
   expect((app.layout("label:聊天输入区")?.height ?? 1000) < 100).toBe(true);
@@ -26,12 +29,12 @@ test("normal bilingual visual fixture: proportions, Markdown, code and full-size
   expect(image?.width).toBe(320);
   expect(image?.height).toBe(200);
   console.log("NORMAL_SCENE_LAYOUT " + JSON.stringify({
-    fixture: true, realModel: false, toolbar: app.layout("label:窗口工具栏"),
+    fixture: true, realModel: false, nativeTitleBar: app.layout("label:原生窗口标题区"),
     rail: app.layout("label:导航轨"), roster: app.layout("label:Bot侧栏"),
     composer: app.layout("label:聊天输入区"), input: app.layout("label:消息输入"),
     conversation: app.layout("label:聊天消息列表"), image,
   }));
-  await app.hover("label:窗口工具栏");
+  await app.hover("label:原生窗口标题区");
   await app.screenshot(".nsh/visual/normal-scene-image.png");
   await app.scroll("label:聊天消息列表", -10000);
   await app.screenshot(".nsh/visual/normal-scene-typography.png");
@@ -44,7 +47,7 @@ test("normal bilingual visual fixture: proportions, Markdown, code and full-size
   await app.press("label:展开 Bot 搜索");
   await app.type("label:搜索 Bot", "Mira");
   expect(app.shows("label:选择 Bot:Scout")).toBe(false);
-  expect(app.shows("label:选择 Bot:Mira")).toBe(true);
+  expect(app.shows("label:当前 Bot:Mira")).toBe(true);
   await app.press("label:展开 Bot 搜索");
   expect(app.shows("label:选择 Bot:Scout")).toBe(true);
 }, 45000);

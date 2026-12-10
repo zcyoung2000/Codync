@@ -4,6 +4,162 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Preview {
+    pub ticket: u64,
+    pub source: String,
+    pub settings: Value,
+    base: Value,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Selection {
+    pub open: bool,
+    pub json_text: String,
+    pub preview: Option<Preview>,
+    generation: u64,
+    loading: Option<(u64, Value)>,
+}
+
+pub fn can_apply(draft: &Value, blocked: bool) -> Result<(), &'static str> {
+    if blocked {
+        return Err("Bot 保存仍在进行或创建结果未确认；请先处理原请求，当前草稿已保留。");
+    }
+    if !draft.is_object() || draft.get("id").is_some() || draft["kind"] == "group" {
+        return Err("模板只应用到新建普通 Bot；请先取消当前编辑或群聊表单。");
+    }
+    Ok(())
+}
+
+impl Selection {
+    pub fn changed(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.loading = None;
+        self.preview = None;
+    }
+
+    pub fn cancel(&mut self) {
+        self.changed();
+        self.json_text.clear();
+        self.open = false;
+    }
+
+    pub fn begin_load(&mut self, draft: &Value, blocked: bool) -> Result<u64, &'static str> {
+        can_apply(draft, blocked)?;
+        self.changed();
+        self.open = true;
+        let ticket = self.generation;
+        self.loading = Some((ticket, draft.clone()));
+        Ok(ticket)
+    }
+
+    pub fn loaded(
+        &mut self,
+        ticket: u64,
+        draft: &Value,
+        blocked: bool,
+        settings: &Value,
+        source: String,
+    ) -> Result<(), String> {
+        can_apply(draft, blocked)?;
+        let (_, base) = self
+            .loading
+            .as_ref()
+            .filter(|(id, base)| *id == ticket && ticket == self.generation && base == draft)
+            .ok_or("模板预览已过期；当前草稿没有改变，请重新选择模板。")?;
+        let settings = decode(&encode(settings)?)?;
+        self.preview = Some(Preview {
+            ticket,
+            source,
+            settings,
+            base: base.clone(),
+        });
+        self.loading = None;
+        Ok(())
+    }
+
+    pub fn stage(
+        &mut self,
+        draft: &Value,
+        blocked: bool,
+        settings: &Value,
+        source: String,
+    ) -> Result<(), String> {
+        let ticket = self.begin_load(draft, blocked)?;
+        self.loaded(ticket, draft, blocked, settings, source)
+    }
+
+    pub fn choose_bot(
+        &mut self,
+        snapshot: &codync_nshm::Snapshot,
+        id: &str,
+        draft: &Value,
+        blocked: bool,
+    ) -> Result<(), String> {
+        let bot = snapshot
+            .bots
+            .iter()
+            .find(|bot| bot.id == id && eligible(bot))
+            .ok_or("此模板来源 Bot 已移除或不再是普通 Bot；草稿已保留。")?;
+        self.stage(
+            draft,
+            blocked,
+            &bot.config,
+            format!("本机 Bot：{}", bot.name),
+        )
+    }
+
+    pub fn stage_json(&mut self, draft: &Value, blocked: bool) -> Result<(), String> {
+        let ticket = self.begin_load(draft, blocked)?;
+        let settings = decode(&self.json_text)?;
+        self.loaded(ticket, draft, blocked, &settings, "粘贴的 JSON 配置".into())
+    }
+
+    pub fn apply(&mut self, ticket: u64, draft: &Value, blocked: bool) -> Result<Value, String> {
+        can_apply(draft, blocked)?;
+        let preview = self
+            .preview
+            .as_ref()
+            .filter(|preview| {
+                preview.ticket == ticket && ticket == self.generation && &preview.base == draft
+            })
+            .ok_or("模板预览已过期；当前草稿没有改变，请重新预览。")?;
+        let mut next = preview.settings.clone();
+        next["name"] = draft.get("name").cloned().unwrap_or_else(|| json!(""));
+        self.cancel();
+        Ok(next)
+    }
+}
+
+pub fn eligible(bot: &codync_nshm::BotSummary) -> bool {
+    !bot.id.is_empty()
+        && bot.config.is_object()
+        && bot.config["kind"] != "group"
+        && bot.config["plain"] != true
+        && bot.config["deleted"] != true
+}
+
+pub fn agent_notice(snapshot: &codync_nshm::Snapshot, backend: &str) -> String {
+    let hello = snapshot
+        .page_data
+        .get("hello")
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+    let available = hello
+        .as_ref()
+        .and_then(|hello| hello["backends"].as_array())
+        .and_then(|backends| backends.iter().find(|agent| agent["id"] == backend))
+        .and_then(|agent| agent["available"].as_bool());
+    match available {
+        Some(true) => {
+            format!("Agent {backend}：Host 已报告可用；模型、模式和工具是否可用仍需核对。")
+        }
+        Some(false) => {
+            format!("Agent {backend}：Host 报告尚不可用；模板值保留，请在创建前选择可用 Agent。")
+        }
+        None => format!("Agent {backend}：当前没有可用性资料；不自动替换 Agent、模型或权限。"),
+    }
+}
+
 const MAX_BYTES: u64 = 1024 * 1024;
 const FIELDS: &[&str] = &[
     "name",
@@ -109,6 +265,10 @@ pub fn write(path: &Path, config: &Value) -> Result<(), String> {
     let text = encode(config)?;
     std::fs::write(path, text).map_err(|error| format!("无法保存模板：{error}"))
 }
+
+#[cfg(test)]
+#[path = "bot_template_selection_tests.rs"]
+mod selection_tests;
 
 #[cfg(test)]
 mod tests {

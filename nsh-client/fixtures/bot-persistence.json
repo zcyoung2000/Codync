@@ -1,0 +1,10 @@
+{
+  "initialName": "NSH Bot Persistence QA",
+  "initialInstructions": "Initial isolated instructions.",
+  "savedName": "NSH Bot Persistence QA Saved",
+  "savedInstructions": "Use only this isolated workspace.\nDo not run external actions.",
+  "cancelledName": "NSH Bot Persistence QA Cancelled",
+  "cancelledInstructions": "This draft must never be saved.",
+  "command": "/usr/bin/false",
+  "mode": "auto"
+}

@@ -1,6 +1,8 @@
 # Codync NSH UI 对照与全功能迁移工作单
 
-最新增量：[远程回复、反应、Agent 文件与队列](nsh-remote-conversation-validation.md)。原生菜单/输入/文件卡/队列已接真实隔离 Host 加密协议，保留真实状态和防重复门控；fixture 不是 Clerk/iPhone 或真实模型。截图是进程内 native render，宽留白、简化 roster/气泡与部分原生系统交互仍有缺口；不把全绿测试当完整 UI 验收，不报相似度。
+最新增量：[窗口 chrome / 账户确认边界](nsh-window-chrome-account-validation.md)。按用户最新要求移除顶部工具栏及前进/后退，保留原生 macOS 标题栏与系统交通灯；搜索/侧栏切换迁到导航轨顶部，Bot 操作/详情菜单留在 Bot 侧栏标题区。UI 截图是 NSH native test 进程内绘制，不含 WindowServer 真实交通灯，不宣称已实拍其位置。上一批远程回复、反应、Agent 文件与队列仍见[远程对话专项](nsh-remote-conversation-validation.md)。
+
+> 最新 UI 验收边界：源码参考官方 `WindowBar.tsx` / `NavRail.tsx` 和 NSH 0.8.0 `TitleBarOptions.controls_offset`；不是用假圆点模拟红绿灯。上栏不存在；Back/Forward 按明确反馈删除，路由仍可用导航轨与全局搜索。没有官方同状态截图配对，不打分、不报相似度。
 
 > 状态：持续进行中。本批最高优先级是 Bot 管理与聊天的可用闭环，UI 与功能交错推进，不以外围模块扩展代替它。按用户最新方向，参考官方结构和信息层级、多用原生组件，不要求机械复制 Web 像素。下列全量清单保留为长期跟踪；“有页面入口”不等于通过验收，当前没有可报告的逐页相似度分数。
 >
@@ -11,6 +13,8 @@
 ## 本批 Bot / 聊天闭环与原生界面验收
 
 本批接续已推送的 `b2cbf471`，NSH 仍为 0.8.0。上批单层 46px 工具栏、64px 导航轨、264px 侧栏、820px 内容列、80px 空稿 Composer 和比例图片布局保留。本批按官方 `lib/message-preview.ts` 净化首行预览，修复侧栏 `**640×400**` 标记；复制从 pbcopy 改到 NSH 平台剪贴板，测试不再越过隔离边界。文件选择增加取消/错误/超限反馈和路径去重。
+
+**2026-12-05 当前工作树收尾：**workspace 81 passed / 3 ignored、NSH check、App headless/native 各 6/6、11 路由视觉和双语聊天 fixture 均通过；截图已复核，arm64 ad-hoc `.app` 重建/严格签名/隔离启动通过。新加群聊键盘候选的方向键/Escape 仍未 Host 验收；既定熔断未解除，不能以此声称键盘交互已可用。安装包、证据及未验收边界见[本轮收尾记录](nsh-window-chrome-account-validation.md)。
 
 群聊增加完整姓名 @ 候选和真实 author 标记。实际 Host 2.57.2 + 确定 ACP 验证普通双成员、@Beta、引用 Beta、@everyone 四种路由，引用 author/反应真实落库，成员个人 lane 无群消息；ACP 非模型。状态机实测还修复了晚 HTTP 确认覆盖 SSE sent 导致旧撤回按钮的竞态，仅改客户端 UI 投影，未改 nshm。
 
@@ -55,10 +59,10 @@
 
 | ID / 官方页面或表面 | 官方主要来源 | 官方结构/状态范围 | 当前 NSH 对照结果 | 状态/证据 |
 |---|---|---|---|---|
-| UI-01 主窗口 chrome、路由、导航轨 | `views/ChatWindow.tsx`, `NavRail.tsx`, `WindowBar.tsx`, `chat-window.css`, `nav-rail.css`, `window-bar.css` | 46px WindowBar（Back/Forward/Toggle Sidebar）、64px 图标轨、8px page-frame；仅 Bots/Threads/Workflows 有左列表栏；Settings/Computers/Network/Extensions/Usage 页面占满主区；工作流入口可按 Host 能力隐藏，账户头像是菜单入口 | 跨窗口单层 46px WindowBar，原生 SVG 前后退/侧栏/全局搜索与 Bot 标题/详情/操作；64px 导航轨和既有 page-frame；账户位于轨底部。全局搜索已接通，工作流能力 gating、更新/审批角标等仍有差距 | 部分；NSH `.nsh/visual/nsh-01-bots.png`；无同状态官方对照，未评分 |
+| UI-01 主窗口 chrome、路由、导航轨 | `views/ChatWindow.tsx`, `NavRail.tsx`, `WindowBar.tsx`, `chat-window.css`, `nav-rail.css`, `window-bar.css` | 官方有 46px WindowBar（Back/Forward/Toggle Sidebar）、64px 图标轨与 8px page-frame；该 toolbar 是官方源码依据，不代表 NSH 必须保留 | 本批按用户明确反馈移除 46px 可见 toolbar 与 Back/Forward；macOS 主窗启用 NSH 原生 hidden titlebar，AppKit 控件用 `controls_offset` 下移，不画交通灯假控件。全局搜索/侧栏切换移至 NavRail 顶部；Bot 操作/详情菜单移至 Bot 侧栏标题区。账户入口仍在轨底部 | App headless/native、HostFlow headless/native、正常双语视觉 fixture 通过；无实拍交通灯画面、无同状态官方截图配对；不评分 |
 | UI-02 Bots roster / empty / loading / offline | `views/BotRoster.tsx`, `ComputerRosterSection.tsx`, `HostStateView.tsx`, `ChatWindow.tsx` | 按电脑/分组呈现 Bot、图标/活动/未读/审批/排序；无电脑时 waiting；有电脑无 Bot 时欢迎空页（`.empty-detail`）；连接、版本错误和加载状态 | NSH 侧栏已改为紧凑头像/状态点/预览、搜索和系统新建/筛选菜单，固定项/自定义 section 标题；空态和离线引导保留，连接入口归入底部菜单 | 本轮 headless/native HostFlow 通过；`normal-scene-*.png` 为正常 fixture 主图（非模型）；旧 `native-chat-connected.png` 不作本轮成果；分组折叠/搜索/持久化已通过；多电脑分组/拖拽排序未齐，无配对分数 |
 | UI-03 Chat / composer / entry cards | `views/chat/ChatView.tsx`, `ChatRows.tsx`, `Composer.tsx`, `DecisionCard.tsx`, `PermissionCard.tsx`, `TraceView.tsx`, `chat.css`, `composer.css` | Bot 标题/状态、消息流、滚动/历史、Markdown/附件/审批/decision/trace、队列、composer 及工具/附件菜单 | 原生多行 Composer、每 Bot 草稿/附件/引用、发送/停止/队列，按需消息菜单、代码独立复制、认证图片预览；保留审批/Decision 和 Trace | 本轮 headless/native 验证多行发送、引用落盘、图片预览、历史入口通过；本批真实 Pi 原生第三轮、停止、入队/撤回通过，9 次增量、模型/Thinking 配置有证据；真实审批未触发。确定 ACP 另证四种真实 Host 群路由与引用/反应，非模型；系统 picker/general clipboard 仍受阻 |
-| UI-04 Bot Details 面板与标签 | `views/chat/DetailsPanel.tsx`, `PanelPane.tsx`, `PanelTabs.tsx`, `WorkTimeline.tsx`, `ComputerTab.tsx` | Bot Details、computer、library、memory、settings、terminal/browser、线程标签、分屏/标签 chooser | NSH 已在聊天顶栏接入右侧 `details_panel`（Details 含 `WorkTimeline` 与 `retryWork`/`dropWork`、Computer 权限展示、Library 结构化列表、Memory 开关与 `memory`/`memoryFile` 只读正文查看、Settings）；分屏 Terminal/Browser 明确禁用 | 部分；`App.test.tsx` 验证切换与标签；未评分 |
+| UI-04 Bot Details 面板与标签 | `views/chat/DetailsPanel.tsx`, `PanelPane.tsx`, `PanelTabs.tsx`, `WorkTimeline.tsx`, `ComputerTab.tsx` | Bot Details、computer、library、memory、settings、terminal/browser、线程标签、分屏/标签 chooser | NSH 保留右侧 `details_panel` 和 5 标签；本批其入口从已删除 WindowBar 移到 Bot 侧栏标题区「聊天操作 → 切换 Bot 详情面板」；分屏 Terminal/Browser 仍明确禁用 | `App.test.tsx` headless/native 验证切换与标签；无同状态官方对照 | 部分；待补齐分屏多窗格、WorkTimeline 与 Artifact 预览 |
 | UI-05 Bot 新建/编辑/模板/导入/分组 | `views/bots/`, `BotRoster.tsx`, `NewBotView.tsx`, `BotEditorView.tsx`, `BotImport*` | 新建选择、编辑分区、模板、文件导入/冲突、分组和确认状态 | 系统菜单进入 Bot/群聊创建、成员选择、编辑/删除；配置模板白名单预填；名称/说明/分组、模型选项等字段接真实 API | HostFlow headless/native 创建、群聊改名/删除、Bot 设置重开回填、模板预填通过；文件导入/导出已实现且 JSON 读写回归通过；系统 picker 点选、完整字段及 sheet 结构未齐 |
 | UI-06 Threads 列表/详情/开始 | `views/ThreadsPage.tsx`, `threads-page.css`, `views/ChatWindow.tsx` | 可搜索/分组/排序线程列表；详情 transcript、状态、审批、附件、操作 | NSH 有自绘左右区、创建和详情基础布局；筛选/分组/搜索/空/加载/错误和详细行样式未齐 | 部分；`nsh-02-threads.png` 为空 Host 状态；未评分 |
 | UI-07 Workflows 列表/画布/运行 | `views/workflows/WorkflowsView.tsx`, `WorkflowList.tsx`, `WorkflowCanvas.tsx`, `WorkflowHud.tsx`, `WorkflowChat.tsx` | 电脑分组列表、画布节点/边、HUD、运行详情/步骤/历史、伴随聊天和等待电脑状态 | NSH 已补齐左列表 + 右详情双栏骨架、新建空白工作流（`createWorkflow`）、选中、启停、带输入参数运行、删除、`workflowRuns` 历史列表、`workflowRun` 步骤时间线、只读节点/连线拓扑、节点属性编辑与连线添加/删除（`saveWorkflowGraph`）及 `workflowVersion` 查看/恢复（`restoreWorkflowVersion`）；图形拖拽画布尚未迁移 | 部分/差距大；`nsh-03-workflows.png` 是空 Host 状态；未评分 |

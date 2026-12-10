@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Bounded integration fixture for a real official Host in an isolated HOME.
 Invoke through isolated-nsh.py. Never uses the production Host or credentials.
+Bot persistence has its own fixture/entry in bot-persistence-qa.py; this driver
+does not prepare or invoke that scenario.
 """
 import base64
 import json

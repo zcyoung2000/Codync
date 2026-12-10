@@ -4,7 +4,9 @@
 Run via tools/isolated-nsh.py python3 tools/controlled-chat-qa.py.
 Only generated QA messages/ACP state are recorded; MCP credentials are never logged.
 """
+import hashlib
 import json
+import mimetypes
 import os
 from pathlib import Path
 import re
@@ -31,6 +33,11 @@ def agent():
     pending = {}
     session = {'id': 'controlled-session', 'model': 'qa-small', 'thinking': 'low', 'servers': []}
     cancel = threading.Event()
+    runtime_gate = os.environ.get('NSH_QA_RUNTIME_GATE')
+    if runtime_gate:
+        runtime_gate = Path(runtime_gate).resolve()
+        if not runtime_gate.is_relative_to(ROOT / '.nsh/validation-native'):
+            raise RuntimeError('runtime gate must stay in the isolated evidence tree')
     visual_path = os.environ.get('NSH_QA_VISUAL_SCENARIO')
     if visual_path and not Path(visual_path).resolve().is_relative_to(ROOT / '.nsh/validation-visual'):
         raise RuntimeError('visual scenario must use generated isolated evidence')
@@ -104,6 +111,110 @@ def agent():
     def prompt(ident, params):
         try:
             text = '\n'.join(p.get('text', '') for p in params.get('prompt', []) if p.get('type') == 'text')
+            queue_home = os.environ.get('NSH_QA_QUEUE_HOME')
+            queue_markers = re.findall(r'NSH_QUEUE_(?:FIRST|WITHDRAW|KEEP)_[a-f0-9-]{36}', text)
+            if queue_home and queue_markers:
+                home = Path(queue_home).resolve()
+                if home.parent != ROOT / '.nsh/validation-native' or Path(os.environ['CODYNC_HOME']).resolve() != home / '.codync':
+                    raise RuntimeError('queue fixture requires its own isolated HOME')
+                marker = queue_markers[-1]
+                messages = re.findall(r'\[Codync: message ([a-f0-9-]{36})\]', text)
+                record('queue-prompt', marker=marker, pid=os.getpid(), requestId=ident,
+                       userEntryId=messages[-1] if messages else None)
+                notify(marker + '_PARTIAL ')
+                if marker.startswith('NSH_QUEUE_FIRST_'):
+                    gates = home / 'queue-gates'
+                    (gates / 'first-started').write_text(json.dumps({'marker': marker, 'requestId': ident}))
+                    deadline = time.monotonic() + 30
+                    while not (gates / 'release-first').exists():
+                        if cancel.wait(0.02) or time.monotonic() >= deadline:
+                            raise RuntimeError('queue gate cancelled or timed out; no retry')
+                    record('queue-gate-released', marker=marker)
+                notify(marker + '_DONE')
+                record('queue-final', marker=marker, requestId=ident)
+                emit({'jsonrpc': '2.0', 'id': ident, 'result': {'stopReason': 'end_turn'}})
+                return
+            permission_home = os.environ.get('NSH_QA_PERMISSION_HOME')
+            permission_markers = re.findall(r'NSH_PERMISSION_CASE_[a-f0-9-]{36}', text)
+            if permission_home and permission_markers:
+                home = Path(permission_home).resolve()
+                if home.parent != ROOT / '.nsh/validation-native' or Path(os.environ['CODYNC_HOME']).resolve() != home / '.codync':
+                    raise RuntimeError('permission fixture requires its own isolated HOME')
+                marker = permission_markers[-1]
+                record('permission-agent-started', pid=os.getpid(), marker=marker)
+                for index, expected in enumerate(('allow-once', 'reject-once')):
+                    permission_id = f'{marker}-request-{index}'
+                    tool_id = f'{marker}-tool-{index}'
+                    done, response = threading.Event(), {}
+                    pending[permission_id] = (done, response)
+                    request = {'jsonrpc': '2.0', 'id': permission_id, 'method': 'session/request_permission',
+                               'params': {'sessionId': session['id'], 'toolCall': {'toolCallId': tool_id,
+                               'title': f'NSH inert permission fixture {index}', 'kind': 'other',
+                               'rawInput': {'fixture': 'no tool is executed'}},
+                               'options': [{'optionId': 'allow-once', 'name': 'Allow once', 'kind': 'allow_once'},
+                                           {'optionId': 'reject-once', 'name': 'Reject once', 'kind': 'reject_once'}]}}
+                    record('permission-request-wire', pid=os.getpid(), marker=marker, wire=request)
+                    emit(request)
+                    if not done.wait(30):
+                        raise RuntimeError('permission response deadline; no retry')
+                    record('permission-response-wire', pid=os.getpid(), marker=marker, wire=response)
+                    if response.get('id') != permission_id or response.get('result') != {'outcome': {'outcome': 'selected', 'optionId': expected}}:
+                        raise RuntimeError('permission identity or selected outcome mismatch')
+                notify(marker + '_DONE')
+                emit({'jsonrpc': '2.0', 'id': ident, 'result': {'stopReason': 'end_turn'}})
+                record('permission-turn-complete', marker=marker, toolExecuted=False)
+                return
+            attachment_home = os.environ.get('NSH_QA_ATTACHMENT_HOME')
+            attachment_markers = re.findall(r'NSH_ATTACHMENT_CASE_[a-f0-9-]{36}', text)
+            if attachment_home and attachment_markers:
+                record('attachment-agent-started', pid=os.getpid())
+                home = Path(attachment_home).resolve()
+                if home.parent != ROOT / '.nsh/validation-native' or Path(os.environ['CODYNC_HOME']).resolve() != home / '.codync':
+                    raise RuntimeError('attachment fixture requires its own isolated HOME')
+                suffix = text.split('[Attached files — read them from these paths]', 1)
+                if len(suffix) != 2:
+                    raise RuntimeError('Host attachment path section missing')
+                paths = re.findall(r'^- (/[^\n]+)$', suffix[1], re.MULTILINE)
+                if len(paths) != 2:
+                    raise RuntimeError('expected exactly two real Host attachment paths')
+                received = []
+                for value in paths:
+                    source = Path(value).resolve(strict=True)
+                    if not source.is_relative_to(home / '.codync/bots') or source.parent.parent.name != 'uploads':
+                        raise RuntimeError('refusing a path outside fixture Host uploads')
+                    content = source.read_bytes()
+                    received.append({'path': str(source), 'id': source.parent.name, 'name': source.name,
+                                     'size': len(content), 'sha256': hashlib.sha256(content).hexdigest(),
+                                     'fileMediaType': mimetypes.guess_type(source.name)[0],
+                                     'pngSignature': content.startswith(b'\x89PNG\r\n\x1a\n')})
+                marker = attachment_markers[-1]
+                message = re.findall(r'\[Codync: message ([a-f0-9-]{36})\]', text)
+                record('attachment-prompt', marker=marker, pid=os.getpid(), requestId=ident,
+                       userEntryId=message[-1] if message else None,
+                       promptTypes=[part.get('type') for part in params.get('prompt', [])],
+                       representation='Host attachment paths in ACP text prompt', files=received)
+                notify(marker + '_RECEIVED')
+                emit({'jsonrpc': '2.0', 'id': ident, 'result': {'stopReason': 'end_turn'}})
+                return
+            runtime_markers = re.findall(r'NSH_RUNTIME_(?:REPLY|STOP)_[a-f0-9-]{36}', text)
+            if runtime_gate and runtime_markers:
+                marker = runtime_markers[-1]
+                record('runtime-prompt', marker=marker, pid=os.getpid(), requestId=ident)
+                for index in (1, 2):
+                    notify(f'{marker}_CHUNK{index} ')
+                    record('runtime-chunk', marker=marker, index=index)
+                    deadline = time.monotonic() + 25
+                    gate = runtime_gate / f'{marker}-{index}'
+                    while not gate.exists():
+                        if cancel.wait(0.02):
+                            record('runtime-cancelled', marker=marker)
+                            emit({'jsonrpc': '2.0', 'id': ident, 'result': {'stopReason': 'cancelled'}})
+                            return
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError('Runtime acknowledgement gate timed out')
+                record('runtime-final', marker=marker)
+                emit({'jsonrpc': '2.0', 'id': ident, 'result': {'stopReason': 'end_turn'}})
+                return
             room_member = next((arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('--room-member=')), None)
             if room_member:
                 markers = re.findall(r'NSH_ROOM_CASE_[A-Z0-9]+', text)

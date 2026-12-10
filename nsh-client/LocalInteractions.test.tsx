@@ -35,7 +35,31 @@ test("native clipboard boundary and real Host group routing", async () => {
   expect(app.shows("label:提及成员:Beta")).toBe(true);
   expect(app.shows("label:提及成员:Alpha")).toBe(false);
   await app.screenshot(".nsh/visual/interactions-mention-fixture.png");
-  await app.press("label:提及成员:Beta");
+  await app.clear("label:消息输入");
+  await app.type("label:消息输入", "@");
+  await app.keyboard.press("Tab");
+  await app.keyboard.press("ArrowDown");
+  const selectedMentions: string[] = [];
+  const findSelectedMentions = (node: any) => {
+    if (node.label?.startsWith("提及成员:") && node.label.endsWith("，已选")) {
+      selectedMentions.push(node.label);
+    }
+    for (const child of node.children ?? []) findSelectedMentions(child);
+  };
+  findSelectedMentions(app.accessibility());
+  expect(selectedMentions.length).toBe(1);
+  const selectedMember = selectedMentions[0].slice("提及成员:".length).replace("，已选", "");
+  await app.press("label:" + selectedMentions[0]);
+  await app.waitUntil(() => app.value("label:消息输入") === `@${selectedMember} `, { timeout: 5000 });
+  await app.clear("label:消息输入");
+  await app.type("label:消息输入", "@");
+  await app.keyboard.press("Tab");
+  await app.keyboard.press("Escape");
+  expect(app.shows("label:群聊成员提及候选")).toBe(false);
+  await app.clear("label:消息输入");
+  await app.type("label:消息输入", "@Be");
+  await app.keyboard.press("Tab");
+  await app.keyboard.press("Enter");
   expect(app.value("label:消息输入")).toBe("@Beta ");
   await app.type("label:消息输入", "NSH_ROOM_CASE_BETA");
   await app.press("label:发送消息");

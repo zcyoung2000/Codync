@@ -13,44 +13,7 @@ pub struct ReplyDraft {
     pub id: String,
     pub part: Option<String>,
 }
-#[derive(Clone, PartialEq, Debug)]
-pub struct SharedFile {
-    pub id: String,
-    pub name: String,
-    pub size: usize,
-    pub sha256: String,
-}
-impl SharedFile {
-    pub fn parse(v: &Value) -> Option<Self> {
-        let id = v["id"].as_str()?;
-        uuid::Uuid::parse_str(id).ok()?;
-        let name = v["name"].as_str()?;
-        let size = usize::try_from(v["size"].as_u64()?).ok()?;
-        let digest = v["sha256"].as_str()?;
-        if name.is_empty()
-            || name.len() > 200
-            || matches!(name, "." | "..")
-            || name.contains(['/', '\\', ':'])
-            || name.chars().any(char::is_control)
-            || size > MAX_FILE
-            || digest.len() != 64
-            || !digest
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            return None;
-        }
-        Some(Self {
-            id: id.into(),
-            name: name.into(),
-            size,
-            sha256: digest.into(),
-        })
-    }
-    pub fn key(&self, entry: &str) -> String {
-        format!("shared:{entry}:{}", self.id)
-    }
-}
+pub use codync_nshm::shared_files::SharedFile;
 pub fn message(e: &Value) -> bool {
     e["data"]["removed"] != true
         && (e["kind"] == "user" || (e["kind"] == "agent" && e["data"]["final"] == true))
