@@ -41,6 +41,22 @@ test("a newer text copy overtakes queued image and text writes", async () => {
   expect(writes).toEqual(["older text", "newer text"]);
 });
 
+test("closing the preview before a queued clipboard write prevents that write", async () => {
+  const writes: string[] = [];
+  let release!: () => void;
+  let current = true;
+  const firstWrite = copyChatText("in flight", async () => {
+    await new Promise<void>(resolve => { release = resolve; });
+  });
+  await new Promise<void>(resolve => setTimeout(resolve, 0));
+  const pendingImage = copyVerifiedImage(image, entry, file, () => current, async src => { writes.push(src); });
+  current = false;
+  release();
+  const [, copied] = await Promise.all([firstWrite, pendingImage]);
+  expect(copied).toBe(false);
+  expect(writes).toEqual([]);
+});
+
 test("serializes newer image writes after the image already being written", async () => {
   const writes: string[] = [];
   let release!: () => void;

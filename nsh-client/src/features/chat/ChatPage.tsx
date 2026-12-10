@@ -208,10 +208,10 @@ function ConversationPane(props: PaneProps) {
         const state = preview();
         if (!state?.value || state.value.kind !== "image") return;
         void copyVerifiedImage(state.value, state.request.entry, state.request.file,
-          () => alive && sameTarget(port.target(), target) && props.client.online() && fileCurrent(port, target, state.request.entry, state.request.file),
+          () => alive && preview() === state && sameTarget(port.target(), target) && props.client.online() && fileCurrent(port, target, state.request.entry, state.request.file),
           src => Clipboard.writeImage(src))
-          .then(copied => props.client.notify(copied ? "已复制图片。" : "图片复制已取消：目标已变化或被更新的复制操作覆盖。"))
-          .catch(reason => props.client.notify(`复制图片未完成：${String(reason)}`));
+          .then(copied => { if (alive && preview() === state) props.client.notify(copied ? "已复制图片。" : "图片复制已取消：目标已变化或被更新的复制操作覆盖。"); })
+          .catch(reason => { if (alive && preview() === state) props.client.notify(`复制图片未完成：${String(reason)}`); });
       }} /></If>
       <Button label="关闭预览" onPress={closePreview} />
     </>}>

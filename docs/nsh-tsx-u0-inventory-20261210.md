@@ -27,7 +27,7 @@
 | BOT-02 · 1/27 | `bots/BotEditorView.tsx`, `NewBotView.tsx`, `GroupEditorView.tsx`, `ImportBotsView.tsx`, templates/folder/model | `features/bots/*`, `BotEditor.tsx`, `FallbackEditor.tsx` | `feature-contract.md`, bot-capabilities projection, compaction symbolic contract | 部分能力有模型用例和整套覆盖 | 模板导入冲突、Group CRUD、OS FolderPicker、全字段真 Host读回缺项；TSX/native OS |
 | BOT-03 · 1/27 | `bots/MemoryView.tsx`, `MemoryFiles.tsx`, `MemoryInfoSheet.tsx` | `features/memory/MemoryPage.tsx`, controller/model/info | native memory reads in feature contract | Memory 页面/model/controller测试在 543 suite 内 | 全部来源/编辑权限/Host持久性/容量生命周期待验证；TSX + Host owner |
 | CHAT-01 · 1/27 | `chat/ChatView.tsx`, `ChatLog.tsx`, `ChatRows.tsx`, `FindBar.tsx` | `features/chat/ChatPage.tsx`, `session.ts`, `FindBar.tsx`, `conversation.ts` | `chat-contract.md`, main-history contract | 主聊天/查找/历史专项测试及 543 suite 通过 | 真实 SSE、超长历史/滚动位置、所有 entry/accessibility 未完整验；TSX + isolated Host |
-| CHAT-02 · 1/27 | `chat/Composer*.tsx`, `Attachments.tsx`, `QueuedMessages.tsx`, drag/drop、verified image copy | `features/chat/uploads.ts`, `app/uploads.ts`, `ComposerDictation`/ChatPage、`copy-image.ts` | uploadChunk、file picker、`Clipboard.writeImage`、`Clipboard.writeText` | Image-copy target 4/4、`nsh check`/build/package 通过；当前完整 runner 528/578，失败分解见统一计划 U9.2 | OS粘贴/复制、拖放、全附件/真实Host上传端到端未验；TSX + OS/Host |
+| CHAT-02 · 1/27 | `chat/Composer*.tsx`, `Attachments.tsx`, `QueuedMessages.tsx`, drag/drop、verified image copy | `features/chat/uploads.ts`, `app/uploads.ts`, `ComposerDictation`/ChatPage、`copy-image.ts` | uploadChunk、file picker、`Clipboard.writeImage`、`Clipboard.writeText` | Image-copy定向 5/5、`nsh check` 通过；完整 runner 528/578 为之前同版本代码日志，后续取消栅栏仅跑定向/类型检查；build/package上一个产品提交通过 | OS粘贴/复制、拖放、全附件/真实Host上传端到端未验；TSX + OS/Host |
 | CHAT-03 · 1/27 | Markdown/trace/tool/permission/decision/handoff components | ChatPage entry renderers and existing cards | chat entry schema + mutate receipts | subset source/tests in full suite | 完整Markdown、trace、permission/decision/兼容旧Host矩阵未闭合；TSX + Host |
 | CHAT-04 · 1/27 | `chat/ThreadChat.tsx`, `WorkRows.tsx`, `WorkCapsule.tsx`, timeline/PR/files | `ThreadList.tsx`, `ThreadTools.tsx`, chat session/work-actions/work-queue | threadHistory, work-queue contract | Queue 12项、thread navigation/list tests in 543 suite | 真实 transcript/events/PR-diff及旧线程保留/Host receipt未端验；TSX + Host |
 | THREAD-01 · 1/27 | `ThreadsPage.tsx`, `ThreadStart.tsx`, thread detail/config | `features/chat/ThreadList.tsx`, `ThreadModelEditor.tsx`, thread history/navigation | thread-history + work projection/queue contracts | filter/group/order/navigation有测试或代码证据 | 完整配置/filter/search与真实跨Bot Host未验；TSX + Host |
@@ -47,6 +47,42 @@
 | SYS-02 · 1/27 | shared assets/theme/l10n/accessibility/keyboard/VoiceOver | `src/ui/*`, theme, keymap usage | NSH accessibility roles/system theme APIs | 结构/键盘某些测试通过 | 全量读屏、动态文字、reduced motion、RTL/跨平台实际 review未完成；UI/QA |
 | DATA-01 · 1/27 | shared models/store/cache/paging/old-host compatibility | `features/contracts.ts`, `app/store.ts`, history adapters | `contract.md`, chat/history/projection contracts | projection/history/session tests included in 543 | 旧Host矩阵、升级/恢复持久化和真实EventSource未全验；native + TSX + Host |
 | DIST-01 · 1/27 | desktop build config, installer/update/uninstall/data retention | `nsh-client/nsh.json`, package workflow | NSH package/updater signatures | macOS arm64 ad-hoc package built and codesign integrity verified | 未安装启动；无跨平台build/upgrade/uninstall与Developer ID notarization；release owner/目标平台CI |
+
+## 27 项三层状态速查
+
+此表把“实现存在”“有结构测试”和“真实目标门槛”拆开；它不替代上面的逐项证据。`源码部分`表示有可定位 TSX/native 接线但未覆盖完整官方职责；`结构测试局部`表示有代码级/fixture 用例，不表示真实系统或 Host 行为；`真实门槛未闭合`均不计产品完成分。
+
+| ID | 源码状态 | 结构测试状态 | 真机/Host/OS/视觉门槛 |
+| --- | --- | --- | --- |
+| WIN-01 | 源码部分 | 结构测试局部 | 安装启动、退出恢复、多屏/deep-link、WindowServer 视觉 |
+| WIN-02 | 源码部分 | 结构测试局部 | 隔离真实 Host 的离线/连接/恢复生命周期 |
+| NAV-01 | 源码部分 | 结构测试局部 | 桌面命令事件、多窗口路由与真实窗口可见验收 |
+| BOT-01 | 源码部分 | 结构测试局部 | 真实 roster/SSE、拖放与多 Bot Host 验收 |
+| BOT-02 | 源码部分 | 结构测试局部 | Group/import 冲突、FolderPicker、Host 完整读回 |
+| BOT-03 | 源码部分 | 结构测试局部 | Memory 来源/容量及 Host 持久性 |
+| CHAT-01 | 源码部分 | 结构测试局部 | 真实 SSE、历史分页/滚动及可访问性 |
+| CHAT-02 | 源码部分 | 结构测试局部 | OS clipboard/paste/drop、真实 Host 上传与平台权限 |
+| CHAT-03 | 源码部分 | 结构测试局部 | 旧 Host/entry schema 行为矩阵与真实 receipts |
+| CHAT-04 | 源码部分 | 结构测试局部 | 真实 transcript/events、PR/diff 与 Host 队列回执 |
+| THREAD-01 | 源码部分 | 结构测试局部 | 跨 Bot Host 配置/筛选/历史读回 |
+| WORK-01 | 源码部分 | 结构测试局部 | Host run 生命周期、自动保存及真实画布视觉/手势 |
+| EXT-01 | 源码部分 | 结构测试局部 | 隔离 catalog/OAuth/vault 与多 computer 操作 |
+| ROUT-01 | 源码部分 | 结构测试局部 | FolderPicker、真实 schedule/webhook/secret/Host 状态 |
+| LIB-01 | 源码部分 | 结构测试局部 | Disposable VM 中系统保存/取消/覆盖/default-app 与 Host 文件 |
+| SETTINGS-01 | 源码部分 | 结构测试局部 | 系统通知/存储重启、账户与 OS 偏好验收 |
+| SETTINGS-02 | 源码部分 | 结构测试局部 | 隔离账户/Cloud/配对/Remote；Remote 保持关闭，SSH unsupported |
+| SETTINGS-03 | 源码部分 | 结构测试局部 | 麦克风/朗读权限与平台验收；实时 Call 无等价 API |
+| SETTINGS-04 | 源码部分 | 结构测试局部 | 真实 Usage Host 数据与平台托盘视觉 |
+| SETTINGS-05 | 源码部分 | 结构测试局部 | 当前没有可信 release feed/signing roots；不可猜测联网更新源 |
+| SCREEN-01 | 未实现 | 无结构测试 | 需 screen stream/WebRTC/input contract、权限与硬件环境 |
+| ISLAND-01 | 未实现 | 无结构测试 | 需 notch/Island 原生几何/API及真机验收 |
+| TRAY-01 | 源码部分 | 结构测试局部 | 真实系统菜单窗口、多平台 tray 与视觉验收 |
+| SYS-01 | 源码部分 | 结构测试局部 | Keychain、OAuth、通知、剪贴板、picker 等各平台权限验收 |
+| SYS-02 | 源码部分 | 结构测试局部 | VoiceOver/读屏、动态字号、reduced motion、RTL及真实视觉 review |
+| DATA-01 | 源码部分 | 结构测试局部 | 旧 Host 矩阵、升级/恢复持久化及真实 EventSource |
+| DIST-01 | 源码部分 | 结构测试局部 | 安装启动、升级回滚卸载、跨平台与 Developer ID/notarization |
+
+**汇总**：27/27 均有未闭合真实目标门槛，故严格产品完成率仍为 0/27；其中 25 项有部分源码与结构测试，2 项（SCREEN-01、ISLAND-01）当前未实现且无结构测试。后续逐项关闭门槛时更新此表与证据，不按页面数量/测试数量主观折算。
 
 ## 外部验收分层（不可被测试数替代）
 
