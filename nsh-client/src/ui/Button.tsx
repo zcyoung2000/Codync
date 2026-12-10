@@ -10,6 +10,7 @@ export function Button(props: {
   disabled?: boolean;
   busy?: boolean;
   onPress?: () => void;
+  onMouseEnter?: () => void;
   testID?: string;
   iconOnly?: boolean;
 }) {
@@ -20,6 +21,7 @@ export function Button(props: {
     disabled={props.disabled}
     busy={props.busy}
     onPress={props.onPress}
+    onMouseEnter={props.onMouseEnter}
     class={`min-h-8 flex-row items-center justify-center gap-2 rounded-md px-3 py-1.5 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 motion-reduce:transition-none transition-colors duration-100 ${
       props.variant === "primary" ? "bg-primary hover:bg-primary/90 active:bg-primary/80" :
       props.variant === "danger" ? "bg-destructive hover:bg-destructive/90 active:bg-destructive/80" :

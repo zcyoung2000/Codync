@@ -200,7 +200,11 @@ export function createConversation(store: AppStore): Conversation {
   const port: Conversation = {
     session: store.chatSession, target, messages,
     acknowledgeSavedDrafts: source => flush(source),
-    bots: () => store.bots().map(bot => ({ id: string(bot.id), name: string(bot.name), online: store.online() && object(bot.config).offline !== true && object(bot.config).deleted !== true })),
+    bots: () => store.bots().map(bot => {
+      const config = object(bot.config);
+      return { id: string(bot.id), name: string(bot.name), online: store.online() && config.offline !== true && config.deleted !== true,
+        description: string(config.description), avatarColor: string(config.avatarColor), avatarShape: string(config.avatarShape) };
+    }),
     bot: () => port.bots().find(bot => bot.id === target()?.botId) ?? null,
     threads: () => store.bots().flatMap(bot => array(object(bot.config).work).map(object).filter(task => string(task.id) && string(task.thread)).map(task => ({ botId: string(bot.id), taskId: string(task.id), threadId: string(task.thread), title: string(task.title), status: string(task.status) }))),
     history: () => {

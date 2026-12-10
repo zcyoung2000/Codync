@@ -12,6 +12,9 @@ export interface ChatBot {
   id: string;
   name: string;
   online: boolean;
+  description?: string;
+  avatarColor?: string;
+  avatarShape?: string;
 }
 
 export interface ChatEntry {

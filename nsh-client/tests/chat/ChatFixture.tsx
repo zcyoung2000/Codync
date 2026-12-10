@@ -22,6 +22,7 @@ function Fixture() {
   const messages = signal<ChatEntry[]>(mainMessages);
   const online = signal(true);
   const groupMode = signal(false);
+  const groupOwner = signal("bot-a");
   const working = signal(false);
   const filesAllowed = signal(true);
   const hasOlder = signal(true);
@@ -37,16 +38,18 @@ function Fixture() {
   });
   const client: FeatureClient = {
     online: () => online(), botId: () => target().botId, botConfig: (): JsonObject => {
-      const id = target().botId;
-      if (groupMode()) return { id, kind: "group", members: ["bot-a", "bot-b"] };
-      return { id, kind: "agent" };
+      if (groupMode()) return { id: groupOwner(), kind: "group", members: ["bot-a", "bot-b"] };
+      return { id: target().botId, kind: "agent" };
     },
     read: async () => { throw new Error("fixture 不调用真实读取 API"); },
     mutate: async () => { throw new Error("fixture 不调用真实变更 API"); },
     notify: value => notice.set(value),
   };
   const conversation: Conversation = {
-    session, target: () => target(), bots: () => [{ id: "bot-a", name: "Ada Lovelace", online: online() }, { id: "bot-b", name: "Alan Turing", online: online() }],
+    session, target: () => target(), bots: () => [
+      { id: "bot-a", name: "Ada Lovelace", online: online(), description: "Fixture 分析 Bot", avatarColor: "violet", avatarShape: "squircle" },
+      { id: "bot-b", name: "Alan Turing", online: online(), description: "Fixture 编码 Bot", avatarColor: "blue", avatarShape: "hex" },
+    ],
     bot: () => ({ id: target().botId, name: target().botId === "bot-a" ? "Ada Lovelace" : "Alan Turing", online: online() }),
     messages: () => messages(),
     threads: () => [threadOne, threadTwo].map(row => ({ botId: row.botId, taskId: row.taskId!, threadId: row.threadId!, title: row.taskId === "task-1" ? "可回复任务" : "只读任务", status: "working" })),
@@ -93,7 +96,7 @@ function Fixture() {
     <Text class="text-xs text-muted-foreground">隔离 TSX fixture · 无 Host、系统 picker 或剪贴板调用</Text>
     <View class="flex-row flex-wrap gap-1 p-2">
       <Button label="Fixture Bot A" onPress={() => move(targetA)} />
-      <Button label="Fixture 群聊" onPress={() => { groupMode.set(true); move(targetA); }} />
+      <Button label="Fixture 群聊" onPress={() => { groupOwner.set("bot-a"); groupMode.set(true); move(targetA); }} />
       <Button label="Fixture Bot B" onPress={() => move(targetB)} />
       <Button label="Fixture 线程一" onPress={() => move(threadOne)} />
       <Button label="Fixture 只读线程" onPress={() => move(threadTwo)} />

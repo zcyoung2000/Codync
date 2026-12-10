@@ -77,14 +77,36 @@ test("composer submits with Return and preserves Shift-Return line breaks", asyn
 test("group composer offers configured members and Return selects before sending", async () => {
   const app = await open("./ChatFixture.tsx", { width: 800, height: 800 });
   await app.press("label:Fixture 群聊");
-  await app.type("id:chat-input", "请看一下 @al");
+  await app.type("id:chat-input", "请看一下 @a");
   expect(app.shows("label:@Alan Turing")).toBe(true);
-  await app.submit("id:chat-input");
+  expect(app.texts().join("\n")).toContain("Fixture 编码 Bot");
+  await app.keyboard.press("arrowdown");
+  await app.keyboard.press("enter");
   expect(app.value("id:chat-input")).toBe("请看一下 @Alan Turing ");
   expect(app.texts().join("\n")).not.toContain('"operation":"send"');
   await app.submit("id:chat-input");
   expect(app.texts().join("\n")).toContain('"operation":"send"');
   expect(app.texts().join("\n")).toContain('"text":"请看一下 @Alan Turing "');
+}, 30_000);
+
+test("group mention Tab picks, Escape dismisses until the draft changes, and stale scopes show no members", async () => {
+  const app = await open("./ChatFixture.tsx", { width: 800, height: 800 });
+  await app.press("label:Fixture 群聊");
+  await app.type("id:chat-input", "@al");
+  await app.keyboard.press("tab");
+  expect(app.value("id:chat-input")).toBe("@Alan Turing ");
+  await app.clear("id:chat-input");
+  await app.type("id:chat-input", "@al");
+  await app.keyboard.press("escape");
+  expect(app.shows("id:chat-mention-suggestions")).toBe(false);
+  await app.type("id:chat-input", "a");
+  expect(app.shows("id:chat-mention-suggestions")).toBe(true);
+  await app.press("label:Fixture Bot B");
+  await app.type("id:chat-input", "@al");
+  expect(app.shows("id:chat-mention-suggestions")).toBe(false);
+  await app.press("label:Fixture 线程一");
+  await app.type("id:chat-input", "@al");
+  expect(app.shows("id:chat-mention-suggestions")).toBe(false);
 }, 30_000);
 
 test("narrow TSX fixture preserves the long-content controls for later visual inspection", async () => {

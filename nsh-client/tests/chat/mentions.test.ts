@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { mentionSuggestions, returnMentions, withMention } from "../../src/features/chat/mentions";
+import { mentionMenuAction, mentionSuggestions, returnMentions, withMention } from "../../src/features/chat/mentions";
 
 const members = [{ id: "ada", name: "Ada Lovelace" }, { id: "alan", name: "Alan Turing" }];
 
@@ -17,4 +17,19 @@ test("choosing a mention replaces only its active suffix and leaves room-wide me
   expect(returnMentions("@al")).toBe(true);
   expect(returnMentions("@all")).toBe(false);
   expect(returnMentions("thanks @EVERYONE ")).toBe(false);
+});
+
+test("mention keyboard handling is focus, caret, composition and modifier gated", () => {
+  const modifiers = { shift: false, alt: false, control: false, platform: false };
+  const state = { focused: true, composing: false, caretAtEnd: true, visible: true, returnPicks: true };
+  expect(mentionMenuAction("ArrowDown", modifiers, state)).toBe("down");
+  expect(mentionMenuAction("ArrowUp", modifiers, state)).toBe("up");
+  expect(mentionMenuAction("Tab", modifiers, state)).toBe("pick");
+  expect(mentionMenuAction("Enter", modifiers, state)).toBe("pick");
+  expect(mentionMenuAction("Escape", modifiers, { ...state, caretAtEnd: false })).toBe("dismiss");
+  expect(mentionMenuAction("ArrowDown", modifiers, { ...state, focused: false })).toBe(null);
+  expect(mentionMenuAction("ArrowDown", modifiers, { ...state, composing: true })).toBe(null);
+  expect(mentionMenuAction("ArrowDown", modifiers, { ...state, caretAtEnd: false })).toBe(null);
+  expect(mentionMenuAction("Tab", { ...modifiers, shift: true }, state)).toBe(null);
+  expect(mentionMenuAction("Enter", modifiers, { ...state, returnPicks: false })).toBe(null);
 });

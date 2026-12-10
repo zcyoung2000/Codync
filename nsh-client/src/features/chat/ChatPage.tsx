@@ -16,7 +16,8 @@ import { canCopy, copyText, decisionChoices, entryFiles, fileCurrent, fileKey, f
 import { copyChatText, copyVerifiedImage } from "./copy-image";
 import { readGrantedFiles } from "./uploads";
 import { createComposerAccessory } from "./accessory";
-import { mentionSuggestions, returnMentions, withMention } from "./mentions";
+import { mentionMenuAction, mentionSuggestions, returnMentions, withMention } from "./mentions";
+import { BOT_AVATAR_COLORS } from "../bots/avatar";
 import { FindBar } from "./FindBar";
 
 export interface ChatPageProps {
@@ -233,17 +234,63 @@ function Composer(props: PaneProps) {
   const session = () => { props.pulse(); return port.session; };
   const draft = () => session().draft(target);
   const state = () => session().sendState(target);
+  const inputFocused = signal(false);
+  const composing = signal(false);
+  const selection = signal({ start: 0, end: 0 });
+  const dismissedDraft = signal<string | null>(null);
+  const highlight = signal({ draft: "", index: 0 });
   const mentions = () => {
     const config = props.client.botConfig();
     if (target.taskId || target.threadId || props.client.botId() !== target.botId || config.id !== target.botId || config.kind !== "group") return [];
     const ids = new Set(array(config.members).map(value => string(value)).filter(Boolean));
-    return props.conversation.bots().filter(bot => ids.has(bot.id) && bot.id !== target.botId && bot.name.trim()).map(bot => ({ id: bot.id, name: bot.name }));
+    return props.conversation.bots().filter(bot => ids.has(bot.id) && bot.id !== target.botId && bot.name.trim());
   };
-  const suggestions = () => mentionSuggestions(draft().text, mentions());
+  const suggestions = () => dismissedDraft() === draft().text ? [] : mentionSuggestions(draft().text, mentions());
+  const mentionIndex = () => {
+    const text = draft().text;
+    const count = suggestions().length;
+    return count && highlight().draft === text ? Math.min(highlight().index, count - 1) : 0;
+  };
+  const caretAtEnd = () => selection().start === draft().text.length && selection().end === draft().text.length;
+  const mentionCaptureKeys = () => {
+    if (!inputFocused() || composing() || !suggestions().length) return [];
+    const keys: string[] = [];
+    if (caretAtEnd()) {
+      keys.push("arrowup", "arrowdown");
+      if (returnMentions(draft().text)) keys.push("enter");
+    }
+    return keys;
+  };
   const chooseMention = (member: { id: string; name: string }) => {
     if (!sameTarget(port.target(), target) || !suggestions().some(candidate => candidate.id === member.id)) return;
     run(props.client, () => session().editCurrent(port, target, { text: withMention(draft().text, member) }));
+    input?.focus();
   };
+  const onMentionKeyDown = (event: { key: string; modifiers: { shift: boolean; alt: boolean; control: boolean; platform: boolean } }) => {
+    const items = suggestions();
+    const text = draft().text;
+    const action = mentionMenuAction(event.key, event.modifiers, { focused: inputFocused(), composing: composing(), caretAtEnd: caretAtEnd(), visible: items.length > 0, returnPicks: returnMentions(text) });
+    if (action === "up" || action === "down") {
+      const index = mentionIndex();
+      highlight.set({ draft: text, index: (index + (action === "down" ? 1 : items.length - 1)) % items.length });
+    } else if (action === "pick") chooseMention(items[mentionIndex()]!);
+    else if (action === "dismiss") dismissedDraft.set(text);
+  };
+  const avatarColor = (member: { avatarColor?: string }) => BOT_AVATAR_COLORS.find(color => color.value === member.avatarColor)?.hex ?? "#777777";
+  const avatarRadius = (member: { avatarShape?: string }) => member.avatarShape === "tablet" ? 7
+    : member.avatarShape === "squircle" ? 8 : member.avatarShape === "wedge" ? 5 : member.avatarShape === "hex" ? 4 : 12;
+  effect(() => {
+    const active = inputFocused() && !composing() && suggestions().length > 0;
+    if (!active) return;
+    const unbindEscape = keymap.bind("escape", () => {
+      if (inputFocused() && !composing() && suggestions().length) dismissedDraft.set(draft().text);
+    }, { when: "always", overFocused: true });
+    const unbindTab = caretAtEnd() ? keymap.bind("tab", () => {
+      const items = suggestions();
+      if (inputFocused() && !composing() && caretAtEnd() && items.length) chooseMention(items[mentionIndex()]!);
+    }, { when: "always", overFocused: true }) : undefined;
+    return () => { unbindEscape(); unbindTab?.(); };
+  });
   const height = signal(40);
   const picking = signal(false);
   const readingFiles = signal(false);
@@ -280,7 +327,10 @@ function Composer(props: PaneProps) {
   const send = () => { void session().send(port, target, props.client.online()); };
   const submit = () => {
     const choices = suggestions();
-    if (choices.length && returnMentions(draft().text)) chooseMention(choices[0]!);
+    const action = mentionMenuAction("Enter", { shift: false, alt: false, control: false, platform: false }, {
+      focused: inputFocused(), composing: composing(), caretAtEnd: caretAtEnd(), visible: choices.length > 0, returnPicks: returnMentions(draft().text),
+    });
+    if (action === "pick") chooseMention(choices[mentionIndex()]!);
     else send();
   };
   const stop = () => { void session().stop(port, target, props.client.online()); };
@@ -326,10 +376,21 @@ function Composer(props: PaneProps) {
       <Button label={`移除附件 ${file().name}`} variant="ghost" onPress={() => run(props.client, () => session().editCurrent(port, target, { files: draft().files.filter(item => item.id !== file().id) }))} />
     </View>}</Each>
     <If when={suggestions().length}><View testID="chat-mention-suggestions" class="flex-row flex-wrap gap-2">
-      <Each of={suggestions()}>{member => <Button label={`@${member().name}`} variant="secondary" onPress={() => chooseMention(member())} />}</Each>
+      <Each of={suggestions()}>{(member, index) => <Button testID={`chat-mention-option-${index()}`} label={`@${member().name}`} selected={mentionIndex() === index()} variant="secondary"
+        onMouseEnter={() => highlight.set({ draft: draft().text, index: index() })} onPress={() => chooseMention(member())}>
+        <View style={{ width: 24, height: 24, borderRadius: avatarRadius(member()), backgroundColor: avatarColor(member()) }} class="items-center justify-center">
+          <Text class="text-xs font-semibold text-white">{member().name.slice(0, 1).toUpperCase()}</Text>
+        </View>
+        <View class="min-w-0 flex-1 items-start"><Text class="text-sm text-foreground">{member().name}</Text>
+          <If when={member().description}><Text class="text-xs text-muted-foreground">{member().description}</Text></If>
+        </View>
+      </Button>}</Each>
     </View></If>
     <Input ref={input} testID="chat-input" accessibilityLabel={target.threadId ? "线程消息" : "聊天消息输入"} value={draft().text}
-      onChange={({ value }) => run(props.client, () => session().editCurrent(port, target, { text: value }))} multiline readonly={port.activity().talk === false}
+      captureKeys={mentionCaptureKeys()} onFocus={() => inputFocused.set(true)} onBlur={() => inputFocused.set(false)}
+      onCompositionChange={event => composing.set(event.composing)} onSelectionChange={event => selection.set({ start: event.start, end: event.end })}
+      onKeyDown={onMentionKeyDown}
+      onChange={({ value }) => { if (dismissedDraft() !== null && dismissedDraft() !== value) dismissedDraft.set(null); run(props.client, () => session().editCurrent(port, target, { text: value })); }} multiline readonly={port.activity().talk === false}
       submitBehavior="submit" returnKeyType="send" onSubmit={submit} placeholder={target.threadId ? "回复此工作线程…" : "输入消息…"} autoCorrect={false}
       onContentSizeChange={({ size }) => height.set(Math.max(40, Math.min(160, size.height)))} style={{ height: height() + 16 }}
       pasteMaxSize={MAX_FILE_BYTES} pasteBehavior="report" onPaste={event => {
