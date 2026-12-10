@@ -95,8 +95,18 @@ function ConversationPane(props: PaneProps) {
   let list: ListRef | undefined;
   let alive = true;
   let quoteJumpRequest = 0;
+  let lastUserMessageKey = rows().messages.at(-1)?.kind === "user" ? entryKey(entryTarget(rows().messages.at(-1)!)) : null;
   cleanup(() => { alive = false; quoteJumpRequest++; previewRequest.cancel(); });
   effect(() => port.session.reconcile(port.messages()));
+  effect(() => {
+    const latest = rows().messages.at(-1);
+    if (latest?.kind !== "user") return;
+    const key = entryKey(entryTarget(latest));
+    if (lastUserMessageKey === key) return;
+    lastUserMessageKey = key;
+    awayFromEnd.set(false);
+    list?.scrollToEnd({ animated: false });
+  });
   const openFind = () => { findOpen.set(true); findFocus.update(value => value + 1); };
   keymap.bind("mod+f", openFind);
 

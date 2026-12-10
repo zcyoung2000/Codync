@@ -29,6 +29,10 @@ function Fixture() {
   const working = signal(false);
   const filesAllowed = signal(true);
   const hasOlder = signal(true);
+  const olderMode = signal<"normal" | "noProgress" | "endless">("normal");
+  const olderReads = signal(0);
+  const holdOlder = signal(false);
+  let releaseOlder: (() => void) | null = null;
   const dispatch = signal("");
   const notice = signal("");
   const recognition = signal("假识别 fixture，未调用 Speech/麦克风");
@@ -66,15 +70,23 @@ function Fixture() {
     activity: () => ({ working: working(), canStop: working(), talk: target().taskId !== "task-2", talkFiles: target().taskId !== "task-2" && filesAllowed(), canQueueActions: true }),
     send: async (owner, text, files, reply) => {
       dispatch.set(JSON.stringify({ operation: "send", owner, text, files, reply }));
+      const seq = Math.max(0, ...messages().map(row => row.seq)) + 1;
+      messages.update(rows => [...rows, { ...message(`sent-${seq}`, owner.threadId ?? owner.botId), seq, kind: "user", text, data: { status: "sent", ...(reply ? { replyTo: { id: reply.id, author: reply.author, text: reply.text, ...(reply.part ? { part: true } : {}), ...(reply.artifact ? { artifact: reply.artifact } : {}) } } : {}) } }]);
       return sendReceipt(owner);
     },
     reviewSend: async (owner, id) => sendReceipt(owner, "unknown", id),
     stop: async owner => { dispatch.set(JSON.stringify({ operation: "stop", owner })); working.set(false); return actionReceipt(owner); },
     loadOlder: async owner => {
       if (!hasOlder()) return;
-      hasOlder.set(false);
-      messages.update(rows => [{ ...message("older-message", owner.threadId ?? owner.botId), seq: 0, text: "更早的历史消息" }, ...rows]);
-      dispatch.set("loaded-older");
+      const read = olderReads() + 1;
+      olderReads.set(read);
+      dispatch.set(`history-read:${read}`);
+      if (holdOlder()) await new Promise<void>(resolve => { releaseOlder = resolve; });
+      if (target().botId !== owner.botId || target().epoch !== owner.epoch || target().threadId !== owner.threadId) return;
+      if (olderMode() === "noProgress") return;
+      if (olderMode() === "normal") hasOlder.set(false);
+      const targetPage = olderMode() === "normal" && read === 1;
+      messages.update(rows => [{ ...message(targetPage ? "older-message" : `history-page-${read}`, owner.threadId ?? owner.botId), seq: Math.max(0, 6 - read), text: targetPage ? "更早的历史消息" : `历史页 ${read}` }, ...rows]);
     },
     refresh: async () => { dispatch.set("refreshed"); },
     selectThread: async (_owner, thread) => move(thread ? { botId: thread.botId, taskId: thread.taskId, threadId: thread.threadId, epoch: 0 } : { botId: target().botId, epoch: 0 }),
@@ -110,6 +122,11 @@ function Fixture() {
       <Button label="Fixture 线程一" onPress={() => move(threadOne)} />
       <Button label="Fixture 只读线程" onPress={() => move(threadTwo)} />
       <Button label="Fixture 仅文字" onPress={() => filesAllowed.set(false)} />
+      <Button label="Fixture 无更早页" onPress={() => hasOlder.set(false)} />
+      <Button label="Fixture 历史无进展" onPress={() => olderMode.set("noProgress")} />
+      <Button label="Fixture 历史持续有页" onPress={() => olderMode.set("endless")} />
+      <Button label="Fixture 暂停历史读取" onPress={() => holdOlder.set(true)} />
+      <Button label="Fixture 释放历史读取" onPress={() => { holdOlder.set(false); releaseOlder?.(); releaseOlder = null; }} />
       <Button label="Fixture 流式与队列" onPress={() => { working.set(true); messages.update(rows => [...rows.filter(row => row.id !== "streaming"), { ...message("streaming", target().threadId ?? target().botId), seq: 100, text: "正在流式输出", data: { final: false } }]); }} />
       <Button label="Fixture 追加流式" onPress={() => messages.update(rows => rows.map(row => row.id === "streaming" ? { ...row, rev: (row.rev ?? 0) + 1, text: `${row.text}\n${paragraph}` } : row))} />
       <Button label="Fixture 离线" onPress={() => online.set(!online())} />
@@ -127,6 +144,7 @@ function Fixture() {
     </View>} />
     <Text testID="fixture-lane" class="text-xs">{laneKey(target())}</Text>
     <Text testID="fixture-dispatch" class="text-xs">{dispatch()}</Text>
+    <Text testID="fixture-history-reads" class="text-xs">history-reads:{olderReads()}</Text>
     <Text testID="fixture-notice" class="text-xs">{notice()}</Text>
     <Text testID="fixture-recognition" class="text-xs">{recognition()}</Text>
   </View>;

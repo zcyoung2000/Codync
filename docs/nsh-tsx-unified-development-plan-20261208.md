@@ -52,7 +52,7 @@
 
 ### U3 — 主聊天、消息、历史、发送与附件
 
-- **状态**：已接线待验收；TSX 主聊天分页状态层与 final `mainHistory` bridge 接入，支持可信窗口/journal 的静态状态逻辑；聊天发送、草稿、停止回执、附件暂存等多项基础路径有源码和局部隔离证据。最终 native 绑定、统一类型及真实 Host E2E 未验收。
+- **状态**：已接线待验收；TSX 主聊天分页状态层与 final `mainHistory` bridge 接入，支持可信窗口/journal 的静态状态逻辑；聊天发送、草稿、停止回执、附件暂存、引用按需旧页跳转与发送后回到最新等路径有源码和局部隔离证据。最终 native 绑定、统一类型及真实 Host E2E 未验收。
 - **范围**：`CHAT-01/02/03` 的基础路径：主聊天首载/refetch/分页/SSE/撤回、正文/队列发送与失败恢复、停止原请求审阅、草稿/引用、文件选择/切片上传/发送/移除、状态卡和基础 markdown/trace/permission/decision。
 - **前置**：U0；精确 `mainHistory` typed read + window/journal contract；NSH `File`/`Uint8Array` 与 Session upload declarations；保留 Session/Bot/selection/history generation 身份。
 - **完成定义**：成功 refetch 仅在新窗口成功后替换旧缓存；失败保留旧页；每个 Bot 连续消费有界 journal；缺口/overflow 取消迟到页并安全重基；发送/停止结果按 terminal receipt 显示；附件只消费一次，Unknown 不重发，失败草稿可显式恢复/放弃。
@@ -849,3 +849,11 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **实现**：显式点击未载入引用后顺序读取最多20个旧页，命中 exact entry ID 后滚动；target/组件身份变化后不再发后续页，失败、无进展、无更多历史和页数上限均停止并提示。没有重试或越过 cursor/window/journal 规则。
 - **验证**：最终实现复验 `nsh test tests/chat/QuoteJump.test.tsx` 1/1；`nsh check App.tsx`、`nsh build App.tsx` 通过（940.7 KB JS、3.7 MB bytecode）。隔离 fixture，不代表真实 Host/SSE 或大历史 WindowServer 体验；full runner/package 未运行。
 - **剩余**：CHAT-01 与27-ID严格完成率不变；真实分页/event stream、滚动稳定性和屏幕阅读器验收未闭合。U0 矩阵已同步。
+
+### U3y — CHAT-01 发送后恢复最新消息跟随
+
+- **状态**：TSX 实现及本地定向验证通过；Host/可见平台验收未完成。
+- **官方依据**：`official-electron/apps/desktop/src/renderer/views/chat/ChatLog.tsx` 明确“用户发送的消息会将聊天带回最新”，而普通内容增长不会擅自改变用户是否跟随最新的状态。
+- **实现**：`ChatPage` 观察最后一条消息的精确 entry key；新增末条 user message 时清除“回到最新”状态并调用现有 NSH `ListRef.scrollToEnd`。其它消息增长仍由 `maintainVisibleContentPosition` 处理，不强制将阅读旧历史的用户拉到底部。
+- **验证**：`nsh test tests/chat/AutoFollow.test.tsx` 1/1，`nsh test tests/chat/QuoteJump.test.tsx` 5/5；`nsh check App.tsx` 与 `nsh build App.tsx` 通过（941.1 KB JS、3.7 MB bytecode）。Fake ChatFixture，不代表真实 SSE、Host或 WindowServer滚动；全量runner/package未运行。
+- **剩余**：完整 CHAT-01 与27-ID严格完成率不变；真实消息时序、历史窗口滚动、可访问性依然未验。agentCommands native projection 的准确提交信息待 e5 补发，本阶段未集成/未接 slash。
