@@ -87,6 +87,8 @@ pub struct Snapshot {
     pub send_succeeded: bool,
     /// Per-request send outcomes remain available until the UI acknowledges them.
     pub send_results: BTreeMap<u64, bool>,
+    pub api_action_result_id: u64,
+    pub api_action_result_label: String,
     pub notice: String,
     /// Whether the last accepted user message has reached a final agent reply.
     pub response_state: String,
@@ -120,6 +122,8 @@ impl Default for Snapshot {
             send_result_id: 0,
             send_succeeded: false,
             send_results: BTreeMap::new(),
+            api_action_result_id: 0,
+            api_action_result_label: String::new(),
             notice: "使用官方 Rust codync-host；可通过环境变量覆盖地址和 Token。".into(),
             response_state: "idle".into(),
             response_bot_id: None,
@@ -704,17 +708,15 @@ fn select_bot(config: &Config, state: &Arc<Mutex<Snapshot>>, bot_id: String) {
             return;
         }
     };
-    {
-        let mut current = state.lock().expect("state lock");
-        current.selected_bot = Some(bot_id.clone());
-        current.selected_thread = None;
-        current.messages.clear();
-        current.trace_messages.clear();
-        current.response_state = "idle".into();
-        current.response_bot_id = None;
-        current.response_after_seq = 0;
-        current.notice = format!("正在加载 {} 的聊天历史…", bot_name(&current.bots, &bot_id));
-    }
+    select_bot_with_token(config, state, bot_id, &token);
+}
+
+fn select_bot_with_token(
+    config: &Config,
+    state: &Arc<Mutex<Snapshot>>,
+    bot_id: String,
+    token: &str,
+) {
     let client = match Client::builder().timeout(Duration::from_secs(20)).build() {
         Ok(client) => client,
         Err(error) => {
@@ -722,10 +724,28 @@ fn select_bot(config: &Config, state: &Arc<Mutex<Snapshot>>, bot_id: String) {
             return;
         }
     };
+    let previous = {
+        let mut current = state.lock().expect("state lock");
+        let previous = (
+            current.selected_bot.take(),
+            current.selected_thread.take(),
+            std::mem::take(&mut current.messages),
+            std::mem::take(&mut current.trace_messages),
+            std::mem::take(&mut current.response_state),
+            current.response_bot_id.take(),
+            std::mem::take(&mut current.response_after_seq),
+        );
+        current.selected_bot = Some(bot_id.clone());
+        current.response_state = "idle".into();
+        current.response_bot_id = None;
+        current.response_after_seq = 0;
+        current.notice = format!("正在加载 {} 的聊天历史…", bot_name(&current.bots, &bot_id));
+        previous
+    };
     match api_call(
         &client,
         config,
-        &token,
+        token,
         "history",
         json!({"botId": bot_id, "beforeSeq": i64::MAX, "limit": 200}),
     ) {
@@ -769,7 +789,30 @@ fn select_bot(config: &Config, state: &Arc<Mutex<Snapshot>>, bot_id: String) {
                 )
             );
         }
-        Err(error) => set_offline(state, format!("读取聊天历史失败：{error}")),
+        Err(error) => {
+            {
+                let mut current = state.lock().expect("state lock");
+                if current.selected_bot.as_deref() == Some(bot_id.as_str()) {
+                    let (
+                        selected_bot,
+                        selected_thread,
+                        messages,
+                        trace_messages,
+                        response_state,
+                        response_bot_id,
+                        response_after_seq,
+                    ) = previous;
+                    current.selected_bot = selected_bot;
+                    current.selected_thread = selected_thread;
+                    current.messages = messages;
+                    current.trace_messages = trace_messages;
+                    current.response_state = response_state;
+                    current.response_bot_id = response_bot_id;
+                    current.response_after_seq = response_after_seq;
+                }
+            }
+            set_offline(state, format!("读取聊天历史失败：{error}"));
+        }
     }
 }
 
@@ -1345,6 +1388,8 @@ fn api_action(
             if method != "markRead" {
                 current.notice = format!("{label}成功");
             }
+            current.api_action_result_id = current.api_action_result_id.saturating_add(1);
+            current.api_action_result_label = label.clone();
             if stopped_bot.is_some() && current.response_bot_id == stopped_bot {
                 current.response_state = "stopped".into();
                 current.response_bot_id = None;
@@ -1369,6 +1414,8 @@ fn api_action(
         Err(error) => {
             let mut current = state.lock().expect("state lock");
             current.notice = format!("{label}失败：{error}");
+            current.api_action_result_id = current.api_action_result_id.saturating_add(1);
+            current.api_action_result_label = label;
         }
     }
 }
@@ -2098,5 +2145,89 @@ mod tests {
         );
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].text, "ab");
+    }
+
+    #[test]
+    fn failed_history_request_preserves_previous_conversation_snapshot() {
+        use std::io::{BufRead, BufReader, Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut content_length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line == "\n" {
+                    break;
+                }
+                if let Some(value) = line
+                    .strip_prefix("content-length:")
+                    .or_else(|| line.strip_prefix("Content-Length:"))
+                {
+                    content_length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut request_body = vec![0; content_length];
+            reader.read_exact(&mut request_body).unwrap();
+            let body = r#"{"error":"offline fixture"}"#;
+            write!(
+                stream,
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        });
+        let message = Message {
+            id: "old-entry".into(),
+            bot_id: "old-bot".into(),
+            seq: 7,
+            kind: "user".into(),
+            text: "existing conversation".into(),
+            status: "complete".into(),
+            data: json!({"text":"existing conversation"}),
+        };
+        let mut snapshot = Snapshot {
+            online: true,
+            selected_bot: Some("old-bot".into()),
+            messages: vec![message.clone()],
+            trace_messages: vec![message.clone()],
+            selected_thread: Some(ThreadSelection {
+                bot_id: "old-bot".into(),
+                task_id: "old-task".into(),
+                thread_id: "old-thread".into(),
+            }),
+            response_state: "streaming".into(),
+            response_bot_id: Some("old-bot".into()),
+            response_after_seq: 6,
+            ..Snapshot::default()
+        };
+        snapshot.notice = "existing status".into();
+        let state = Arc::new(Mutex::new(snapshot));
+        let config = Config {
+            base_url: format!("http://127.0.0.1:{port}"),
+            port,
+            host_bin: "fixture".into(),
+            token_path: PathBuf::new(),
+        };
+
+        select_bot_with_token(&config, &state, "new-bot".into(), "fixture-token");
+        server.join().unwrap();
+
+        let current = state.lock().unwrap();
+        assert_eq!(current.messages, vec![message.clone()]);
+        assert_eq!(current.trace_messages, vec![message]);
+        assert_eq!(current.selected_bot.as_deref(), Some("old-bot"));
+        assert_eq!(
+            current.selected_thread.as_ref().unwrap().thread_id,
+            "old-thread"
+        );
+        assert_eq!(current.response_state, "streaming");
+        assert_eq!(current.response_bot_id.as_deref(), Some("old-bot"));
+        assert_eq!(current.response_after_seq, 6);
+        assert!(!current.online);
     }
 }

@@ -1,4 +1,6 @@
+mod account_controls;
 mod account_journey;
+mod bot_settings;
 mod bot_template;
 mod chat_chrome;
 mod chat_ui;
@@ -17,7 +19,7 @@ mod remote_feature_tests;
 mod remote_qa;
 pub mod remote_transfer;
 use chat_ui::{bot_form, filtered_bots, fresh_bot, model_controls, native_menu, roster_preview};
-use nsh_base::MenuButtonItem;
+use nsh_base::{MenuButtonItem, title_bar};
 use pages::{
     ComputersPageProps, DetailsPanelProps, ExtensionsPageProps, SettingsPageProps, account_popover,
     computers_page, details_panel, extensions_page, load_prefs, load_ssh_profiles, network_page,
@@ -63,6 +65,13 @@ pub fn App() -> impl IntoElement {
                 remote_qa::surface_if_env()
                     .unwrap_or_else(|| text("隔离工作台启动条件不满足").into_element())
             });
+    }
+    #[cfg(debug_assertions)]
+    if std::env::var("NSH_QA_BOT_SETTINGS").as_deref() == Ok("1") {
+        return app_window()
+            .id("main")
+            .default_size(size(px(1200.0), px(800.0)))
+            .content(|| bot_settings_preview_surface().into_element());
     }
     let runtime = Runtime::start();
     let remote = runtime.remote().clone();
@@ -115,6 +124,8 @@ pub fn App() -> impl IntoElement {
     let roster_filter = signal("all".to_owned());
     let bot_form_draft = signal(fresh_bot());
     let reply_quote = signal(None::<Value>);
+    let mention_index = signal(0usize);
+    let mention_dismissed = signal(String::new());
     let pending_send = signal(Vec::<(u64, String, Vec<UploadFile>, bool, String)>::new());
     let saved_drafts = signal(std::collections::BTreeMap::<
         String,
@@ -136,6 +147,9 @@ pub fn App() -> impl IntoElement {
     let bot_setting_projects = signal(String::new());
     let bot_setting_permission = signal(String::new());
     let bot_setting_extra = signal(json!({}));
+    let bot_settings_saving = signal(false);
+    let bot_settings_action_before = signal(0_u64);
+    let bot_settings_permission_requested = signal(String::new());
     let page = signal("chat".to_owned());
     let settings_tab = signal("general".to_owned());
     let prefs_state = signal(load_prefs());
@@ -174,22 +188,11 @@ pub fn App() -> impl IntoElement {
     let login_site = signal(String::new());
     let login_user = signal(String::new());
     let login_pass = signal(String::new());
-    let visit_history = signal(vec!["chat".to_owned()]);
-    let visit_index = signal(0usize);
     let sidebar_hidden = signal(false);
     let push_page = move |next: &str| {
-        if page.get_untracked() == next {
-            return;
+        if page.get_untracked() != next {
+            page.set(next.to_owned());
         }
-        page.set(next.to_owned());
-        let mut hist = visit_history.get_untracked();
-        let idx = visit_index.get_untracked();
-        if idx + 1 < hist.len() {
-            hist.truncate(idx + 1);
-        }
-        hist.push(next.to_owned());
-        visit_index.set(hist.len() - 1);
-        visit_history.set(hist);
     };
 
     if std::env::var("CODYNC_DISABLE_ACCOUNT_BOOTSTRAP").as_deref() != Ok("1")
@@ -203,20 +206,7 @@ pub fn App() -> impl IntoElement {
     spawn(async move {
         loop {
             let callback = next_url_scheme_open_for(ACCOUNT_CALLBACK_SCHEME).await;
-            if !is_account_callback(&callback) {
-                continue;
-            }
-            let Some(attempt) =
-                account_journey::callback_attempt(&callback_runtime.remote().snapshot())
-            else {
-                continue;
-            };
-            let _ = callback_runtime
-                .remote()
-                .submit(RemoteOperation::FinishSignIn {
-                    attempt,
-                    callback: Secret::new(callback),
-                });
+            dispatch_account_callback(callback_runtime.remote(), callback);
         }
     });
 
@@ -236,6 +226,24 @@ pub fn App() -> impl IntoElement {
         } else {
             remote_notice.get_untracked()
         };
+        if bot_settings_saving.get_untracked()
+            && next.api_action_result_id > bot_settings_action_before.get_untracked()
+            && next.api_action_result_label == "保存 Bot 设置"
+        {
+            let requested_permission = bot_settings_permission_requested.get_untracked();
+            let target_bot_id = bot_setting_id.get_untracked();
+            let permission_saved = next
+                .bots
+                .iter()
+                .find(|bot| bot.id == target_bot_id)
+                .is_some_and(|bot| bot.config["permission"].as_str() == Some("auto"));
+            if requested_permission == "auto" && !permission_saved {
+                bot_setting_permission.set("ask".into());
+                remote_notice
+                    .set("当前 Host 未回传自动批准设置；已恢复默认询问，权限变更未确认。".into());
+            }
+            bot_settings_saving.set(false);
+        }
         if candidate != last_notice.get_untracked() {
             last_notice.set(candidate.clone());
             toast.set((!candidate.is_empty()).then_some(candidate));
@@ -570,7 +578,7 @@ pub fn App() -> impl IntoElement {
                             .unwrap_or_default(),
                     );
                     setting_permission
-                        .set(config["permission"].as_str().unwrap_or_default().to_owned());
+                        .set(config["permission"].as_str().unwrap_or("ask").to_owned());
                     bot_model_options_text.set(
                         serde_json::to_string(
                             &config["modelOptions"]
@@ -2444,78 +2452,59 @@ pub fn App() -> impl IntoElement {
                     ) = bot_settings;
                     let runtime = page_runtime.clone();
                     let delete_runtime = runtime.clone();
+                    let settings_snapshot = snapshot;
                     return scroll().flex_1().p_5().child(
                         view().gap_3()
                             .child(text("Bot 设置").text_size(px(22.0)).font_weight(FontWeight::SEMIBOLD))
-                            .child(text("通过官方 updateBot Host API 保存；字段只补丁已编辑的基础配置。")
+                            .child(text("通过官方 updateBot Host API 保存；未知扩展字段不写回。")
                                 .text_xs().text_color(move || theme().muted_foreground))
-                            .child(setting_field("名称", setting_name, "Bot 名称"))
-                            .child(setting_field("说明", setting_description, "Bot 用途说明"))
-                            .child(setting_field("Backend", setting_backend, "官方 agent backend id"))
-                            .child(setting_field("Model", setting_model, "模型 ID；留空清除"))
-                            .child(setting_field("Thinking / 模型选项", bot_model_options_text, "modelOptions JSON 对象；按 Agent 支持填写"))
-                            .child(setting_field("工作目录", setting_cwd, "绝对路径"))
-                            .child(setting_field("项目目录", setting_projects, "多个路径用逗号分隔"))
-                            .child(setting_field("权限策略", setting_permission, "ask 或 auto"))
-                            .child(extra_setting_field("自定义命令", setting_extra, "command", "Backend command"))
-                            .child(extra_setting_field("登录配置", setting_extra, "loginProfile", "Login profile ID；留空使用默认"))
-                            .child(extra_setting_field("Agent 模式", setting_extra, "mode", "例如 auto / plan"))
-                            .child(extra_setting_field("头像颜色", setting_extra, "avatarColor", "官方 avatarColor"))
-                            .child(extra_setting_field("头像形状", setting_extra, "avatarShape", "官方 avatarShape"))
-                            .child(extra_setting_field("分组", setting_extra, "section", "可留空"))
-                            .child(extra_setting_list_field("Skills", setting_extra, "skills", "skill id，用逗号分隔"))
-                            .child(extra_setting_list_field("Connectors", setting_extra, "connectors", "connector id，用逗号分隔"))
-                            .child(setting_toggle("Fast mode", setting_extra, "fastMode"))
-                            .child(setting_toggle("固定在列表", setting_extra, "pinned"))
-                            .child(setting_toggle("隐藏 Bot", setting_extra, "hidden"))
-                            .child(setting_toggle("桌面操作权限", setting_extra, "computer"))
-                            .child(setting_toggle("团队管理权限", setting_extra, "manageTeam"))
-                            .child(setting_toggle("共享记忆", setting_extra, "sharedMemory"))
-                            .child(setting_toggle("Harness 记忆", setting_extra, "harnessMemory"))
+                            .child(dynamic(move || {
+                                bot_settings_fields(BotSettingsFields {
+                                    setting_name,
+                                    setting_description,
+                                    setting_backend,
+                                    setting_model,
+                                    bot_model_options_text,
+                                    setting_cwd,
+                                    setting_projects,
+                                    setting_permission,
+                                    setting_extra,
+                                    online: settings_snapshot.with(|state| state.online),
+                                })
+                            }))
                             .child(action_button("保存 Bot 设置", "保存 Bot 设置", move || {
                                 let id = setting_id.get_untracked();
                                 if id.is_empty() || !snapshot.with(|state| state.online) { return; }
-                                let Ok(Value::Object(model_options)) = serde_json::from_str::<Value>(&bot_model_options_text.get_untracked()) else {
-                                    remote_notice.set("模型选项必须是有效的 JSON 对象；设置未保存。".into());
-                                    return;
-                                };
-                                let projects = setting_projects.get_untracked().split(',')
-                                    .map(str::trim).filter(|value| !value.is_empty())
-                                    .map(str::to_owned).collect::<Vec<_>>();
-                                let extra = setting_extra.get_untracked();
-                                let model = setting_model.get_untracked();
-                                runtime.api_action("updateBot", json!({
-                                    "id": id,
-                                    "name": setting_name.get_untracked(),
-                                    "description": setting_description.get_untracked(),
-                                    "backend": setting_backend.get_untracked(),
-                                    "model": if model.trim().is_empty() { Value::Null } else { json!(model.trim()) },
-                                    "cwd": setting_cwd.get_untracked(),
-                                    "projects": projects,
-                                    "permission": setting_permission.get_untracked(),
-                                    "command": nullable_text(&extra["command"]),
-                                    "loginProfile": nullable_text(&extra["loginProfile"]),
-                                    "mode": nullable_text(&extra["mode"]),
-                                    "avatarColor": extra["avatarColor"].as_str().unwrap_or("blue"),
-                                    "avatarShape": extra["avatarShape"].as_str().unwrap_or("blob"),
-                                    "section": nullable_text(&extra["section"]),
-                                    "skills": string_array(&extra["skills"]),
-                                    "connectors": string_array(&extra["connectors"]),
-                                    "fastMode": extra["fastMode"].as_bool().unwrap_or(false),
-                                    "pinned": extra["pinned"].as_bool().unwrap_or(false),
-                                    "hidden": extra["hidden"].as_bool().unwrap_or(false),
-                                    "notify": extra["notify"].clone(),
-                                    "computer": extra["computer"].as_bool().unwrap_or(false),
-                                    "manageTeam": extra["manageTeam"].as_bool().unwrap_or(false),
-                                    "sharedMemory": extra["sharedMemory"].as_bool().unwrap_or(false),
-                                    "harnessMemory": extra["harnessMemory"].as_bool().unwrap_or(false),
-                                    "modelOptions": model_options,
-                                    "fallbacks": extra["fallbacks"].as_array().cloned().unwrap_or_default(),
-                                    "maxThreads": extra["maxThreads"].clone(),
-                                    "threadWorktrees": extra["threadWorktrees"].clone(),
-                                    "slowNearLimit": extra["slowNearLimit"].clone(),
-                                    "worktreeMode": extra["worktreeMode"].clone()
-                                }), "保存 Bot 设置");
+                                let result = bot_settings::prepare_update(bot_settings::BotSettingsDraft {
+                                    id,
+                                    name: setting_name.get_untracked(),
+                                    description: setting_description.get_untracked(),
+                                    backend: setting_backend.get_untracked(),
+                                    model: setting_model.get_untracked(),
+                                    cwd: setting_cwd.get_untracked(),
+                                    projects: setting_projects.get_untracked(),
+                                    permission: setting_permission.get_untracked(),
+                                    extra: setting_extra.get_untracked(),
+                                    model_options: bot_model_options_text.get_untracked(),
+                                }, bot_settings_saving.get_untracked());
+                                match result {
+                                    Ok(Some(payload)) => {
+                                        bot_settings_saving.set(true);
+                                        bot_settings_action_before.set(snapshot.with_untracked(|state| state.api_action_result_id));
+                                        bot_settings_permission_requested.set(setting_permission.get_untracked());
+                                        remote_notice.set(String::new());
+                                        runtime.api_action("updateBot", payload, "保存 Bot 设置");
+                                    }
+                                    Ok(None) => (),
+                                    Err(message) => remote_notice.set(message.to_owned()),
+                                }
+                            }))
+                            .child(dynamic(move || {
+                                if bot_settings_saving.get() {
+                                    text("正在保存 Bot 设置…").text_xs().into_element()
+                                } else {
+                                    text("").into_element()
+                                }
                             }))
                             .child(action_button("删除 Bot", "删除当前 Bot", {
                                 let page = page;
@@ -2840,63 +2829,15 @@ pub fn App() -> impl IntoElement {
                 );
             }
             composer = composer
-                .child(dynamic(move || {
-                    let members = snapshot.with(|state| {
-                        let ids = state
-                            .bots
-                            .iter()
-                            .find(|bot| Some(bot.id.as_str()) == state.selected_bot.as_deref())
-                            .filter(|bot| bot.config["kind"] == "group")
-                            .and_then(|bot| bot.config["members"].as_array())
-                            .cloned()
-                            .unwrap_or_default();
-                        state
-                            .bots
-                            .iter()
-                            .filter(|bot| ids.iter().any(|id| id.as_str() == Some(bot.id.as_str())))
-                            .cloned()
-                            .collect::<Vec<_>>()
-                    });
-                    let choices = chat_ui::mention_members(&draft.get(), &members);
-                    if choices.is_empty() {
-                        return view().into_element();
-                    }
-                    scroll()
-                        .max_h(px(132.0))
-                        .child(
-                            view().gap_1().child(
-                                choices
-                                    .into_iter()
-                                    .map(|member| {
-                                        let name = member.name.clone();
-                                        view()
-                                            .px_2()
-                                            .py_1()
-                                            .rounded(px(6.0))
-                                            .hover(|style| style.bg(rgb(0xeeeeee)))
-                                            .role(nsh_core::element::AccessibilityRole::Button)
-                                            .label(format!("提及成员:{}", member.name))
-                                            .on_press(move || {
-                                                draft.set(chat_ui::with_mention(
-                                                    &draft.get_untracked(),
-                                                    &name,
-                                                ));
-                                            })
-                                            .child(
-                                                text(format!("@{}", member.name))
-                                                    .text_size(px(12.0)),
-                                            )
-                                    })
-                                    .collect::<Vec<_>>(),
-                            ),
-                        )
-                        .into_element()
-                }))
-                .child(
+                .child({
                     input()
                         .value(draft)
                         .label("消息输入")
-                        .on_change(move |value: &str| composer_draft.set(value.to_owned()))
+                        .on_change(move |value: &str| {
+                            composer_draft.set(value.to_owned());
+                            mention_index.set(0);
+                            mention_dismissed.set(String::new());
+                        })
                         .multiline(true)
                         .submit_behavior(nsh_core::element::SubmitBehavior::Newline)
                         .placeholder(move || {
@@ -2917,8 +2858,111 @@ pub fn App() -> impl IntoElement {
                         .w_full()
                         .text_size(px(13.0))
                         .px_1()
-                        .py(px(5.0)),
-                )
+                        .py(px(5.0))
+                })
+                .child(dynamic(move || {
+                    let members = snapshot.with(|state| {
+                        let ids = state
+                            .bots
+                            .iter()
+                            .find(|bot| Some(bot.id.as_str()) == state.selected_bot.as_deref())
+                            .filter(|bot| bot.config["kind"] == "group")
+                            .and_then(|bot| bot.config["members"].as_array())
+                            .cloned()
+                            .unwrap_or_default();
+                        state
+                            .bots
+                            .iter()
+                            .filter(|bot| ids.iter().any(|id| id.as_str() == Some(bot.id.as_str())))
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    });
+                    let mention_text = draft.get();
+                    let choices = chat_ui::mention_members(&mention_text, &members);
+                    if choices.is_empty() || mention_dismissed.get() == mention_text {
+                        return view().into_element();
+                    }
+                    let active_index = mention_index.get().min(choices.len() - 1);
+                    let choice_refs = (0..choices.len())
+                        .map(|_| element_ref())
+                        .collect::<Vec<_>>();
+                    let choices_view = choices
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, member)| {
+                            let name = member.name.clone();
+                            let label_name = name.clone();
+                            let choice_ref = choice_refs[index];
+                            view()
+                                .element_ref(&choice_ref)
+                                .focusable(true)
+                                .on_focus(move || mention_index.set(index))
+                                .px_2()
+                                .py_1()
+                                .rounded(px(6.0))
+                                .bg(if index == active_index {
+                                    rgb(0xe5e9e6)
+                                } else {
+                                    rgb(0xf1f0ed)
+                                })
+                                .hover(|style| style.bg(rgb(0xeeeeee)))
+                                .role(nsh_core::element::AccessibilityRole::Button)
+                                .label(move || {
+                                    if mention_index.get() == index {
+                                        format!("提及成员:{}，已选", label_name)
+                                    } else {
+                                        format!("提及成员:{}", label_name)
+                                    }
+                                })
+                                .on_press(move || {
+                                    draft.set(chat_ui::with_mention(&draft.get_untracked(), &name));
+                                    mention_index.set(0);
+                                    mention_dismissed.set(String::new());
+                                })
+                                .child(text(format!("@{}", member.name)).text_size(px(12.0)))
+                        })
+                        .collect::<Vec<_>>();
+                    let choices_count = choices_view.len();
+                    let keyboard_choices = choice_refs.clone();
+                    view()
+                        .label("群聊成员提及候选")
+                        .capture_keys(KeyCapture::keys([
+                            nsh_core::keymap::Keystroke::parse_with("arrowdown", true)
+                                .expect("valid down key"),
+                            nsh_core::keymap::Keystroke::parse_with("arrowup", true)
+                                .expect("valid up key"),
+                            nsh_core::keymap::Keystroke::parse_with("escape", true)
+                                .expect("valid escape key"),
+                        ]))
+                        .on_key_down(move |event: &KeyEvent| match event.key.as_str() {
+                            "ArrowDown" | "ArrowUp" if choices_count > 0 => {
+                                let current = mention_index.get_untracked().min(choices_count - 1);
+                                let next = if event.key.as_str() == "ArrowDown" {
+                                    (current + 1) % choices_count
+                                } else if current == 0 {
+                                    choices_count - 1
+                                } else {
+                                    current - 1
+                                };
+                                mention_index.set(next);
+                                keyboard_choices[next].focus();
+                            }
+                            "Escape" => mention_dismissed.set(mention_text.clone()),
+                            _ => (),
+                        })
+                        .gap_1()
+                        .child(
+                            text("Tab 聚焦成员，回车选择；↑↓切换，Esc收起")
+                                .text_xs()
+                                .text_color(move || theme().muted_foreground),
+                        )
+                        .child(
+                            scroll()
+                                .max_h(px(132.0))
+                                .child(view().gap_1().children(choices_view)),
+                        )
+                        .into_element()
+                }))
                 .child(
                     view()
                         .flex_row()
@@ -2998,6 +3042,17 @@ pub fn App() -> impl IntoElement {
                 );
             }
             view()
+                .label(move || {
+                    snapshot.with(|state| {
+                        let name = state
+                            .selected_bot
+                            .as_deref()
+                            .and_then(|id| state.bots.iter().find(|bot| bot.id == id))
+                            .map(|bot| bot.name.as_str())
+                            .unwrap_or("Codync");
+                        format!("当前 Bot:{name}")
+                    })
+                })
                 .flex_1()
                 .flex_col()
                 .items_center()
@@ -3012,100 +3067,140 @@ pub fn App() -> impl IntoElement {
                 )
                 .into_element()
         });
-        let title_avatar = computed(move || {
-            snapshot.with(|state| {
-                state
-                    .selected_bot
-                    .as_deref()
-                    .and_then(|id| state.bots.iter().find(|bot| bot.id == id))
-                    .map(|bot| {
-                        (
-                            bot.config["avatarColor"]
-                                .as_str()
-                                .unwrap_or("green")
-                                .to_owned(),
-                            bot.config["avatarShape"]
-                                .as_str()
-                                .unwrap_or("squircle")
-                                .to_owned(),
-                            bot.config["kind"] == "group",
-                        )
-                    })
-                    .unwrap_or_else(|| ("green".into(), "squircle".into(), false))
-            })
-        });
-        let chat_toolbar = view().h(px(36.0)).flex_shrink_0().flex_row().items_center().gap_2().px_1()
-                                        .child(dynamic(move || { let (color, shape, group) = title_avatar.get(); chat_chrome::avatar(&color, &shape, group, 20.0) }))
-                                        .child(text(move || snapshot.with(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).map(|bot| bot.name.clone()).unwrap_or_else(|| "Codync".into()))).label(move || snapshot.with(|state| format!("当前 Bot:{}", state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).map(|bot| bot.name.as_str()).unwrap_or("Codync")))).text_size(px(13.0)).font_weight(FontWeight::MEDIUM).truncate().max_w(px(240.0)))
-                                        .child(view().flex_row().items_center().gap_2()
-                                            .child(chat_chrome::icon_button("details", "切换 Bot 详情面板", true, move || { trace_drawer_open.set(false); details_open.set(!details_open.get_untracked()); }))
-                                            .child(chat_ui::reactive_menu("•••", "聊天操作", move || vec![
-                                                MenuButtonItem::new("settings", "编辑 Bot").disabled(snapshot.with(|state| state.selected_bot.is_none())),
-                                                MenuButtonItem::new("template", "以此 Bot 为模板新建").disabled(snapshot.with(|state| state.selected_bot.is_none())),
-                                                MenuButtonItem::new("export-template", "导出 Bot 模板…").disabled(snapshot.with(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).is_none_or(|bot| bot.config["kind"] == "group"))),
-                                                MenuButtonItem::new("threads", "工作线程"), MenuButtonItem::new("trace", "执行记录 / Trace"),
-                                                MenuButtonItem::new("older", "加载更早消息").disabled(!snapshot.with(|state| state.online && state.selected_bot.is_some())),
-                                            ], {
-                                                let runtime = sender.clone();
-                                                move |id| match id {
-                                                    "settings" => {
-                                                        let group = snapshot.with(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).filter(|bot| bot.config["kind"] == "group").map(|bot| bot.config.clone()));
-                                                        if let Some(group) = group { bot_form_draft.set(group); push_page("bot-form"); } else { open_bot_settings(); }
-                                                    },
-                                                    "template" => {
-                                                        if let Some(mut config) = snapshot.with(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).map(|bot| bot.config.clone())) {
-                                                            let managed_workspace = config["managedWorkspace"] == true;
-                                                            config.as_object_mut().unwrap().retain(|key, _| chat_ui::TEMPLATE_FIELDS.contains(&key.as_str()));
-                                                            if managed_workspace { config["cwd"] = json!(""); }
-                                                            config["name"] = json!(format!("{} 副本", config["name"].as_str().unwrap_or("Bot")));
-                                                            bot_form_draft.set(config); push_page("bot-form");
-                                                        }
-                                                    },
-                                                    "export-template" => {
-                                                        if let Some(config) = snapshot.with_untracked(|state| state.selected_bot.as_deref().and_then(|id| state.bots.iter().find(|bot| bot.id == id)).map(|bot| bot.config.clone())) {
-                                                            spawn(async move {
-                                                                let name = config["name"].as_str().unwrap_or("Bot").replace(['/', ':'], "-");
-                                                                if let Ok(Some(path)) = pick_save_path(SaveDialog::new().file_name(format!("{name}.json")).button_label("导出模板")).await {
-                                                                    match bot_template::write(&path, &config) {
-                                                                        Ok(()) => show_notice("Bot 模板已导出；不含对话、登录身份或运行状态。".into()),
-                                                                        Err(error) => show_notice(error),
-                                                                    }
-                                                                }
-                                                            });
-                                                        }
-                                                    },
-                                                    "threads" => { push_page("threads"); runtime.load_page("threads", json!({"before":null})); },
-                                                    "trace" => { details_open.set(false); trace_drawer_open.set(true); },
-                                                    "older" => runtime.load_older(), _ => (),
-                                                }
-                                            })))
-                                        .style_when(move || page.get() != "chat", |style| style.hidden());
+        let chat_actions = view()
+            .style_when(move || page.get() != "chat", |style| style.hidden())
+            .child(chat_ui::reactive_menu(
+                "•••",
+                "聊天操作",
+                move || {
+                    vec![
+                        MenuButtonItem::new("details", "切换 Bot 详情面板"),
+                        MenuButtonItem::new("settings", "编辑 Bot")
+                            .disabled(snapshot.with(|state| state.selected_bot.is_none())),
+                        MenuButtonItem::new("template", "以此 Bot 为模板新建")
+                            .disabled(snapshot.with(|state| state.selected_bot.is_none())),
+                        MenuButtonItem::new("export-template", "导出 Bot 模板…").disabled(
+                            snapshot.with(|state| {
+                                state
+                                    .selected_bot
+                                    .as_deref()
+                                    .and_then(|id| state.bots.iter().find(|bot| bot.id == id))
+                                    .is_none_or(|bot| bot.config["kind"] == "group")
+                            }),
+                        ),
+                        MenuButtonItem::new("threads", "工作线程"),
+                        MenuButtonItem::new("trace", "执行记录 / Trace"),
+                        MenuButtonItem::new("older", "加载更早消息").disabled(
+                            !snapshot.with(|state| state.online && state.selected_bot.is_some()),
+                        ),
+                    ]
+                },
+                {
+                    let runtime = sender.clone();
+                    move |id| match id {
+                        "details" => {
+                            trace_drawer_open.set(false);
+                            details_open.set(!details_open.get_untracked());
+                        }
+                        "settings" => {
+                            let group = snapshot.with(|state| {
+                                state
+                                    .selected_bot
+                                    .as_deref()
+                                    .and_then(|id| state.bots.iter().find(|bot| bot.id == id))
+                                    .filter(|bot| bot.config["kind"] == "group")
+                                    .map(|bot| bot.config.clone())
+                            });
+                            if let Some(group) = group {
+                                bot_form_draft.set(group);
+                                push_page("bot-form");
+                            } else {
+                                open_bot_settings();
+                            }
+                        }
+                        "template" => {
+                            if let Some(mut config) = snapshot.with(|state| {
+                                state
+                                    .selected_bot
+                                    .as_deref()
+                                    .and_then(|id| state.bots.iter().find(|bot| bot.id == id))
+                                    .map(|bot| bot.config.clone())
+                            }) {
+                                let managed_workspace = config["managedWorkspace"] == true;
+                                config.as_object_mut().unwrap().retain(|key, _| {
+                                    chat_ui::TEMPLATE_FIELDS.contains(&key.as_str())
+                                });
+                                if managed_workspace {
+                                    config["cwd"] = json!("");
+                                }
+                                config["name"] = json!(format!(
+                                    "{} 副本",
+                                    config["name"].as_str().unwrap_or("Bot")
+                                ));
+                                bot_form_draft.set(config);
+                                push_page("bot-form");
+                            }
+                        }
+                        "export-template" => {
+                            if let Some(config) = snapshot.with_untracked(|state| {
+                                state
+                                    .selected_bot
+                                    .as_deref()
+                                    .and_then(|id| state.bots.iter().find(|bot| bot.id == id))
+                                    .map(|bot| bot.config.clone())
+                            }) {
+                                spawn(async move {
+                                    let name = config["name"]
+                                        .as_str()
+                                        .unwrap_or("Bot")
+                                        .replace(['/', ':'], "-");
+                                    if let Ok(Some(path)) = pick_save_path(
+                                        SaveDialog::new()
+                                            .file_name(format!("{name}.json"))
+                                            .button_label("导出模板"),
+                                    )
+                                    .await
+                                    {
+                                        match bot_template::write(&path, &config) {
+                                            Ok(()) => show_notice(
+                                                "Bot 模板已导出；不含对话、登录身份或运行状态。"
+                                                    .into(),
+                                            ),
+                                            Err(error) => show_notice(error),
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                        "threads" => {
+                            push_page("threads");
+                            runtime.load_page("threads", json!({"before": null}));
+                        }
+                        "trace" => {
+                            details_open.set(false);
+                            trace_drawer_open.set(true);
+                        }
+                        "older" => runtime.load_older(),
+                        _ => (),
+                    }
+                },
+            ))
+            .into_element();
         view()
             .flex_1()
             .flex_col()
             .bg(rgb(0xebebeb))
             .text_color(move || theme().foreground)
-            .child(
+            .child(if nsh_core::element::os() == nsh_core::platform::Os::MacOs {
                 view()
-                    .h(px(46.0)).label("窗口工具栏")
-                    .flex_shrink_0()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .px_4()
-                    .border_b_1()
-                    .border_color(rgb(0xe9e7e2))
-                    .child(navigation_controls(visit_history, visit_index, page, sidebar_hidden))
-                    .child(chat_chrome::icon_button("search", "打开全局搜索面板", true, move || search_open.set(!search_open.get_untracked())))
-                    .child(
-                        text(move || page_title(&page.get()).to_owned())
-                            .text_size(px(13.0))
-                            .text_color(move || theme().muted_foreground)
-                            .style_when(move || page.get() == "chat", |style| style.hidden()),
-                    )
-                    .child(view().flex_1())
-                    .child(chat_toolbar),
-            )
+                    .h(px(46.0))
+                    .w_full()
+                    .label("原生窗口标题区")
+                    .child(title_bar().h(px(46.0)))
+                    .into_element()
+            } else {
+                view().into_element()
+            })
             .child(dynamic({
                 let search_rt = runtime.clone();
                 move || {
@@ -3249,6 +3344,27 @@ pub fn App() -> impl IntoElement {
                             .gap_1()
                             .py_2()
                             .bg(rgb(0xebebeb))
+                            .child(chat_chrome::icon_button(
+                                "search",
+                                "打开全局搜索面板",
+                                true,
+                                move || search_open.set(!search_open.get_untracked()),
+                            ))
+                            .child(dynamic(move || {
+                                if page.get() == "chat" {
+                                    chat_chrome::icon_button(
+                                        "sidebar",
+                                        "切换侧边栏",
+                                        true,
+                                        move || {
+                                            sidebar_hidden.set(!sidebar_hidden.get_untracked());
+                                        },
+                                    )
+                                    .into_element()
+                                } else {
+                                    view().into_element()
+                                }
+                            }))
                             .child(rail_nav_button(
                                 "B",
                                 "Bots",
@@ -3391,7 +3507,8 @@ pub fn App() -> impl IntoElement {
                                             bot_form_draft.set(if id == "group" { json!({"kind":"group", "name":"", "description":"", "members":[]}) } else { fresh_bot() });
                                             push_page("bot-form");
                                         }))
-                                        .child(chat_ui::reactive_menu("⋯", "筛选 Bot", move || [("all", "全部"), ("unread", "未读"), ("working", "运行中"), ("groups", "群聊"), ("hidden", "已隐藏")].map(|(id,label)| MenuButtonItem::new(id,label).checked(roster_filter.get() == id)).to_vec(), move |id| roster_filter.set(id.to_owned()))))
+                                        .child(chat_ui::reactive_menu("⋯", "筛选 Bot", move || [("all", "全部"), ("unread", "未读"), ("working", "运行中"), ("groups", "群聊"), ("hidden", "已隐藏")].map(|(id,label)| MenuButtonItem::new(id,label).checked(roster_filter.get() == id)).to_vec(), move |id| roster_filter.set(id.to_owned())))
+                                        .child(chat_actions))
                                     .child(input().value(roster_query).on_change(move |value: &str| roster_query.set(value.to_owned()))
                                         .placeholder("搜索 Bot").label("搜索 Bot").h(px(28.0)).min_w(px(0.0)).text_size(px(12.0)).px_2().mx(px(14.0)).mb_2().rounded(px(6.0)).border_1().border_color(rgb(0xdedede))
                                         .style_when(move || !roster_search_open.get(), |style| style.hidden()))
@@ -3426,7 +3543,6 @@ pub fn App() -> impl IntoElement {
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .flex_col()
-
                                     .child(
                                         view()
                                             .flex_1()
@@ -3614,67 +3730,19 @@ pub fn App() -> impl IntoElement {
             )
     };
 
-    app_window()
+    let mut main_window = app_window()
         .id("main")
-        .default_size(size(px(1200.0), px(800.0)))
-        .content(content)
-}
-
-fn navigation_controls(
-    visit_history: Signal<Vec<String>>,
-    visit_index: Signal<usize>,
-    page: Signal<String>,
-    sidebar_hidden: Signal<bool>,
-) -> impl IntoElement {
-    dynamic(move || {
-        let hist = visit_history.get();
-        let idx = visit_index.get();
-        let can_back = idx > 0;
-        let can_forward = idx + 1 < hist.len();
-        let show_sidebar_toggle = page.get() == "chat";
-        view()
-            .flex_row()
-            .items_center()
-            .gap_1()
-            .child(chat_chrome::icon_button(
-                "back",
-                "后退",
-                can_back,
-                move || {
-                    let current = visit_index.get_untracked();
-                    if current > 0 {
-                        let next_idx = current - 1;
-                        if let Some(target) = visit_history.get_untracked().get(next_idx).cloned() {
-                            visit_index.set(next_idx);
-                            page.set(target);
-                        }
-                    }
-                },
-            ))
-            .child(chat_chrome::icon_button(
-                "forward",
-                "前进",
-                can_forward,
-                move || {
-                    let current = visit_index.get_untracked();
-                    let hist = visit_history.get_untracked();
-                    if current + 1 < hist.len()
-                        && let Some(target) = hist.get(current + 1).cloned()
-                    {
-                        visit_index.set(current + 1);
-                        page.set(target);
-                    }
-                },
-            ))
-            .child(if show_sidebar_toggle {
-                chat_chrome::icon_button("sidebar", "切换侧边栏", true, move || {
-                    sidebar_hidden.set(!sidebar_hidden.get_untracked());
-                })
-                .into_element()
-            } else {
-                view().into_element()
-            })
-    })
+        .default_size(size(px(1200.0), px(800.0)));
+    if nsh_core::element::os() == nsh_core::platform::Os::MacOs {
+        let mut title_bar = nsh_core::desktop::TitleBarOptions::default();
+        title_bar.style = nsh_core::desktop::TitleBarStyle::Hidden;
+        title_bar.height = Some(px(46.0));
+        title_bar.controls_offset = Some(nsh_core::geometry::point(px(12.0), px(28.0)));
+        let mut attributes = nsh_core::desktop::WindowAttributes::default();
+        attributes.title_bar = Some(title_bar);
+        main_window = main_window.attributes(attributes);
+    }
+    main_window.content(content)
 }
 
 fn render_message(
@@ -4490,25 +4558,189 @@ fn setting_toggle(
         )
 }
 
-fn nullable_text(value: &Value) -> Value {
-    value
-        .as_str()
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map_or(Value::Null, |text| json!(text))
+struct BotSettingsFields {
+    setting_name: Signal<String>,
+    setting_description: Signal<String>,
+    setting_backend: Signal<String>,
+    setting_model: Signal<String>,
+    bot_model_options_text: Signal<String>,
+    setting_cwd: Signal<String>,
+    setting_projects: Signal<String>,
+    setting_permission: Signal<String>,
+    setting_extra: Signal<Value>,
+    online: bool,
 }
 
-fn string_array(value: &Value) -> Vec<String> {
-    value
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
+fn bot_settings_fields(fields: BotSettingsFields) -> impl IntoElement {
+    let BotSettingsFields {
+        setting_name,
+        setting_description,
+        setting_backend,
+        setting_model,
+        bot_model_options_text,
+        setting_cwd,
+        setting_projects,
+        setting_permission,
+        setting_extra,
+        online,
+    } = fields;
+    view()
+        .gap_3()
+        .child(setting_field("名称", setting_name, "Bot 名称"))
+        .child(setting_textarea_field(
+            "指令",
+            setting_description,
+            "始终适用的 Bot 用途与规则",
+        ))
+        .child(setting_field(
+            "Backend",
+            setting_backend,
+            "官方 agent backend id",
+        ))
+        .child(setting_field("Model", setting_model, "模型 ID；留空清除"))
+        .child(setting_field(
+            "Thinking / 模型选项",
+            bot_model_options_text,
+            "modelOptions JSON 对象；按 Agent 支持填写",
+        ))
+        .child(setting_field("工作目录", setting_cwd, "绝对路径"))
+        .child(setting_field(
+            "项目目录",
+            setting_projects,
+            "多个路径用逗号分隔",
+        ))
+        .child(dynamic(move || {
+            let permission = setting_permission.get();
+            chat_ui::native_menu(
+                format!("Host permission · {permission} ▾"),
+                "Host permission 字段",
+                vec![
+                    MenuButtonItem::new("ask", "ask")
+                        .checked(permission == "ask")
+                        .disabled(!online),
+                    MenuButtonItem::new("auto", "auto")
+                        .checked(permission == "auto")
+                        .disabled(!online),
+                ],
+                move |value| {
+                    if matches!(value, "ask" | "auto") {
+                        setting_permission.set(value.to_owned());
+                    }
+                },
+            )
+        }))
+        .child(
+            text("Host permission 与 Agent 模式分开保存；模式值保持原样。")
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        )
+        .child(extra_setting_field(
+            "自定义命令",
+            setting_extra,
+            "command",
+            "Backend command",
+        ))
+        .child(extra_setting_field(
+            "登录配置",
+            setting_extra,
+            "loginProfile",
+            "Login profile ID；留空使用默认",
+        ))
+        .child(extra_setting_field(
+            "Agent 模式",
+            setting_extra,
+            "mode",
+            "例如 auto / plan",
+        ))
+        .child(extra_setting_field(
+            "头像颜色",
+            setting_extra,
+            "avatarColor",
+            "官方 avatarColor",
+        ))
+        .child(extra_setting_field(
+            "头像形状",
+            setting_extra,
+            "avatarShape",
+            "官方 avatarShape",
+        ))
+        .child(extra_setting_field(
+            "分组",
+            setting_extra,
+            "section",
+            "可留空",
+        ))
+        .child(extra_setting_list_field(
+            "Skills",
+            setting_extra,
+            "skills",
+            "skill id，用逗号分隔",
+        ))
+        .child(extra_setting_list_field(
+            "Connectors",
+            setting_extra,
+            "connectors",
+            "connector id，用逗号分隔",
+        ))
+        .child(setting_toggle("Fast mode", setting_extra, "fastMode"))
+        .child(setting_toggle("固定在列表", setting_extra, "pinned"))
+        .child(setting_toggle("隐藏 Bot", setting_extra, "hidden"))
+        .child(setting_toggle("桌面操作权限", setting_extra, "computer"))
+        .child(setting_toggle("团队管理权限", setting_extra, "manageTeam"))
+        .child(setting_toggle("共享记忆", setting_extra, "sharedMemory"))
+        .child(setting_toggle(
+            "Harness 记忆",
+            setting_extra,
+            "harnessMemory",
+        ))
+}
+
+#[cfg(debug_assertions)]
+fn bot_settings_preview_surface() -> impl IntoElement {
+    let extra = signal(json!({
+        "command":"/usr/bin/false",
+        "loginProfile":null,
+        "mode":"auto",
+        "avatarColor":"blue",
+        "avatarShape":"blob",
+        "section":"QA",
+        "skills":[],
+        "connectors":[],
+        "fastMode":false,
+        "pinned":true,
+        "hidden":false,
+        "notify":false,
+        "computer":false,
+        "manageTeam":false,
+        "sharedMemory":false,
+        "harnessMemory":false,
+        "maxThreads":3,
+        "modelOptions":{"thinking":"low"}
+    }));
+    scroll().flex_1().p_5().child(
+        view()
+            .gap_3()
+            .child(
+                text("Bot 设置")
+                    .text_size(px(22.0))
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+            .child(text("隔离离线渲染预览 · 非 Host 保存验收").text_xs())
+            .child(bot_settings_fields(BotSettingsFields {
+                setting_name: signal("NSH Settings QA".into()),
+                setting_description: signal(
+                    "Use only the isolated workspace.\nKeep changes scoped to this Bot.".into(),
+                ),
+                setting_backend: signal("custom".into()),
+                setting_model: signal(String::new()),
+                bot_model_options_text: signal(r#"{"thinking":"low"}"#.into()),
+                setting_cwd: signal("/isolated/.codync/bots/qa/workspace".into()),
+                setting_projects: signal("/isolated/project".into()),
+                setting_permission: signal("ask".into()),
+                setting_extra: extra,
+                online: true,
+            })),
+    )
 }
 
 fn setting_field(
@@ -4525,6 +4757,30 @@ fn setting_field(
                 .value(state)
                 .on_change(move |value: &str| state.set(value.to_owned()))
                 .placeholder(placeholder)
+                .px_3()
+                .py_2()
+                .rounded(px(9.0))
+                .border_1()
+                .border_color(rgb(0xe1dfda)),
+        )
+}
+
+fn setting_textarea_field(
+    label: &'static str,
+    state: Signal<String>,
+    placeholder: &'static str,
+) -> impl IntoElement {
+    view()
+        .gap_1()
+        .child(text(label).text_xs().font_weight(FontWeight::SEMIBOLD))
+        .child(
+            input()
+                .label(label)
+                .value(state)
+                .on_change(move |value: &str| state.set(value.to_owned()))
+                .placeholder(placeholder)
+                .multiline(true)
+                .min_h(px(96.0))
                 .px_3()
                 .py_2()
                 .rounded(px(9.0))
@@ -4722,27 +4978,25 @@ fn account_page(
             .flex_row()
             .flex_wrap()
             .gap_2()
-            .child(register_account_device_button(remote.clone(),notice,journey))
-            .child(action_button("刷新账户电脑", "刷新已登记电脑", {
-                let remote = remote.clone();
-                move || submit_remote(remote.clone(), notice, RemoteOperation::RefreshComputers)
-            }))
-            .child(action_button("退出并撤销此设备", "退出 Codync 账户", move || {
-                let remote = remote.clone();
-                spawn(async move {
-                    if let Ok(result) = alert_dialog()
-                        .title("退出 Codync 账户")
-                        .description("退出会撤销此 NSH 安装的账户设备密钥；已配对的本机手机不会因此自动获得新权限。")
-                        .cancel("cancel", "取消")
-                        .action("sign-out", "退出并撤销")
-                        .show()
-                        .await
-                        && result.action.as_deref() == Some("sign-out")
-                    {
-                        submit_remote(remote, notice, RemoteOperation::SignOut);
-                    }
-                });
-            }))
+            .child(register_account_device_button(
+                remote.clone(),
+                notice,
+                journey,
+            ))
+            .child(action_button(
+                "刷新账户电脑",
+                "刷新已登记电脑",
+                {
+                    let remote = remote.clone();
+                    move || submit_remote(remote.clone(), notice, RemoteOperation::RefreshComputers)
+                },
+            ))
+            .child(account_controls::button(
+                account_controls::Intent::SignOut,
+                runtime.clone(),
+                notice,
+                journey,
+            ))
             .into_element()
     } else if configured {
         view()
@@ -4754,18 +5008,21 @@ fn account_page(
                 Provider::Apple,
                 runtime.clone(),
                 notice,
+                journey,
             ))
             .child(sign_in_button(
                 "Google 登录",
                 Provider::Google,
                 runtime.clone(),
                 notice,
+                journey,
             ))
             .child(sign_in_button(
                 "GitHub 登录",
                 Provider::GitHub,
                 runtime.clone(),
                 notice,
+                journey,
             ))
             .child(if state.account_phase == AccountPhase::WaitingForBrowser {
                 let remote = runtime.clone();
@@ -4858,45 +5115,20 @@ fn register_account_device_button(
     notice: Signal<String>,
     journey: Signal<account_journey::Journey>,
 ) -> impl IntoElement {
-    let s = runtime.snapshot();
-    let enabled = s.account_phase == AccountPhase::SignedIn && s.pending.is_empty();
-    guarded_action_button(
-        "注册此 NSH 设备",
-        "将此设备登记到 Codync 账户",
-        enabled,
-        "请先登录，并等待当前账户操作完成。",
-        move || {
-            let runtime = runtime.clone();
-            let actor = runtime.snapshot().user.map(|u| u.id);
-            spawn(async move {
-                if let Ok(result)=alert_dialog().title("登记此 NSH 安装").description("向当前已登录账户登记此安装的公钥。这不会认领本机 Host、批准手机或证明 iPhone 已互通。").cancel("cancel","取消").action("register","登记此安装").show().await&&result.action.as_deref()==Some("register"){let current=runtime.snapshot();if current.account_phase!=AccountPhase::SignedIn||current.user.as_ref().map(|u|&u.id)!=actor.as_ref()||!current.pending.is_empty(){notice.set("账户或待处理操作已变化；未登记设备。".into());return;}match runtime.submit(RemoteOperation::RegisterDevice{name:"Codync NSH on this Mac".into()}){Ok(id)=>{journey.update(|j|j.track_registration(id,&current));notice.set("设备登记请求已提交，等待 Cloud 回执。".into());},Err(_)=>notice.set("设备登记未入队；请等待当前操作完成。".into())}}
-            });
-        },
-    )
+    account_controls::button(account_controls::Intent::Register, runtime, notice, journey)
 }
-
 fn sign_in_button(
     label: &'static str,
     provider: Provider,
     runtime: RemoteRuntime,
     notice: Signal<String>,
+    journey: Signal<account_journey::Journey>,
 ) -> impl IntoElement {
-    let phase = runtime.snapshot();
-    let enabled = matches!(
-        phase.account_phase,
-        AccountPhase::SignedOut | AccountPhase::VerificationRequired
-    ) && phase.pending.is_empty();
-    guarded_action_button(
-        label,
-        "使用系统浏览器登录 Codync",
-        enabled,
-        "请先完成或取消当前账户操作。",
-        move || {
-            let runtime = runtime.clone();
-            spawn(async move {
-                if let Ok(result)=alert_dialog().title("登录并保存此安装会话").description("此操作将使用系统浏览器。登录过程中会在独立 NSH Keychain 服务保存客户端/会话凭据；设备登记仍需另行确认。").cancel("cancel","取消").action("sign-in","继续登录").show().await&&result.action.as_deref()==Some("sign-in"){let current=runtime.snapshot();if !matches!(current.account_phase,AccountPhase::SignedOut|AccountPhase::VerificationRequired)||!current.pending.is_empty(){notice.set("账户状态已变化；未重复启动登录。".into());return;}submit_remote(runtime,notice,RemoteOperation::BeginSignIn(provider));}
-            });
-        },
+    account_controls::button(
+        account_controls::Intent::SignIn(label, provider),
+        runtime,
+        notice,
+        journey,
     )
 }
 
@@ -5905,6 +6137,21 @@ fn account_config() -> Option<AccountConfig> {
     AccountConfig::new(&key, &cloud, ACCOUNT_CALLBACK_URL, NSH_BUNDLE_ID).ok()
 }
 
+fn dispatch_account_callback(remote: &RemoteRuntime, callback: String) -> bool {
+    if !is_account_callback(&callback) {
+        return false;
+    }
+    let Some(attempt) = account_journey::callback_attempt(&remote.snapshot()) else {
+        return false;
+    };
+    remote
+        .submit(RemoteOperation::FinishSignIn {
+            attempt,
+            callback: Secret::new(callback),
+        })
+        .is_ok()
+}
+
 fn is_account_callback(url: &str) -> bool {
     url.len() <= 4096
         && !url.chars().any(|c| c.is_control() || c == '#')
@@ -6011,6 +6258,25 @@ fn action_button(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn account_callback_requires_exact_origin_and_query_only() {
+        assert!(super::is_account_callback(
+            "dev.codync.desktop.nsh://callback?ticket=opaque"
+        ));
+        assert!(!super::is_account_callback(
+            "dev.codync.desktop.nsh://callback.evil?ticket=opaque"
+        ));
+        assert!(!super::is_account_callback(
+            "dev.codync.desktop.nsh://callback/path?ticket=opaque"
+        ));
+        assert!(!super::is_account_callback(
+            "dev.codync.desktop.nsh://callback?ticket=opaque#fragment"
+        ));
+        assert!(!super::is_account_callback(
+            "dev.codync.desktop.nsh://callbackevil?ticket=opaque"
+        ));
+    }
+
     #[test]
     fn external_host_stop_is_never_available_to_the_nsh_runtime() {
         assert!(super::host_stop_available(true, true));

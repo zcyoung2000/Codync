@@ -105,18 +105,23 @@ test("computers, network, settings, details panel and account popover render mig
   expect(app.texts()).toContain("NSH 客户端版本");
 
   await app.press("Bots");
-  await app.press("label:切换侧边栏");
   await app.press("label:聊天操作");
   await app.chooseMenuItem("执行记录 / Trace");
   expect(app.texts()).toContain("Full Conversation / Trace");
   await app.keyboard.press("Escape");
-  await app.press("label:切换 Bot 详情面板");
+  await app.press("label:聊天操作");
+  await app.chooseMenuItem("切换 Bot 详情面板");
   texts = app.texts();
   expect(texts).toContain("Details");
   expect(texts).toContain("Library");
   expect(texts).toContain("Memory");
   expect(texts).toContain("请先选择一个 Bot 查看详情。");
 
+  await app.press("Bots");
+  await app.press("label:切换侧边栏");
+  expect(app.shows("label:Bot侧栏")).toBe(false);
+  await app.press("label:切换侧边栏");
+  expect(app.shows("label:Bot侧栏")).toBe(true);
   await app.press("Account");
   expect(app.texts()).toContain("查看账户状态");
 
@@ -129,9 +134,12 @@ test("computers, network, settings, details panel and account popover render mig
 test("renders the NSH desktop shell with the primary Bot roster and chat controls", async () => {
   const app = await open(".", { platform: "macos", width: 1200, height: 800 });
   const texts = app.texts();
-  expect(texts).toContain("Codync");
+  expect(texts).not.toContain("Codync");
   expect(texts).toContain("对话");
   expect(app.shows("label:展开 Bot 搜索")).toBe(true);
+  expect(app.shows("label:窗口工具栏")).toBe(false);
+  expect(app.shows("label:后退")).toBe(false);
+  expect(app.shows("label:前进")).toBe(false);
   await app.press("label:展开 Bot 搜索");
   expect(app.shows("label:搜索 Bot")).toBe(true);
   expect(texts).not.toContain("账号与设备");

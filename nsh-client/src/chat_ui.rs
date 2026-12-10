@@ -278,7 +278,7 @@ pub fn bot_form(
                 .font_weight(FontWeight::SEMIBOLD),
         )
         .child(draft_field("名称", draft, "name", false))
-        .child(draft_field("说明", draft, "description", true));
+        .child(draft_field("指令", draft, "description", true));
     if group {
         form = form.child(text("成员 · 所有成员依次回复，使用 @名称 指定成员").text_sm());
         for bot in bots.into_iter().filter(|bot| bot.config["kind"] != "group") {

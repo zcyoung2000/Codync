@@ -3,13 +3,13 @@
 > 基线对照：`official-electron/`（2.56.0, commit `4e24cd9faf3fdf8fffb6799e88dbc61d128b535b`）vs `nsh-client/src/lib.rs`。
 > 本文档独立跟踪**每个交互元素**的行为、状态、权限边界、副作用与测试证据；不允许仅凭“外观存在”认定对齐，未实现功能必须明确禁用并说明原因。
 
-## 1. 顶部窗口栏（WindowBar）与全局导航轨（NavRail）
+## 1. 原生窗口标题区与全局导航轨（NavRail）
 
 | 页面/区域 | 官方元素与源文件 | 官方触发行为与副作用 | NSH 控件与当前实现 | 权限 / 禁用 / 确认保护 | 测试与验证证据 | 差距 / 下一步 |
 |---|---|---|---|---|---|---|
-| WindowBar | `Back` (`WindowBar.tsx:27`) | 回退到上一访问页面/Bot（`travel(-1)`） | 28px SVG 后退（`label:后退`, `nsh-client/src/lib.rs`）；操作 `visit_history`/`visit_index` | 无历史时禁用（`guarded_action_button`） | `cargo check/test`, `UiVisual.test.tsx` | 尚未记录同页内切换不同 Bot 的子历史 |
-| WindowBar | `Forward` (`WindowBar.tsx:28`) | 前进到下一访问页面/Bot（`travel(1)`） | 28px SVG 前进（`label:前进`） | 无前进历史时禁用 | `cargo check/test` | 同上 |
-| WindowBar | `Toggle Sidebar` (`WindowBar.tsx:29`) | 折叠/展开左侧列表栏（`setListHidden`） | 28px SVG 侧栏按钮（`label:切换侧边栏`），切换 `sidebar_hidden`；同一工具栏的 SVG 搜索（`label:打开全局搜索面板`） 打开 `SearchPalette` 快速跳转 Bots 与页面 | 仅 `chat` 页显示侧栏切换；搜索面板全局可用 | `App.test.tsx`, `nsh-01-bots.png` | Threads/Workflows 尚未接侧边栏折叠 |
+| WindowBar | `Back` (`WindowBar.tsx:27`) | 回退到上一访问页面/Bot（`travel(-1)`） | **不在 NSH 显示**；按本批 UI 要求移除前进/后退按钮及仅供其使用的页面访问历史 | 无 | App headless/native 断言 `label:后退` 不存在 | 用户明确要求删除；路由改用 NavRail 与全局搜索，不能误称保留回退功能 |
+| WindowBar | `Forward` (`WindowBar.tsx:28`) | 前进到下一访问页面/Bot（`travel(1)`） | **不在 NSH 显示**；与 Back 一并移除 | 无 | App headless/native 断言 `label:前进` 不存在 | 用户明确要求删除 |
+| 原生窗口标题区 / NavRail | `WindowBar` 与 `NavRail` | 官方 WindowBar 含 Back/Forward/列表切换；导航轨管理主路由 | 移除可见 46px 上栏及其中 Codync/搜索/侧栏/更多标题内容；macOS 使用 NSH `TitleBarStyle::Hidden` 原生隐藏式标题栏，AppKit 标准交通灯由 `controls_offset` 下移，不绘制假按钮。全局搜索与侧栏折叠迁到导航轨顶部；Bot 详情/编辑/模板/工作线程/Trace/更早消息等菜单迁入 Bot 侧栏标题区 | 保留搜索、侧栏折叠、账户、Bot 操作原行为；Back/Forward 按明确要求删除，页面改由导航轨/搜索跳转 | `App.test.tsx` headless/native；`NormalScene.test.tsx` native 断言上栏/Back/Forward 不存在；真实隔离 Host `HostFlow.test.tsx` headless/native；进程内截图 `.nsh/visual/normal-scene-image.png` | 交通灯位置采用 NSH/macOS 原生窗口 API；进程内截图不包含 WindowServer 交通灯实拍，实际屏幕位置仍未做物理抓图；未配官方同状态图、不评分 |
 | NavRail | `Bots` (`NavRail.tsx:25`) | 切到 `bots` 页；重复点击可切换列表 | `rail_nav_button("B", "Bots")`；切到 `"chat"` 并重选当前 Bot | 始终可用 | `App.test.tsx`, `UiVisual.test.tsx` | 缺未读/审批红点与重复点击折叠 |
 | NavRail | `Threads` (`NavRail.tsx:26`) | 切到 `threads` 页并加载线程列表 | `rail_nav_button("T", "Threads")`；`push_page("threads")` + `load_page("threads")` | 始终可用；离线时显示 Host 提示 | `UiVisual.test.tsx` (`nsh-02-threads.png`) | 缺线程角标计数 |
 | NavRail | `Workflows` (`NavRail.tsx:27`) | 按 `hello.workflows` 能力显示/隐藏；切到 `workflows` | `rail_nav_button("W", "Workflows")`；`push_page("workflows")` + `load_page("workflows")` | 始终显示 | `UiVisual.test.tsx` (`nsh-03-workflows.png`) | 需按 Host 能力 gating 显示 |
@@ -30,10 +30,10 @@
 | Bots 侧栏 | Bot 行 (`BotRow.tsx`) | 头像/活动/未读/分组；选择与搜索 | 30px 9×9 点阵头像 + 状态点 + 名称/首个非空行预览（净化标题、双星号、反引号）；54px 标题区，搜索默认收起、点击展开，收起清查询；搜索名称/Agent/分组；系统筛选全部/未读/运行/群聊/隐藏；固定与 section 分组标题；本地持久化折叠，搜索临时展开匹配项 | 失败 activity 不算运行；识别 Host 删除 tombstone | Rust 筛选/失败/删除回归测试；HostFlow 跨 Bot 草稿和分组字段通过 | HostFlow headless/native 已验折叠、搜索和持久化/重启恢复；行右键、拖拽排序、多电脑分组待补 |
 | Bots 侧栏 | 电脑 / 连接 / Host 生命周期 | 刷新、启动/停止、配对、Cloud | 底部「电脑与连接」系统菜单；账户入口保留在 NavRail；完整 Host 状态在电脑页，不再以状态行挤占消息区；操作反馈用 5 秒浮层，离线禁用/引导保留 | 停止仅允许托管 Host；菜单禁用状态随在线状态更新 | `App.test.tsx` headless/native；Host 所有权单测 | Cloud、真实配对/手机互通仍未验收 |
 | Chat 空态 | `.empty-detail` (`ChatWindow.tsx:502`) | 无选中 Bot 时展示角色徽标、引导语、New bot 按钮 | 展示 `c/o/d` 徽标、Host 连接提示、禁用/可用 `新建 Bot`、离线时 `启动本机 Host` | Host 离线时 `新建 Bot` 禁用 | `nsh-01-bots.png` 视觉确认 | 正常主图为 normal-scene-*.png（明确 fixture 非模型）；本批 interactions-real-* 为真实 Pi 三轮历史及停止；无同状态官方对照 |
-| Chat 顶栏 | 工作线程 / Trace | 打开线程页或执行记录 | 收入「聊天操作」系统菜单；线程路由/加载和可见 Trace 抽屉均保留；Trace 独立显示流式增量/工具文本并合并历史 | 操作菜单始终可用 | `App.test.tsx` headless/native | 线程详细功能的完整迁移仍未完成 |
-| Chat 顶栏 | `详情` (`ChatView`) | 打开右侧 `DetailsPanel` | 单层 46px WindowBar 内 SVG 按钮（`label:切换 Bot 详情面板`）切换右侧 `details_panel`（Details/Computer/Library/Memory/Settings 5 标签） | 未选中 Bot 时显示提示；未迁移子能力（Memory 文件编辑、Terminal/Browser 分屏）明确禁用 | `App.test.tsx` 验证切换与标签、`cargo test` | 待补齐分屏多窗格、WorkTimeline 与 Artifact 预览 |
-| Chat 顶栏 | 编辑 / 模板 (`BotEditorView`) | 编辑当前配置；作为模板新建 | 系统菜单打开 Bot 设置或群聊成员表单；保留名称、说明、Agent、模型、modelOptions、目录、分组、权限等；模板使用官方兼容设置白名单，排除对话 ID、登录身份和运行状态 | 未选中 Bot 时禁用；保存要求在线；删除系统确认 | HostFlow 实际修改名称/说明/分组、重开回填、删除通过；群聊保存/删除通过 | 仍为页面表单；更多官方字段/模板库未齐；文件导入导出已实现，picker 点选未自动实机验收；2.57 legacy permission 被 Host 移除 |
-| Chat 顶栏 | 更早历史 | 分页加载聊天历史 | 「聊天操作 → 加载更早消息」调用 `load_older` | 离线/无 Bot 时禁用 | HostFlow 实际调用历史分页通过；Rust Host history 烟测 | 自动滚动顶部加载、无更多历史的显式状态待补；未做大量历史压力测试 |
+| Chat 顶栏 | 工作线程 / Trace / Bot 操作 | 打开线程页或执行记录；编辑/模板/导出/更早历史 | 上栏移除；Bot 侧栏标题区「聊天操作」菜单保留相同 Host/API 副作用；详情面板入口并入该菜单 | 未选中 Bot 的设置/模板/导出项禁用，线程/Trace 入口仍可用；更早历史依在线状态禁用 | `App.test.tsx` 与真实隔离 Host `HostFlow.test.tsx` headless/native | 侧栏标题区集成菜单较官方 WindowBar 信息归位不同；没有同状态对照 |
+| Chat 顶栏 | `详情` (`ChatView`) | 打开右侧 `DetailsPanel` | 不再显示上栏按钮；通过 Bot 侧栏标题区的「聊天操作 → 切换 Bot 详情面板」打开现有 `details_panel`（Details/Computer/Library/Memory/Settings 5 标签） | 未选中 Bot 时显示提示；未迁移子能力（Memory 文件编辑、Terminal/Browser 分屏）明确禁用 | `App.test.tsx` headless/native；隔离 Host `HostFlow` 验证菜单目标 Bot | 待补齐分屏多窗格、WorkTimeline 与 Artifact 预览 |
+| Chat 顶栏 | 编辑 / 模板 (`BotEditorView`) | 编辑当前配置；作为模板新建 | 无上栏；Bot 侧栏标题区「聊天操作」系统菜单打开 Bot 设置或群聊成员表单；保留名称、说明、Agent、模型、modelOptions、目录、分组、权限等；模板白名单排除对话 ID、登录身份和运行状态 | 未选中 Bot 时禁用；保存要求在线；删除系统确认 | 隔离 Host `HostFlow.test.tsx` headless/native 创建、编辑、模板预填、删除通过 | 仍为页面表单；更多官方字段/模板库未齐；文件导入导出已实现，picker 点选未自动实机验收 |
+| Chat 顶栏 | 更早历史 | 分页加载聊天历史 | 「Bot 侧栏 → 聊天操作 → 加载更早消息」调用 `load_older` | 离线/无 Bot 时禁用 | 隔离 Host `HostFlow.test.tsx` 实际调用历史分页通过 | 自动滚动顶部加载、无更多历史显式状态待补；Back/Forward 按用户要求已删除 |
 | Chat 消息区 | Markdown / 附件 / 菜单 / 审批 (`ChatRows.tsx`) | 代码复制、查看附件、回复/反应与审批 | NSH 平台 clipboard 替换 pbcopy；代码独立复制；按需菜单、认证比例图片保留；群气泡按 data.author 标实际成员名 | 仅 user/agent 可回复；在线才可回复/反应；审批待处理可提交 | LocalInteractions 原生复制代码/全文；真实 Host 的 Beta 引用 author、👍 数组落盘；真 Pi 第三轮及停止通过；受控审批 yes/no 另计 | 复制仅验证测试 backend，general pasteboard 未验；Pi 未触发真实审批；系统图片保存 picker 未验 |
 | Composer | 多行 / 附件 / 模型 / 发送停止 (`Composer.tsx`) | 编辑草稿、选文件、发送/入队/停止 | 原生多行和每 Bot 草稿保留；文件取消无副作用，错误/超限反馈、路径去重；群继承成员模型；UI 用 SSE sent 校正晚 HTTP ack 的旧排队状态 | 离线/空稿/待提交禁用；保持发送目标；空稿忙碌显示停止 | 真 Pi 第三轮、忙碌入队/撤回/停止；HostFlow headless/native 管理路径；CoreChat 覆盖自动队列与受控审批；文件边界单测 | 系统文件面板实操被阻断，测试宿主未暴露面板、工作台启动审批卡超时；真实模型队列自动继续/审批未验 |
 | Composer 群聊 | 完整姓名提及 (`mentions.ts`, groups-and-replies.md) | Host 按 @ / replyTo 决定首轮成员，群回复在独立 lane | 点击 @Be 候选插入 @Beta；原始文本/replyTo 发送 Host，不在客户端另行分发 | 仅群聊现有成员可补全；只读 author 找不到成员时显示已移除成员 | 实际 Host + 确定 ACP：普通双人、@Beta 单人、引用 Beta 单人、@everyone 双人；个人主聊天 final 数 0 | 非真实模型多 Agent；上下键/Tab/Escape 候选交互未齐；活跃群未读等仍有差距 |
@@ -51,8 +51,8 @@
 
 | 页面/区域 | 官方元素与源文件 | 官方触发行为与副作用 | NSH 控件与当前实现 | 权限 / 禁用 / 确认保护 | 测试与验证证据 | 差距 / 下一步 |
 |---|---|---|---|---|---|---|
-| Account | Apple / Google / GitHub 登录 | 打开系统浏览器完成 Clerk OAuth 并通过 `dev.codync.desktop.nsh://callback` 回传 | 开始前确认系统浏览器与独立 Keychain 写入；精确 callback origin、重复投递/边界去重；未配置时禁用 | 未配置禁用；等待浏览器时显示 `取消登录` | `App.test.tsx`（未配置态）、`nsh-04-account.png`（本批隔离未配置/未初始化态，callback/Keychain/登记状态可见） | 真实 Clerk OAuth 端到端未实机验收 |
-| Account | 注册此 NSH 设备 / 刷新 / 退出并撤销 | 登记当前设备密钥 / 刷新电脑 / 撤销本地设备密钥 | 设备登记与退出各自确认；登记回执绑定请求 ID/当前用户，本次未确认不推断已登记；刷新不批准手机 | 仅 `SignedIn` 显示；退出带破坏性确认 | `cargo test` | 需实机 Clerk + Keychain 验收 |
+| Account | Apple / Google / GitHub 登录 | 打开系统浏览器完成 Clerk OAuth 并通过 `dev.codync.desktop.nsh://callback` 回传 | 开始前确认系统浏览器与独立 Keychain 写入；精确 callback origin、重复投递/边界去重；登录确认单次使用并绑定当前账户/配置 epoch；未配置时禁用 | 未配置禁用；等待浏览器时显示 `取消登录` | `account_journey` 同用户边界、取消/重放、重复开始、精确 callback 单测；App.test 隔离态 | 真实 Clerk OAuth 与 Keychain 写入仍未验收 |
+| Account | 注册此 NSH 设备 / 刷新 / 退出并撤销 | 登记当前设备密钥 / 刷新电脑 / 撤销本地设备密钥 | 设备登记、退出各自明确确认；确认票据单次使用，绑定账户 actor/会话 epoch；登记回执绑定请求 ID/当前用户，未确认不推断已登记 | 仅 `SignedIn` 显示；退出和登记带确认 | `account_journey` 覆盖用户切换、边界操作、pending 操作、重放与晚登记回执；只在隔离 snapshot 单测 | 需实机 Clerk + Keychain 验收；本批没有登录/登记 |
 | Phone Pairing | 生成一次性配对二维码 / 清除 | 调用 Host 生成配对 URL 与 6 位短码并渲染 SVG QR；支持清除本地显示 | `PairingOffer { short_code: true }` / `confirm_clear_pairing_offer` | Host 离线时禁用（`Host 未连接，暂不能生成配对码`）；过期自动隐藏 QR | `App.test.tsx`、`nsh-05-pairing.png` | 需真实 iPhone 扫码实机验收 |
 | Phone Pairing | 待批准请求（拒绝 / 仅批准手机 / 批准并加入账户） | 每两秒刷新真实请求；展示设备、平台、核对码与移除清单，确认后提交 Host | `confirm_pairing_decision`；稳定页面投影、自动刷新不覆盖操作反馈 | `批准并加入当前账户` 需 `can_join && signed_in` | `RemotePairing.test.tsx --target macos` + 新真实隔离 Host/加密协议 peer 整合 | 非实机：真实 iPhone/账户加入仍未验收 |
 | Phone Pairing | 已授权设备 -> `撤销` | 从 Host 撤销指定已授权手机 | `paired_device_card` -> `alert_dialog` 确认后 `RevokeDevice` | 破坏性操作二次确认 | `cargo test` | 需真实设备撤销验收 |

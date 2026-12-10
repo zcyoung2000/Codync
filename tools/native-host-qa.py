@@ -71,6 +71,32 @@ try:
             saved_prefs = json.loads((STORE / 'nsh-prefs.json').read_text())
             assert '对话' in saved_prefs.get('collapsedRosterSections', []), 'roster fold not persisted'
             report.setdefault('persistedRosterFold', []).append({'target': target or ['headless'], 'folded': saved_prefs['collapsedRosterSections']})
+        if '--headless-only' not in sys.argv:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            log.close()
+            log = (EVIDENCE / 'bot-settings-restart-host.log').open('w')
+            process = subprocess.Popen(['/opt/homebrew/bin/codync-host', 'serve', '--port', os.environ['CODYNC_PORT'], '--bind', '127.0.0.1'], env=os.environ, stdout=log, stderr=log)
+            for _ in range(100):
+                if process.poll() is not None:
+                    raise RuntimeError('restarted isolated Host exited')
+                try:
+                    urllib.request.urlopen(BASE + '/health', timeout=1).read()
+                    if (STORE / 'token').read_text().strip() != token:
+                        raise RuntimeError('isolated Host token changed across restart')
+                    break
+                except OSError:
+                    time.sleep(.1)
+            else:
+                raise RuntimeError('restarted Host readiness deadline exceeded')
+            result = subprocess.run([nsh, 'test', 'nsh-client/BotPersistence.test.tsx', '--target', 'macos'], cwd=ROOT, env=os.environ, timeout=60)
+            report['botSettingsRestartUiRun'] = {'target': 'macos', 'exitCode': result.returncode}
+            if result.returncode:
+                raise RuntimeError('Bot settings were not restored after isolated Host restart')
     final_history = api('history', {'botId': bot_id, 'beforeSeq': 9223372036854775807, 'limit': 200})
     report['finalHistory'] = final_history
     report['download'] = api('readUpload', {'botId': bot_id, 'uploadId': upload_id, 'offset': 0})
