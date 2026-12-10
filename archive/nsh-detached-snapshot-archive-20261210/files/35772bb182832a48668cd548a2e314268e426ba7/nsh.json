@@ -1,0 +1,19 @@
+{
+  "name": "Codync NSH",
+  "id": "dev.codync.desktop.nsh",
+  "version": "1.0.0",
+  "build": 1,
+  "nsh": "=0.8.0",
+  "entry": "App.tsx",
+  "theme": "theme.json",
+  "dependencies": {
+    "codync-native": { "path": "ext/codync-native" }
+  },
+  "window": {
+    "title": "Codync",
+    "defaultSize": { "width": 1200, "height": 800 },
+    "minSize": { "width": 800, "height": 560 },
+    "titleBar": { "style": "hidden", "height": 56 }
+  },
+  "schemes": ["dev.codync.desktop.nsh"]
+}

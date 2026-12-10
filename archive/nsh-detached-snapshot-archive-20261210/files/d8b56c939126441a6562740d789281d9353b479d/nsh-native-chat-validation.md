@@ -1,0 +1,119 @@
+# Bot / 聊天：本地交互、群聊路由与本批验证
+
+**2026-12-06 Bot 取消入口收尾：**新建/编辑 Bot（含群聊表单）与 Bot Settings 均增加显式取消。表单保存中禁用重复提交和取消，按 Host action result ID/label 解除门闩；空闲取消只清空当前页面的本地草稿/提示并返回聊天，不调用 `Runtime`/`createBot`/`updateBot`，不触碰所选 Bot、其他 Bot 或 `saved_drafts`。设置取消清空本地设置字段；重新打开时仍从当前 Bot 快照回填。单测覆盖空闲丢弃与提交中拒绝丢弃；这不是原生控件点击或 Host UI 闭环证据。
+
+本轮 `cargo fmt --all -- --check`、隔离 `cargo check -p nsh-app-codync-nsh`、Bot 设置结构/载荷单测 **6/6**、表单取消状态单测 **1/1**、目标 crate `clippy --all-targets -- -D warnings` 均通过。首次 Clippy 指出表单函数参数过多，已用 `BotFormState` 收敛接口后全绿。证据见 `.nsh/validation-native/bot-cancel-verify-20261206.log`、`bot-settings-persistence-tests-20261206.log`。
+
+独立新预览包 `.nsh/out-bot-cancel-20261206/Codync NSH.app` 与 ZIP 已生成，不覆盖前版；Mach-O arm64，`codesign --verify --deep --strict` 通过（ad-hoc），隔离 HOME 离线启动存活 20 秒后按烟测停止。执行文件 SHA-256 `163a61966b966cdb25cf290fea128694f7b3acb24a0ec80c4778bdb6af781e93`；ZIP SHA-256 `f807cc93740c25257c2c33b63160dda6716abc8bea1f978ead3916971811b3a8`。打包与启动记录见 `.nsh/validation-native/package-bot-cancel-20261206.log`、`launch-bot-cancel-20261206.log`。
+
+视觉截图路径仍未解决：没有重用旧截图，也未重试卡住的 native UI build、HostFlow 或系统抓图。取消 UI 的真实点击、布局视觉、Host 保存/取消/删除交互及重启 UI 闭环仍未验收。`BotPersistence.test.tsx` 未执行；现有 `tools/native-host-qa.py` 会先跑已熔断的 HostFlow 再重启 Host 执行该测试，因此本轮不走该入口。既有隔离 Host API 报告已确认 create/update/restart readback/delete；这只证明 API 数据路径，不替代 UI 到 Host 的新闭环。下一步若无新的独立 UI 验收路径，保留此边界；不改名或换入口重跑同一已熔断目标。
+
+**2026-12-06 历史失败恢复增量：**`nshm::select_bot` 现在在切换 Bot 前暂存当前会话；历史请求失败且期间仍选中目标 Bot 时，恢复原 Bot、线程、聊天/Trace 消息及响应状态，再更新 Host 离线状态并显示请求错误，避免失败切换清空会话。若请求期间已切换到另一 Bot，旧失败不回滚新选择、不覆盖新提示/在线状态。受控 loopback 503 回归通过（两包 Clippy `-D warnings`、格式检查、`nshm` 全库 23 passed / 1 ignored；并发失败专测所在组 21 passed / 4 filtered）；未调用模型。此修复不等于真实 Host UI 端到端验收。
+
+**本轮开发包：**源码重建 [arm64 `.app`](</Users/Henry/code/Codync/nsh-client/.nsh/out-history-recovery-final-20261206/Codync NSH.app>) 及 [ZIP](</Users/Henry/code/Codync/nsh-client/.nsh/out-history-recovery-final-20261206/Codync NSH macOS arm64.zip>)；Mach-O arm64，ad-hoc 签名 `codesign --verify --deep --strict` 通过，隔离 HOME 离线启动到 20 秒烟测上限后按预期结束。执行文件 SHA-256 `9aa360b6d46c047965672377680ef24b2c4497daad8ec92f026adbb062966b55`；ZIP SHA-256 `a4c934ada8a6c10511bfd7e038318634ab9e44285001b90c08b573d8283fd3c6`。本地启动不证明联网聊天、Host CRUD 或模型回复通过；无公证/Developer ID。
+
+**并行布局依赖状态：**布局 worktree `/Users/Henry/code/Codync/.nsh/worktrees/layout-525d522c-9f0d-4db2-9f2d-d2c099bcc871` 已收到共同基线 `e8d854a557babc74d00760ddf9f336c1b9678c96`、责任边界和只读依赖方案。该树缺少 `official-electron/host/src/remote/crypto.rs` 及远程向量 fixture；已明确只能通过指向主目录参考源的临时 symlink，并在进程级 sandbox 中禁止主 `official-electron` 写入后，才可恢复构建/视觉检查。当前尚无新的截图或布局通过结论，不把旧图计为本轮证据。
+
+**本次产物视觉验收尝试（2026-12-06）：**当前包是在 `nsh-client/src/lib.rs` SHA-256 `5e3b6b516de6d148a3783bc50b954bd958e01d89fbc80ec4af8f2dbfa91a8da3`、`chat_ui.rs` SHA-256 `b76515086fb517699774c871d905fa8fbc823df1a016883e5635e3cec91e4a16` 未再变化时由源码重建，故可对应当前聊天源码。另在真实隔离 Host 2.57.2 中准备了两轮确定 ACP 历史（长双语 Markdown/代码，非模型），并启动该 `.app`；WindowServer 仅报告窗口边界 1080×721，读取该窗口时 AX surface unresolved 且系统截图失败。遵守不绕过系统抓图阻断的约束，未用旧图或 fixture 代替、未再试其他截图通道；因此**没有本轮截图或布局视觉验收**，也没有结构化确认该包已显示历史内容。测试 Bot 删除调用返回 HTTP 400，未重试；临时隔离 Host 已停止，隔离 HOME 保留供审计。普通聊天窄窗、长文本/代码和多行输入的真实产物端视觉检查仍未完成。
+
+最新远程增量见 [回复/反应/Agent 文件/队列验收](nsh-remote-conversation-validation.md)：独立 Host 2.57.2、加密 Direct、同一 native surface 与确定 ACP；另回归前批附件/审批/模型。此页早期 Pi/本地群聊证据为历史，不能重复计为本批新通过。真实账号/Keychain/iPhone、生产 Relay、系统 picker/general clipboard 仍未验收。
+
+**2026-12-05 收尾状态：**当前工作树增量通过 `cargo fmt`、workspace `check/clippy/test`（81 passed、3 ignored）、隔离 `nsh check`、App headless/native（各 6/6）、11 路由原生视觉测试及双语聊天 fixture（1/1，非模型）；最新聊天截图已视觉复核。arm64 `.app` 已重建、严格签名校验通过并在隔离 HOME 离线启动 20 秒。最后新增的群聊候选方向键/Escape Host 交互未验收、不计为可用证据；因累计熔断未重跑该 Host 键盘/路由专项。详见[窗口/账户收尾记录](nsh-window-chrome-account-validation.md)。
+
+**2026-12-05/06 Bot 设置分层验收：**客户端保存载荷抽到 `nsh-client/src/bot_settings.rs`，覆盖空名称/JSON 校验、可选字段与未知字段策略、重复提交门闩、permission 与 Agent `mode` 分离；5 条单测通过。Host 2.57.2 隔离 API 实测创建、编辑、项目路径回读、重启读回和删除均通过，无模型请求/凭据；[机器报告](/Users/Henry/code/Codync/.nsh/validation-native/bot-settings-api-report.json)。后续只读核对确认客户端发的是顶层 `permission`，不是 `mode`；只读官方参考源码（Host 2.56.0）将 `permission` 定义为 `ask/auto` 的独立 `BotConfig` 字段，且 Bot 响应序列化整个配置、更新 patch 会合并并保存该字段，因此现有证据不支持“客户端字段名映射错误”或“参考协议中只读派生字段”。但本机 Host 2.57.2 的历史隔离 API 响应对 `ask/auto` 都是 `null`；同一隔离 QA 数据库保留的已删除测试 Bot 行中，`mode:auto` 存在而 `permission` 键缺失。原 QA 脚本的重启断言允许 `null` 且未记录重启后的 permission，故不能据此前“CRUD/restart success”声称 permission 持久化通过。结论限定为：该 2.57.2 运行实例未提供可确认的 permission 持久化/回读；只读证据不能区分此构建不支持、存储/序列化路径丢字段或版本实现差异。未重跑 Host/API；不改客户端或官方参考源码，不调整生产/全局配置。Agent `mode:auto` 与已有 `pinned` 等字段的回读/保留已确认。离线原生设置 UI 场景此前通过 1/1；[截图](/Users/Henry/code/Codync/.nsh/visual/native-bot-settings-current.png) 经模型视觉检查，无重叠/裁切，字段层级清楚；仅代表进程内渲染，不是 WindowServer 实拍。2026-12-06 再次运行该 UI 场景时，crate 构建完成后 macOS development host 链接耗时 15 分 41 秒，随后无测试输出；已中断，**该次无测试结论**。`bot_settings_fields` 参数改为结构体后，`cargo fmt --all -- --check` 与 workspace Clippy（`-D warnings`）通过。[新 arm64 `.app`](</Users/Henry/code/Codync/nsh-client/.nsh/out-bot-settings-20261206/Codync NSH.app>) 已重建，签名严格校验为 ad-hoc，隔离 HOME 离线启动到 20 秒上限后按预期退出，执行文件 SHA-256 `354a981d7b359649ecb0a542d4df79fded1bb978da9d0b08486d3c608667be76`；[ZIP](</Users/Henry/code/Codync/nsh-client/.nsh/out-bot-settings-20261206/Codync NSH macOS arm64.zip>)。[打包日志](/Users/Henry/code/Codync/.nsh/validation-native/package-bot-settings-20261206.log)、[签名日志](/Users/Henry/code/Codync/.nsh/validation-native/codesign-bot-settings-20261206.log)、[隔离启动日志](/Users/Henry/code/Codync/.nsh/validation-native/launch-bot-settings-20261206.log)。HostFlow Bot 原生 E2E 已累计三次失败并熔断，未重跑；`BotPersistence.test.tsx` 未执行；新包的真实 Host 保存/取消/删除及重启 UI 闭环未验收。
+
+**2026-12-06 取消首轮失败记录：**最初尝试在 `bot_form` 的重复点击回调内移动 `Option<Runtime>`，触发 `E0525`（`FnOnce` 不满足 `Fn`）；当次试验已撤回。之后的修复与当前取消入口见本记录顶部的“Bot 取消入口收尾”；首次失败不是当前代码或当前新包状态。HostFlow 与卡住的 UI 构建仍未重跑。
+
+**最新交付包真实 Host/模型单点验收（2026-12-05）：未通过，已停止。**直接启动本批独立 arm64 包并连接隔离 Host 2.57.2、单独 QA Bot；只发送一条普通 1:1 标记消息。包成功连到 Host 并显示该用户消息，但真实请求返回 OpenRouter HTTP 402 `Insufficient credits`（账号未购买 credits），没有模型最终回复，也没有 SSE partial。Host 记录两条历史项（用户消息 + 错误），最终回复 ID 为空；因无成功回复，未做 relaunch 持久化验收。UI 显示模型 `openrouter/MoonshotAI: Kimi K2.7 Code`，驱动 STOP 元数据则标记 `magpie/xingchi/gpt-6.1-sol`；模型身份/映射有未解释差异，本次不据此声称具体模型响应。结束报告：`oneUserMessage=true`、`realModelFinalReply=false`、`streamingPartials=0`、`historyPersisted=false`、`relaunchVerified=false`；临时 Bot 已删除，隔离 Host 已停止，源模型配置未改，未触碰生产 Host/账号，也未请求读取 Keychain。独立包 SHA-256 `3e1091f4340182a89421815c2951bdd105a772883a8f6f7a6eea649a3b055073`，未改源码、未重建/重发包。真实应用截图已在本轮观察并视觉确认 402 错误；WindowServer 按窗口号导出文件失败，未以 fixture 冒充截图。机器结果见 [隔离包聊天报告](../.nsh/validation-native/package-chat-20261205-report.json)。
+
+**下次继续的安全选项：**(1) 由用户提供已授权且有可用额度的隔离测试模型配置，再按既有隔离方式对同一包执行一次单消息闭环；(2) 先用不含凭据的隔离配置元数据核实 UI 模型与驱动模型映射，待映射和额度条件明确后再决定是否测试。当前无需改产品代码；不得通过重发、换模型或改生产配置绕过本次 402。
+
+2026-12-04，接续已推送的 `b2cbf471`。本批新增下述修改；上批的单层工具栏、紧凑侧栏、按需菜单、80px 空稿 Composer 和比例图片布局继续保留。本记录替换当前检查结论，历史限流记录仍可在该提交及 `.nsh/validation-visual/delivery-report.json` 查阅。本批未恢复旧任务、另开源码工作线程或修改全局模型/账户/代理配置，未修改 `official-electron/`、`nshm/`。
+
+## 版本与原版依据
+
+- NSH/CLI 锁定 **0.8.0**；官方只读源码 desktop **2.56.0**、commit `4e24cd9faf3fdf8fffb6799e88dbc61d128b535b`；实际隔离 Host **2.57.2**。未盲目升级。
+- `renderer/lib/message-preview.ts`：第一非空行，去行首标题/引用/列表标记、双星号和反引号。按此移植侧栏预览，截图里不再泄露 `**640×400**` 标记。
+- `renderer/views/chat/mentions.ts`、`Composer.tsx`、`ChatRows.tsx` 与官方 `docs/features/groups-and-replies.md`：补全完整成员名；原始文本/replyTo 交给 Host 路由，客户端不自行分发成员请求。
+- 锁定 SDK 的 `nsh-core/src/clipboard.rs`、`element/ambient.rs`、`nsh-base/src/text_view/view.rs`、`nsh-platform-macos/src/file_requests.rs`：平台剪贴板、代码块动作与 NSOpenPanel/NSSavePanel 边界。
+
+## 本批真实修改
+
+1. 消息复制改为 NSH `set_clipboard`，删除直接调用 `pbcopy` 的子进程和其他平台的空实现。原来的 pbcopy 绕过测试隔离；现在原生测试的复制只写 NSH 每测试独立的 clipboard backend，不污染用户系统剪贴板。代码块复制保持独立，验证不含围栏和旁文。
+2. 群聊输入 `@Be` 展示真实成员 Beta，点击插入完整 `@Beta `；候选有 Button 可访问角色。群消息根据 `data.author` 显示实际成员名，单 Bot 消息不增加常驻 Bot 标签。当前补全是点击路径，尚未覆盖官方上下键、Tab、Escape 的完整交互。
+3. 新增真实 Host 群路由回归：普通消息发给 Alpha/Beta；`@Beta` 只发 Beta；引用 Beta 回复只发 Beta；`@everyone` 发两人。ACP 为确定性测试 Agent，**不是模型**；Host 自己决定路由、创建群回复线程并落库。核对实际 ACP prompt、最终 author 和历史，不只看 UI 文本。
+4. 验证原生消息菜单“回复”和“表情反应”作用于正确 Beta entry。实际 Host 2.57.2 保存 `replyTo.author` 为 Beta ID、`reactions:["👍"]`；两个成员的个人主聊天最终消息数均为 0，群回复未泄漏到个人聊天。本批验证反应增加，未单独声明群反应撤销点击已测。
+5. Composer 文件选择现在区分取消、错误和不合格路径：取消不修改附件；选择错误/不存在/目录/超过 100 MiB 给出反馈；同一路径去重。纯文件回归使用自建临时文件，包含稀疏超限文件；不会读取用户目录或文件内容。
+6. 本批状态机回归暴露并修复一个实际竞态：较晚到达的 HTTP 发送确认可把 SSE 已更新为 sent 的旧消息重新投影为 queued，出现错误的撤回按钮。仅在客户端 UI 投影中以匹配同 Bot/entry 的 SSE trace sent 状态为准，未改 nshm/Host。新增乱序单测和“模型回复后无旧排队按钮”原生断言，修复后受控 ACP 全流程通过。
+
+## 真实模型：本批单次有界运行通过的范围
+
+本地工作及回归完成后，只运行一次 `tools/pi-agent-probe.py --host --ui`，输出定向到 `.nsh/validation-interactions/real-model/`，未重试或切换全局设置。本批服务未限流。
+
+- 真正已安装 Pi + 官方 Host：前两轮 `NSH_PI_HOST_OK`、依赖前文的 `NSH_PI_HOST_OK SECOND` 分别 8.39s、5.89s。
+- 原生 Composer 发出第三轮并收到 **`NSH_NATIVE_REAL_REPLY`**；Host 确认原生菜单选择的模型和 Thinking=high。
+- 第四轮先实际回复 `NSH_REAL_WORKING`，忙碌期间从原生 UI 入队并撤回 `NSH_REAL_QUEUE_WITHDRAW`，再点停止；UI 恢复空闲，Host 历史有 **Stopped.**，没有被撤回的用户条目。
+- 全程 **9 次 SSE partial**；原生测试 1/1。`nativeLifecycle` 为 thirdReply/stop/enqueueAndWithdraw=true。
+- **真实模型审批没有触发**，历史 permission 行为 0，approvalObserved/approvalReject=false；不能把受控 ACP 的 yes/no 当本次真实模型审批。也没有真实模型多 Agent 群聊、真实模型排队自动继续的验收结论。
+- 自建模型 Bot 已删除，Host 在报告写入前 wait 完成；源模型配置哈希 `sourceUnchanged:true`。配置只读、凭据仅进入隔离子进程，未读生产会话/账户或向生产 Bot 发消息。
+
+原始脱敏证据：`real-model/pi-host-report.json`、`pi-host-events.json`、`pi-native.log`、`driver.log`。这是开发原生测试宿主的 UI + Host/模型闭环，**不是独立安装包联网端到端验收**。
+
+## 系统 picker / 剪贴板与系统抓图：仍受阻
+
+- 一次无 `app.onPick` stub 的原生测试尝试中，没有暴露可操作的系统文件窗口，65 秒内未获得附件；测试退出 1。证据 `picker-report.json`，原测试保存在忽略目录 `PickerInteraction-attempt.tsx`，没有把不可靠的默认失败用例加入回归集。原因未确认，不能把 fixture 路径注入视为 NSOpenPanel 已操作。
+- 为验证真实面板准备了 `tools/local-interactions-qa.py --workbench`：独立临时 HOME/Host、全新 NSH dev 端口、生成的附件、240 秒上限及 finally 清理。托管启动工具的**审批卡超时，未启动工作台**；没有绕过审批或改系统权限。下一步需允许该隔离工作台启动，再实际选择/移除/上传/保存生成文件。
+- 系统 general pasteboard 的实际写入/跨应用粘贴仍未验收，也未读取用户现有剪贴板。成功的复制测试仅证明 NSH 原生测试 backend 的内容正确。
+- 新包离线启动时 WindowServer 确实枚举到本批进程窗口；只读系统截图工具返回 `No content produced (neither AX tree nor screenshot succeeded)`，没有取得系统抓图，未修改权限或反复尝试。
+- 详见 `system-services-report.json`、`package-window-report.json`。这些阻断不能写成通过。
+
+## 本批检查
+
+普通检查/测试/打包/启动均经 `tools/isolated-nsh.py`，临时 HOME/CODYNC_HOME、独立 XDG 与 loopback 端口、禁用账户/Cloud bootstrap，保留真实 CARGO_HOME/RUSTUP_HOME。真实模型驱动自行隔离 HOME，未套外层以免误读临时源配置。测试创建的 Bot/Host/原生进程均按所属控制器清理；未重启用户实例。
+
+证据根目录：`/Users/Henry/code/Codync/.nsh/validation-interactions/`。
+
+| 检查 | 最终结果 | 证据 |
+|---|---|---|
+| `cargo fmt --all -- --check` | 通过；只对目标 Rust 文件定向 rustfmt | `fmt.log` |
+| `cargo check --workspace` | 通过 | `check.log` |
+| `cargo clippy --workspace --all-targets -- -D warnings` | 通过；中间新单测 clone lint 已修复 | `clippy.log` |
+| `cargo test --workspace` | **43 passed，0 failed，3 ignored** | `test.log` |
+| 隔离 `nsh check nsh-client` | 通过 | `nsh-check.log` |
+| `App.test.tsx` | headless **6/6**、macOS **6/6** | `app-headless.log`、`app-native.log` |
+| `UiVisual.test.tsx --target macos` | **1/1**，11 路由 | `visual-routes.log` |
+| `LocalInteractions.test.tsx --target macos` + 实际 Host/wire 校验 | **1/1**，四组路由/引用/反应/个人 lane 隔离 | `local-report.json`、`local-acp-wire.jsonl`、`local-native.log` |
+| `HostFlow.test.tsx` | headless **1/1**、native **1/1** | `host-flow-final.log` |
+| `CoreChat.test.tsx` 受控 ACP | **1/1**，流式/草稿/队列撤回与自动继续/停止/审批 yes/no；非模型 | `controlled-driver.log`、`../validation-core/controlled-chat-report.json` 与 wire |
+| `NormalScene.test.tsx` 正常视觉 fixture | **1/1**，图片比例、输入增长等保留；非模型 | `normal-scene.log`、`../validation-visual/report.json` |
+| 真 Pi 原生第三轮、停止、入队/撤回 | **1/1**；真实审批未触发 | `real-model/` |
+| 真系统 picker / general clipboard | **未通过/未验收**，见上节；不计回归通过 | `picker-report.json`、`system-services-report.json` |
+| 新包 package / 严格 codesign / 隔离启动 | 通过，ad hoc；两次 20 秒离线存活后结束 | `package.log`、`codesign*.log`、`package-report.json` |
+
+3 个既有 ignored（全接口绑定、Direct 配对加密 E2E、私有 Relay E2E）未运行。NSH 原生测试仍提示 Tokens 平台不支持、WindowServer 图为空；导出聊天图是**进程内原生渲染**。SDK package runner 摘要有 1 条未展开 warning；与项目 clippy 零警告结果分开记录。
+
+## 新包、截图与后续门槛
+
+新包：`/Users/Henry/code/Codync/.nsh/out-local-interactions/Codync NSH.app`。
+
+arm64 可执行文件 SHA-256：`eed9f120d9da594e3d77a8e31e5f7e5c9d81b66d3c9200d1a1f87fab5b3a2536`。源码哈希与最终检查、包报告一致。没有 Developer ID、公证或安装升级验收。
+
+本批已打开人工查看的图，均在 `/Users/Henry/code/Codync/.nsh/visual/`，均为进程内原生渲染：
+
+- `normal-scene-image.png`：正常多轮中英/代码/图片 **fixture，非模型**；侧栏 640×400 的双星号已净化。
+- `interactions-group-fixture.png`：**确定 ACP，非模型**；真实 Host 的 Alpha/Beta author、@、引用和反应。
+- `interactions-real-lifecycle.png`：**本批真实 Pi**，三轮历史、第四轮实际回复与 Stopped；撤回条目不在历史。
+- `interactions-clipboard-fixture.png`、`interactions-mention-fixture.png`：复制与 @ 候选，**确定 ACP，非模型**；复制内容只在独立测试 backend 验证。
+- `interactions-real-third.png`：本批真实原生第三轮成功。官方 Scout demo 仍为上批不同对话的只读参考，未取得同状态配对，不报告百分比。
+
+仍需：系统 picker/系统粘贴板实操、@ 补全键盘操作、完整 Bot 编辑字段/模板库、真实模型多 Agent/审批、活跃群未读处理及更多 Entry/大历史压力。Workflows/SSH 本批未扩展。
+
+账号/设备下一步的具体前置条件：允许隔离原生工作台；可用的 Clerk 测试登录与允许 `dev.codync.desktop.nsh://callback` 的回调配置；用户在系统浏览器自行完成认证；只操作测试会话的 Keychain 登记/撤销；一台可运行客户端并确认扫码/六位码的真实 iPhone；用户明确允许隔离测试 Host 的 LAN 或测试 Cloud/Relay 路径。不得改生产 Host 绑定、读取生产 Keychain/会话、虚构设备或把内存协议测试当手机互通。**这些真实 Clerk/Keychain/iPhone/Cloud/Relay/手机消息验收仍未完成。**
+
+## 远程文件、审批和运行设置增量（基线 2f6b2a1）
+
+新增真实加密上传/下载与内联预览、服务端选项驱动的审批允许/拒绝、Agent 能力菜单及模型/Thinking 高级配置。断线、回执丢失、重连、撤销与禁止重放由同一 native surface + 真隔离 Host + 确定 ACP 验证；真实模型、正常 Clerk 登录后的 RemoteRuntime UI 全链路与 iPhone 仍未验收。账户页增加登录/登记明确确认、callback 去重和按用户隔离的本次登记状态。新增 15 条边界单测，workspace 64 passed / 3 ignored；本批必要回归结果、fixture 边界、截图与未完成项见 [新专项记录](nsh-remote-features-validation.md)。前文 Pi、群聊、配对及私有 Relay 等为历史证据，不重复计作本批成果。系统 picker/general clipboard 保持未验收，没有重试启动审批或换通道。
+
+## 加密远程对话与配对轮询增量（2f6b2a1 历史批次）
+
+本批补齐真正的远程 Bot/历史初始回放、按认证电脑与连接世代隔离的加密文字/历史/停止、显式重连与不重放策略，以及配对请求自动刷新。新增 macOS native 配对发现/确认 + 真实隔离 Host/加密协议 peer/客户端镜像整合；另跑隔离私有 Relay。完整步骤、证据分层及仍缺的 Clerk/Keychain/真实手机/生产 Cloud 验收见 [专项记录](nsh-remote-access-validation.md)。native 测试截图为 SDK 进程内 render，不能当 WindowServer 实拍或官方同状态对照；没有相似度分数。系统 picker/general clipboard 启动审批仍未验收，未换通道或重试卡片。

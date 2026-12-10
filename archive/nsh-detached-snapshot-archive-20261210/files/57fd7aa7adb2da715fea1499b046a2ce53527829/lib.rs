@@ -1,0 +1,3726 @@
+//! Codync host integration for the NSH client.
+//!
+//! This is deliberately a Rust integration boundary rather than a translation of the
+//! Electron bridge. It speaks the official host's existing loopback API and SSE wire
+//! protocol, so the Rust codync-host remains the source of truth.
+
+pub mod remote;
+pub use remote::lifecycle::HostBind;
+pub use remote::runtime::{RemoteOperation, RemoteRuntime, RemoteSnapshot};
+
+use base64::Engine as _;
+use reqwest::blocking::Client;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::env;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::PathBuf;
+use std::process::{Child, Command as ProcessCommand, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BotSummary {
+    pub id: String,
+    pub name: String,
+    pub backend: String,
+    pub status: String,
+    pub activity: String,
+    pub unread: i64,
+    /// Full official bot config/settings payload from the Host roster event.
+    pub config: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadSelection {
+    pub bot_id: String,
+    pub task_id: String,
+    pub thread_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Message {
+    pub id: String,
+    pub bot_id: String,
+    pub seq: i64,
+    pub kind: String,
+    pub text: String,
+    pub status: String,
+    /// Complete Host entry payload: decisions, approval options, files, reactions and thread metadata.
+    pub data: Value,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UploadFile {
+    pub name: String,
+    pub path: PathBuf,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snapshot {
+    pub host_status: String,
+    pub host_version: String,
+    /// Only true for the child spawned by this Runtime; an existing service is never owned.
+    pub host_owned: bool,
+    /// None means an external/unknown Host. Phone mode is an explicit, session-only choice.
+    pub host_bind: Option<HostBind>,
+    /// Produced by the independent account/Cloud/Channel worker; credentials never enter this state.
+    pub remote: RemoteSnapshot,
+    pub revision: i64,
+    pub catch_up_remaining: i64,
+    pub pending_revision: i64,
+    pub online: bool,
+    pub bots: Vec<BotSummary>,
+    pub selected_bot: Option<String>,
+    pub history_request_generation: u64,
+    pub messages: Vec<Message>,
+    /// All selected-chat entries, including live ACP/tool updates, for the Trace drawer.
+    pub trace_messages: Vec<Message>,
+    pub selected_thread: Option<ThreadSelection>,
+    pub thread_messages: Vec<Message>,
+    pub thread_title: String,
+    pub thread_status: String,
+    pub send_result_id: u64,
+    pub send_succeeded: bool,
+    /// Per-request send outcomes remain available until the UI acknowledges them.
+    pub send_results: BTreeMap<u64, bool>,
+    pub api_action_result_id: u64,
+    pub api_action_result_label: String,
+    pub api_action_receipts: BTreeMap<u64, ApiActionReceipt>,
+    pub api_action_reservations: BTreeSet<u64>,
+    pub notice: String,
+    /// Whether the last accepted user message has reached a final agent reply.
+    pub response_state: String,
+    pub response_bot_id: Option<String>,
+    pub response_after_seq: i64,
+    /// JSON payloads fetched from the official Host API for the non-chat desktop pages.
+    /// The UI renders these as typed domain panels incrementally instead of duplicating Host logic.
+    pub page_data: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApiActionReceipt {
+    pub id: u64,
+    pub label: String,
+    pub target_bot_id: Option<String>,
+    pub outcome: ApiActionOutcome,
+    pub message: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApiActionOutcome {
+    Succeeded,
+    Rejected,
+    NotSent,
+    Unknown,
+}
+
+pub const MAX_TRACKED_API_ACTIONS: usize = 128;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApiActionAdmissionError {
+    CapacityReached,
+}
+
+impl ApiActionAdmissionError {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::CapacityReached => {
+                "待确认操作过多；已有结果尚未确认。本次请求未发送，草稿已保留。"
+            }
+        }
+    }
+}
+
+impl Default for Snapshot {
+    fn default() -> Self {
+        Self {
+            host_status: "正在连接 Codync Host…".into(),
+            host_version: String::new(),
+            host_owned: false,
+            host_bind: None,
+            remote: RemoteSnapshot::default(),
+            revision: 0,
+            catch_up_remaining: 0,
+            pending_revision: 0,
+            online: false,
+            bots: Vec::new(),
+            selected_bot: None,
+            history_request_generation: 0,
+            messages: Vec::new(),
+            trace_messages: Vec::new(),
+            selected_thread: None,
+            thread_messages: Vec::new(),
+            thread_title: String::new(),
+            thread_status: String::new(),
+            send_result_id: 0,
+            send_succeeded: false,
+            send_results: BTreeMap::new(),
+            api_action_result_id: 0,
+            api_action_result_label: String::new(),
+            api_action_receipts: BTreeMap::new(),
+            api_action_reservations: BTreeSet::new(),
+            notice: "使用官方 Rust codync-host；可通过环境变量覆盖地址和 Token。".into(),
+            response_state: "idle".into(),
+            response_bot_id: None,
+            response_after_seq: 0,
+            page_data: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Config {
+    base_url: String,
+    port: u16,
+    host_bin: String,
+    token_path: PathBuf,
+}
+
+impl Config {
+    fn from_env() -> Self {
+        let port = env::var("CODYNC_PORT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(19_222);
+        let base_url =
+            env::var("CODYNC_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}"));
+        let token_path = env::var("CODYNC_TOKEN_FILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| {
+                env::var_os("CODYNC_HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| dirs_home().join(".codync"))
+                    .join("token")
+            });
+        Self {
+            base_url,
+            port,
+            host_bin: env::var("CODYNC_HOST_BIN").unwrap_or_else(|_| "codync-host".into()),
+            token_path,
+        }
+    }
+}
+
+fn dirs_home() -> PathBuf {
+    env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+#[derive(Clone)]
+pub struct Runtime(Arc<RuntimeCore>);
+
+struct RuntimeCore {
+    state: Arc<Mutex<Snapshot>>,
+    commands: mpsc::Sender<Command>,
+    next_send_id: AtomicU64,
+    next_api_action_id: AtomicU64,
+    remote: RemoteRuntime,
+    host_process: Arc<HostProcess>,
+    shutdown: Arc<std::sync::atomic::AtomicBool>,
+}
+
+struct HostProcess(Mutex<Option<Child>>);
+
+enum Command {
+    Refresh,
+    Select(String),
+    Send {
+        id: u64,
+        text: String,
+        files: Vec<UploadFile>,
+        options: Value,
+    },
+    SaveUpload {
+        bot_id: String,
+        upload_id: String,
+        name: String,
+        destination: PathBuf,
+    },
+    PreviewUpload {
+        bot_id: String,
+        upload_id: String,
+        name: String,
+    },
+    LoadPage {
+        page: String,
+        body: Value,
+    },
+    LoadOlder,
+    LoadThread(ThreadSelection),
+    SendThread {
+        id: u64,
+        text: String,
+        files: Vec<UploadFile>,
+        thread: ThreadSelection,
+    },
+    StartThread {
+        bot_id: Option<String>,
+        text: String,
+    },
+    AcknowledgeSend(u64),
+    Api {
+        method: String,
+        body: Value,
+        label: String,
+    },
+    TrackedApi {
+        id: u64,
+        method: String,
+        body: Value,
+        label: String,
+    },
+    AcknowledgeApiAction(u64),
+    StartHost,
+    SetHostBind(HostBind),
+    StopHost,
+    Shutdown,
+}
+
+impl Drop for RuntimeCore {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+        self.remote.close();
+        let _ = self.commands.send(Command::Shutdown);
+        terminate_owned_host(&self.host_process);
+    }
+}
+
+impl Runtime {
+    pub fn start() -> Self {
+        let state = Arc::new(Mutex::new(Snapshot::default()));
+        let (commands, receiver) = mpsc::channel();
+        let config = Config::from_env();
+        let remote = RemoteRuntime::configured(config.base_url.clone(), config.token_path.clone());
+        let host_process = Arc::new(HostProcess(Mutex::new(None)));
+        let shutdown = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        {
+            let state = Arc::clone(&state);
+            let config = config.clone();
+            let host_process = Arc::clone(&host_process);
+            thread::Builder::new()
+                .name("codync-nsh-commands".into())
+                .spawn(move || command_loop(config, state, host_process, receiver))
+                .expect("start Codync NSH command worker");
+        }
+        {
+            let state = Arc::clone(&state);
+            let config = config.clone();
+            let commands = commands.clone();
+            let shutdown = Arc::clone(&shutdown);
+            thread::Builder::new()
+                .name("codync-nsh-events".into())
+                .spawn(move || event_loop(config, state, commands, shutdown))
+                .expect("start Codync NSH events worker");
+        }
+
+        Self(Arc::new(RuntimeCore {
+            state,
+            commands,
+            next_send_id: AtomicU64::new(1),
+            next_api_action_id: AtomicU64::new(1),
+            remote,
+            host_process,
+            shutdown,
+        }))
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        let mut snapshot = self.0.state.lock().expect("Codync NSH state lock").clone();
+        snapshot.remote = self.0.remote.snapshot();
+        snapshot
+    }
+
+    /// Nonblocking account/phone/Cloud/Channel boundary. Submit operations, then consume
+    /// snapshot().remote.replies[id] and acknowledge it. Browser and pairing capabilities
+    /// are display-only; never log/persist the snapshot's contents.
+    pub fn remote(&self) -> &RemoteRuntime {
+        &self.0.remote
+    }
+
+    pub fn refresh(&self) {
+        let _ = self.0.commands.send(Command::Refresh);
+    }
+
+    pub fn select(&self, bot_id: String) {
+        let _ = self.0.commands.send(Command::Select(bot_id));
+    }
+
+    pub fn send(&self, text: String) -> u64 {
+        self.send_with_files(text, Vec::new())
+    }
+
+    pub fn send_with_files(&self, text: String, files: Vec<UploadFile>) -> u64 {
+        self.send_with_reply(text, files, None)
+    }
+
+    /// Capture the destination before enqueueing; a later selection cannot redirect a send.
+    pub fn send_with_reply(
+        &self,
+        text: String,
+        files: Vec<UploadFile>,
+        reply_to: Option<Value>,
+    ) -> u64 {
+        let id = self.0.next_send_id.fetch_add(1, Ordering::Relaxed);
+        let options = json!({"botId": self.snapshot().selected_bot, "replyTo": reply_to});
+        let _ = self.0.commands.send(Command::Send {
+            id,
+            text,
+            files,
+            options,
+        });
+        id
+    }
+
+    pub fn save_upload(
+        &self,
+        bot_id: String,
+        upload_id: String,
+        name: String,
+        destination: PathBuf,
+    ) {
+        let _ = self.0.commands.send(Command::SaveUpload {
+            bot_id,
+            upload_id,
+            name,
+            destination,
+        });
+    }
+
+    pub fn preview_upload(&self, bot_id: String, upload_id: String, name: String) {
+        let _ = self.0.commands.send(Command::PreviewUpload {
+            bot_id,
+            upload_id,
+            name,
+        });
+    }
+
+    /// Load a page through the official Host API. The JSON is retained in the snapshot so
+    /// the native UI can render typed panels without moving agent business logic out of Host.
+    pub fn load_page(&self, page: impl Into<String>, body: Value) {
+        let _ = self.0.commands.send(Command::LoadPage {
+            page: page.into(),
+            body,
+        });
+    }
+
+    pub fn load_older(&self) {
+        let _ = self.0.commands.send(Command::LoadOlder);
+    }
+
+    pub fn load_thread(&self, bot_id: String, task_id: String, thread_id: String) {
+        let _ = self.0.commands.send(Command::LoadThread(ThreadSelection {
+            bot_id,
+            task_id,
+            thread_id,
+        }));
+    }
+
+    pub fn send_to_thread(
+        &self,
+        text: String,
+        files: Vec<UploadFile>,
+        thread: ThreadSelection,
+    ) -> u64 {
+        let id = self.0.next_send_id.fetch_add(1, Ordering::Relaxed);
+        let _ = self.0.commands.send(Command::SendThread {
+            id,
+            text,
+            files,
+            thread,
+        });
+        id
+    }
+
+    pub fn acknowledge_send(&self, id: u64) {
+        let _ = self.0.commands.send(Command::AcknowledgeSend(id));
+    }
+
+    /// Execute a mutating official Host method and expose only a short result notice.
+    pub fn api_action(&self, method: impl Into<String>, body: Value, label: impl Into<String>) {
+        let _ = self.0.commands.send(Command::Api {
+            method: method.into(),
+            body,
+            label: label.into(),
+        });
+    }
+
+    /// Compatibility wrapper; returns `0` when bounded receipt admission is full.
+    /// Prefer `try_tracked_api_action` when the caller must handle rejection directly.
+    pub fn tracked_api_action(
+        &self,
+        method: impl Into<String>,
+        body: Value,
+        label: impl Into<String>,
+    ) -> u64 {
+        self.try_tracked_api_action(method, body, label)
+            .unwrap_or(0)
+    }
+
+    pub fn try_tracked_api_action(
+        &self,
+        method: impl Into<String>,
+        body: Value,
+        label: impl Into<String>,
+    ) -> Result<u64, ApiActionAdmissionError> {
+        let id = self.0.next_api_action_id.fetch_add(1, Ordering::Relaxed);
+        let method = method.into();
+        let label = label.into();
+        let target_bot_id = body
+            .get("botId")
+            .or_else(|| body.get("id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        {
+            let mut state = self.0.state.lock().expect("Codync NSH state lock");
+            if let Err(error) = reserve_api_action_receipt(&mut state, id) {
+                state.notice = error.message().to_owned();
+                return Err(error);
+            }
+        }
+        if self
+            .0
+            .commands
+            .send(Command::TrackedApi {
+                id,
+                method,
+                body,
+                label: label.clone(),
+            })
+            .is_err()
+        {
+            let mut state = self.0.state.lock().expect("Codync NSH state lock");
+            let message = "Host 请求未发送；请检查连接后再保存。草稿已保留。".to_owned();
+            state.notice = message.clone();
+            insert_api_action_receipt(
+                &mut state,
+                id,
+                label,
+                target_bot_id,
+                ApiActionOutcome::NotSent,
+                message,
+            );
+        }
+        Ok(id)
+    }
+
+    pub fn acknowledge_api_action(&self, id: u64) {
+        let _ = self.0.commands.send(Command::AcknowledgeApiAction(id));
+    }
+
+    /// Create a bot using the official `createBot` wire shape.
+    pub fn create_bot(&self, name: String, backend: String) {
+        self.api_action(
+            "createBot",
+            json!({"name": name, "backend": backend, "notify": true}),
+            "创建 Bot",
+        );
+    }
+
+    pub fn delete_bot(&self, bot_id: String) {
+        self.api_action("deleteBot", json!({"botId": bot_id}), "删除 Bot");
+    }
+
+    pub fn stop_bot(&self, bot_id: String) {
+        self.api_action("stop", json!({"botId": bot_id}), "停止 Bot");
+    }
+
+    pub fn start_thread(&self, text: String, bot_id: Option<String>) {
+        let _ = self.0.commands.send(Command::StartThread { bot_id, text });
+    }
+
+    pub fn start_host(&self) {
+        let _ = self.0.commands.send(Command::StartHost);
+    }
+
+    /// Requires an explicit user decision. Restarts only this Runtime's child; an existing
+    /// external service is never stopped. Show remote::lifecycle::PHONE_ACCESS_CONFIRMATION
+    /// before enabling PhoneAllInterfaces. The selection is not persisted across app starts.
+    pub fn set_host_bind(&self, bind: HostBind) {
+        let _ = self.0.commands.send(Command::SetHostBind(bind));
+    }
+
+    pub fn stop_host(&self) {
+        let _ = self.0.commands.send(Command::StopHost);
+    }
+}
+
+fn command_loop(
+    config: Config,
+    state: Arc<Mutex<Snapshot>>,
+    host_process: Arc<HostProcess>,
+    receiver: mpsc::Receiver<Command>,
+) {
+    while let Ok(command) = receiver.recv() {
+        match command {
+            Command::Refresh => refresh(&config, &state),
+            Command::Select(bot_id) => select_bot(&config, &state, bot_id),
+            Command::Send {
+                id,
+                text,
+                files,
+                options,
+            } => send_message(&config, &state, id, text, files, options),
+            Command::SaveUpload {
+                bot_id,
+                upload_id,
+                name,
+                destination,
+            } => save_upload(&config, &state, bot_id, upload_id, name, destination),
+            Command::PreviewUpload {
+                bot_id,
+                upload_id,
+                name,
+            } => {
+                let key = format!("preview:{bot_id}:{upload_id}");
+                let folder =
+                    env::temp_dir().join(format!("codync-nsh-preview-{}", std::process::id()));
+                let extension = std::path::Path::new(&name)
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .unwrap_or("bin");
+                let path = folder.join(format!("{}.{extension}", uuid::Uuid::new_v4()));
+                let result = std::fs::create_dir_all(&folder)
+                    .map_err(|error| error.to_string())
+                    .and_then(|()| save_upload_inner(&config, &bot_id, &upload_id, &path));
+                let mut current = state.lock().expect("state lock");
+                match result {
+                    Ok(()) => {
+                        current
+                            .page_data
+                            .insert(key, path.to_string_lossy().into_owned());
+                    }
+                    Err(error) => current.notice = format!("预览附件失败：{error}"),
+                }
+            }
+            Command::LoadPage { page, body } if page == "agentModels" => {
+                // Do not offer the previous backend's cached models while discovery is pending.
+                state
+                    .lock()
+                    .expect("state lock")
+                    .page_data
+                    .remove("agentModels");
+                // Agent discovery may start an ACP process; never hold up send/stop/approval commands.
+                let config = config.clone();
+                let state = state.clone();
+                thread::spawn(move || load_page(&config, &state, page, body));
+            }
+            Command::LoadPage { page, body } => load_page(&config, &state, page, body),
+            Command::LoadOlder => load_older(&config, &state),
+            Command::LoadThread(thread) => load_thread(&config, &state, thread),
+            Command::SendThread {
+                id,
+                text,
+                files,
+                thread,
+            } => send_thread_message(&config, &state, id, text, files, thread),
+            Command::StartThread { bot_id, text } => start_thread(&config, &state, bot_id, text),
+            Command::AcknowledgeSend(id) => {
+                state.lock().expect("state lock").send_results.remove(&id);
+            }
+            Command::Api {
+                method,
+                body,
+                label,
+            } => api_action(&config, &state, method, body, label, None),
+            Command::TrackedApi {
+                id,
+                method,
+                body,
+                label,
+            } => api_action(&config, &state, method, body, label, Some(id)),
+            Command::AcknowledgeApiAction(id) => {
+                state
+                    .lock()
+                    .expect("state lock")
+                    .api_action_receipts
+                    .remove(&id);
+            }
+            Command::StartHost => start_host(&config, &state, &host_process),
+            Command::SetHostBind(bind) => change_host_bind(&config, &state, &host_process, bind),
+            Command::StopHost => stop_host(&state, &host_process),
+            Command::Shutdown => {
+                let _ = std::fs::remove_dir_all(
+                    env::temp_dir().join(format!("codync-nsh-preview-{}", std::process::id())),
+                );
+                break;
+            }
+        }
+    }
+}
+
+fn event_loop(
+    config: Config,
+    state: Arc<Mutex<Snapshot>>,
+    commands: mpsc::Sender<Command>,
+    shutdown: Arc<std::sync::atomic::AtomicBool>,
+) {
+    if !is_loopback_url(&config.base_url) {
+        set_offline(
+            &state,
+            "Host bearer token 仅允许发送至本机 loopback URL。".into(),
+        );
+        return;
+    }
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(45))
+        .build()
+        .expect("build Codync HTTP client");
+    let mut backoff = Duration::from_secs(1);
+
+    loop {
+        if shutdown.load(Ordering::SeqCst) {
+            return;
+        }
+        let token = match read_token(&config) {
+            Some(token) => token,
+            None => {
+                set_offline(
+                    &state,
+                    "缺少 Host Token：请先启动 codync-host，或设置 CODYNC_TOKEN_FILE。".into(),
+                );
+                if wait_or_shutdown(backoff, &shutdown) {
+                    return;
+                }
+                backoff = (backoff * 2).min(Duration::from_secs(20));
+                continue;
+            }
+        };
+        let since = state.lock().expect("state lock").revision;
+        let url = format!("{}/events?since={since}&client=desktop", config.base_url);
+        let response = client.get(url).bearer_auth(&token).send();
+        let response = match response {
+            Ok(response) if response.status().is_success() => response,
+            Ok(response) => {
+                set_offline(&state, format!("Host 连接失败：HTTP {}", response.status()));
+                if wait_or_shutdown(backoff, &shutdown) {
+                    return;
+                }
+                backoff = (backoff * 2).min(Duration::from_secs(20));
+                continue;
+            }
+            Err(error) => {
+                set_offline(&state, format!("Host 未连接：{error}"));
+                if wait_or_shutdown(backoff, &shutdown) {
+                    return;
+                }
+                backoff = (backoff * 2).min(Duration::from_secs(20));
+                continue;
+            }
+        };
+
+        set_online(&state, None);
+        backoff = Duration::from_secs(1);
+        if let Some(selected) = state
+            .lock()
+            .ok()
+            .and_then(|current| current.selected_thread.clone())
+        {
+            let _ = commands.send(Command::LoadThread(selected));
+        }
+        let reader = BufReader::new(response);
+        let mut reconnect = false;
+        for line in reader.lines() {
+            if shutdown.load(Ordering::SeqCst) {
+                break;
+            }
+            match line {
+                Ok(line) if line.starts_with("data:") => {
+                    let data = line.trim_start_matches("data:").trim();
+                    if let Ok(event) = serde_json::from_str::<Value>(data) {
+                        reconnect = apply_event(&state, &event) || reconnect;
+                        if event["type"] == "resync" {
+                            break;
+                        }
+                        if let Some(bot_id) = first_bot_to_select(&state) {
+                            let _ = commands.send(Command::Select(bot_id));
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    set_offline(&state, format!("事件流读取失败：{error}"));
+                    break;
+                }
+            }
+        }
+        if shutdown.load(Ordering::SeqCst) {
+            return;
+        }
+        if !reconnect {
+            set_offline(&state, "事件流已断开，正在重连…".into());
+        }
+        if wait_or_shutdown(backoff, &shutdown) {
+            return;
+        }
+        backoff = (backoff * 2).min(Duration::from_secs(20));
+    }
+}
+
+fn wait_or_shutdown(duration: Duration, shutdown: &std::sync::atomic::AtomicBool) -> bool {
+    let deadline = std::time::Instant::now() + duration;
+    while std::time::Instant::now() < deadline {
+        if shutdown.load(Ordering::SeqCst) {
+            return true;
+        }
+        thread::sleep(
+            Duration::from_millis(100)
+                .min(deadline.saturating_duration_since(std::time::Instant::now())),
+        );
+    }
+    shutdown.load(Ordering::SeqCst)
+}
+
+fn refresh(config: &Config, state: &Arc<Mutex<Snapshot>>) {
+    if !is_loopback_url(&config.base_url) {
+        set_offline(
+            state,
+            "Host API 仅允许本机 loopback 连接；远程请通过本机 SSH 端口转发。".into(),
+        );
+        return;
+    }
+    let client = match Client::builder().timeout(Duration::from_secs(10)).build() {
+        Ok(client) => client,
+        Err(error) => {
+            set_offline(state, format!("HTTP 客户端初始化失败：{error}"));
+            return;
+        }
+    };
+    match client.get(format!("{}/health", config.base_url)).send() {
+        Ok(response) if response.status().is_success() => {
+            let version = response
+                .json::<Value>()
+                .ok()
+                .and_then(|v| v["version"].as_str().map(str::to_owned))
+                .unwrap_or_default();
+            if let Some(token) = read_token(config) {
+                match api_call(&client, config, &token, "hello", json!({})) {
+                    Ok(hello) => {
+                        let mut current = state.lock().expect("state lock");
+                        current.online = true;
+                        current.host_status = "Host 已连接".into();
+                        current.host_version = hello["version"]
+                            .as_str()
+                            .or(Some(version.as_str()))
+                            .unwrap_or_default()
+                            .to_owned();
+                    }
+                    Err(error) => {
+                        set_offline(state, format!("Host Token 无效或 API 不可用：{error}"))
+                    }
+                }
+            } else {
+                set_offline(state, "Host 正在运行，但没有找到 Token。".into());
+            }
+        }
+        Ok(response) => set_offline(state, format!("Host 尚未就绪：HTTP {}", response.status())),
+        Err(error) => set_offline(state, format!("Host 未运行：{error}")),
+    }
+}
+
+fn select_bot(config: &Config, state: &Arc<Mutex<Snapshot>>, bot_id: String) {
+    let token = match read_token(config) {
+        Some(token) => token,
+        None => {
+            set_offline(state, "选择 Bot 前请先启动 Host。".into());
+            return;
+        }
+    };
+    select_bot_with_token(config, state, bot_id, &token);
+}
+
+fn select_bot_with_token(
+    config: &Config,
+    state: &Arc<Mutex<Snapshot>>,
+    bot_id: String,
+    token: &str,
+) {
+    let client = match Client::builder().timeout(Duration::from_secs(20)).build() {
+        Ok(client) => client,
+        Err(error) => {
+            set_offline(state, error.to_string());
+            return;
+        }
+    };
+    let (request_generation, previous) = {
+        let mut current = state.lock().expect("state lock");
+        current.history_request_generation = current.history_request_generation.wrapping_add(1);
+        let request_generation = current.history_request_generation;
+        let previous = (
+            current.selected_bot.take(),
+            current.selected_thread.take(),
+            std::mem::take(&mut current.messages),
+            std::mem::take(&mut current.trace_messages),
+            std::mem::take(&mut current.response_state),
+            current.response_bot_id.take(),
+            std::mem::take(&mut current.response_after_seq),
+        );
+        current.selected_bot = Some(bot_id.clone());
+        current.response_state = "idle".into();
+        current.response_bot_id = None;
+        current.response_after_seq = 0;
+        current.notice = format!("正在加载 {} 的聊天历史…", bot_name(&current.bots, &bot_id));
+        (request_generation, previous)
+    };
+    match api_call(
+        &client,
+        config,
+        token,
+        "history",
+        json!({"botId": bot_id, "beforeSeq": i64::MAX, "limit": 200}),
+    ) {
+        Ok(answer) => {
+            let traces: Vec<Message> = answer["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(trace_message_from_entry)
+                .collect();
+            let messages: Vec<Message> = answer["entries"]
+                .as_array()
+                .map(|entries| entries.iter().filter_map(message_from_entry).collect())
+                .unwrap_or_default();
+            let mut current = state.lock().expect("state lock");
+            if current.selected_bot.as_deref() != Some(bot_id.as_str())
+                || current.history_request_generation != request_generation
+            {
+                return;
+            }
+            let live = std::mem::take(&mut current.messages);
+            let mut merged = messages;
+            for message in live {
+                upsert_message_locked(&mut merged, message);
+            }
+            merged.sort_by_key(|message| message.seq);
+            current.messages = merged;
+            for message in traces {
+                if !current
+                    .trace_messages
+                    .iter()
+                    .any(|live| live.id == message.id)
+                {
+                    current.trace_messages.push(message);
+                }
+            }
+            current.trace_messages.sort_by_key(|message| message.seq);
+            current.notice = format!(
+                "{} · 已加载最近聊天记录",
+                bot_name(
+                    &current.bots,
+                    current.selected_bot.as_deref().unwrap_or_default()
+                )
+            );
+        }
+        Err(error) => {
+            let mut current = state.lock().expect("state lock");
+            if current.selected_bot.as_deref() == Some(bot_id.as_str())
+                && current.history_request_generation == request_generation
+            {
+                let (
+                    selected_bot,
+                    selected_thread,
+                    messages,
+                    trace_messages,
+                    response_state,
+                    response_bot_id,
+                    response_after_seq,
+                ) = previous;
+                current.selected_bot = selected_bot;
+                current.selected_thread = selected_thread;
+                current.messages = messages;
+                current.trace_messages = trace_messages;
+                current.response_state = response_state;
+                current.response_bot_id = response_bot_id;
+                current.response_after_seq = response_after_seq;
+                current.online = false;
+                current.host_status = "Host 未连接".into();
+                current.notice = format!("读取聊天历史失败：{error}");
+            }
+        }
+    }
+}
+
+fn start_thread(
+    config: &Config,
+    state: &Arc<Mutex<Snapshot>>,
+    bot_id: Option<String>,
+    text: String,
+) {
+    let Some(token) = read_token(config) else {
+        set_offline(state, "启动线程前请先连接 Host。".into());
+        return;
+    };
+    let Ok(client) = Client::builder().timeout(Duration::from_secs(30)).build() else {
+        set_offline(state, "HTTP 客户端初始化失败。".into());
+        return;
+    };
+    let mut body = json!({"text": text, "setup": Value::Null});
+    if let Some(bot_id) = &bot_id {
+        body["botId"] = json!(bot_id);
+    }
+    let answer = match api_call(&client, config, &token, "startThread", body) {
+        Ok(answer) => answer,
+        Err(error) => {
+            set_offline(state, format!("启动线程失败：{error}"));
+            return;
+        }
+    };
+    let Some(task_id) = answer["taskId"].as_str().map(str::to_owned) else {
+        set_offline(state, "Host 已接受请求，但没有返回 taskId。".into());
+        return;
+    };
+    let owner_bot = answer["botId"]
+        .as_str()
+        .map(str::to_owned)
+        .or(bot_id)
+        .unwrap_or_default();
+    {
+        let mut current = state.lock().expect("state lock");
+        current.notice = "线程任务已提交，正在同步线程与 transcript…".into();
+    }
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while std::time::Instant::now() < deadline {
+        let selection = {
+            let current = state.lock().expect("state lock");
+            current
+                .bots
+                .iter()
+                .find(|bot| bot.id == owner_bot)
+                .and_then(|bot| bot.config["work"].as_array())
+                .and_then(|work| work.iter().find(|task| task["id"] == task_id))
+                .and_then(|task| task["thread"].as_str())
+                .filter(|thread_id| !thread_id.is_empty())
+                .map(|thread_id| ThreadSelection {
+                    bot_id: owner_bot.clone(),
+                    task_id: task_id.clone(),
+                    thread_id: thread_id.to_owned(),
+                })
+        };
+        if let Some(selection) = selection {
+            {
+                let mut current = state.lock().expect("state lock");
+                current.selected_thread = Some(selection.clone());
+                current.thread_messages.clear();
+                current.thread_title = "加载中…".into();
+            }
+            load_thread(config, state, selection);
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let mut current = state.lock().expect("state lock");
+    current.notice =
+        format!("线程任务已提交（{task_id}），Host 尚未发布 thread ID；可在列表同步后打开。");
+}
+
+fn send_message(
+    config: &Config,
+    state: &Arc<Mutex<Snapshot>>,
+    request_id: u64,
+    text: String,
+    files: Vec<UploadFile>,
+    options: Value,
+) {
+    let response_bot_id = options["botId"].as_str().map(str::to_owned);
+    let tracks_current_response = {
+        let mut current = state.lock().expect("state lock");
+        let tracks_current_response = response_bot_id
+            .as_deref()
+            .is_some_and(|bot_id| current.selected_bot.as_deref() == Some(bot_id));
+        if tracks_current_response {
+            current.response_state = "sending".into();
+            current.response_bot_id = response_bot_id.clone();
+            current.response_after_seq = current
+                .messages
+                .iter()
+                .map(|message| message.seq)
+                .max()
+                .unwrap_or_default();
+        }
+        tracks_current_response
+    };
+    let result = send_message_inner(config, state, &text, request_id, files, None, options);
+    let mut current = state.lock().expect("state lock");
+    current.send_result_id = request_id;
+    let tracks_current_response = tracks_current_response
+        && response_bot_id.as_deref().is_some_and(|bot_id| {
+            current.selected_bot.as_deref() == Some(bot_id)
+                && current.response_bot_id.as_deref() == Some(bot_id)
+        });
+    match result {
+        Ok(message) => {
+            if let Some(message) = message {
+                if tracks_current_response
+                    && response_bot_id.as_deref() == Some(message.bot_id.as_str())
+                {
+                    current.response_after_seq = current.response_after_seq.max(message.seq);
+                }
+                if current.selected_bot.as_deref() == Some(message.bot_id.as_str()) {
+                    upsert_message_locked(&mut current.messages, message);
+                }
+            }
+            current.send_succeeded = true;
+            current.send_results.insert(request_id, true);
+            if tracks_current_response {
+                if current.response_state != "replied" {
+                    current.response_state = "thinking".into();
+                }
+                current.notice = if current.response_state == "replied" {
+                    "Bot 已完成回复".into()
+                } else {
+                    "消息已送达 Host，等待 Bot 完成回复…".into()
+                };
+            }
+        }
+        Err(error) => {
+            current.send_succeeded = false;
+            current.send_results.insert(request_id, false);
+            if tracks_current_response {
+                current.response_state = "failed".into();
+                current.notice = format!("发送失败：{error}");
+            }
+        }
+    }
+}
+
+fn send_message_inner(
+    config: &Config,
+    state: &Arc<Mutex<Snapshot>>,
+    text: &str,
+    request_id: u64,
+    files: Vec<UploadFile>,
+    thread: Option<ThreadSelection>,
+    options: Value,
+) -> Result<Option<Message>, String> {
+    let text = text.trim();
+    if text.is_empty() && files.is_empty() {
+        return Err("消息和附件不能同时为空".into());
+    }
+    let owner_bot_id = match &thread {
+        Some(thread) => thread.bot_id.clone(),
+        None => options["botId"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "请先选择一个 Bot".to_owned())?,
+    };
+    let token = read_token(config).ok_or_else(|| "发送消息前请先启动 Host".to_owned())?;
+    let client = Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let nonce = format!("nsh-{}-{request_id}", now_millis());
+    let mut upload_ids = Vec::with_capacity(files.len());
+    for upload in files {
+        upload_ids.push(upload_file(
+            &client,
+            config,
+            &token,
+            &owner_bot_id,
+            upload,
+            thread.as_ref().map(|selected| selected.task_id.as_str()),
+        )?);
+    }
+    let mut body = json!({"botId": owner_bot_id, "text": text, "clientNonce": nonce, "attachments": upload_ids});
+    if let Some(thread) = &thread {
+        body["taskId"] = json!(thread.task_id);
+    }
+    if let Some(reply) = options.get("replyTo").filter(|value| !value.is_null()) {
+        // send takes an entry ID; the Host validates and builds the stored quote.
+        body["replyTo"] = reply["id"].clone();
+        if reply["part"] == true {
+            body["replyPart"] = reply["text"].clone();
+        }
+    }
+    let answer = api_call(&client, config, &token, "send", body)?;
+    let message = answer.get("entry").and_then(message_from_entry);
+    if let (Some(thread), Some(message)) = (thread, message.as_ref()) {
+        let mut current = state.lock().expect("state lock");
+        if current.selected_thread.as_ref() == Some(&thread) {
+            upsert_message_locked(&mut current.thread_messages, message.clone());
+        }
+    }
+    Ok(message)
+}
+
+fn upload_file(
+    client: &Client,
+    config: &Config,
+    token: &str,
+    bot_id: &str,
+    upload: UploadFile,
+    task_id: Option<&str>,
+) -> Result<String, String> {
+    const CHUNK: usize = 384 * 1024;
+    const MAX_FILE: u64 = 100 * 1024 * 1024;
+    let metadata =
+        std::fs::metadata(&upload.path).map_err(|error| format!("读取附件信息失败：{error}"))?;
+    if !metadata.is_file() {
+        return Err(format!("附件不是普通文件：{}", upload.name));
+    }
+    if metadata.len() > MAX_FILE {
+        return Err(format!("附件超过 Host 的 100 MiB 限制：{}", upload.name));
+    }
+    let mut file = File::open(&upload.path).map_err(|error| format!("打开附件失败：{error}"))?;
+    let upload_id = uuid::Uuid::new_v4().to_string();
+    let mut offset = 0_u64;
+    let mut buffer = vec![0_u8; CHUNK];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(|error| format!("读取附件失败：{error}"))?;
+        let end = offset + count as u64;
+        if end > MAX_FILE {
+            return Err(format!("附件超过 Host 的 100 MiB 限制：{}", upload.name));
+        }
+        let done = count == 0 || end >= metadata.len();
+        let mut body = json!({
+            "botId": bot_id,
+            "uploadId": upload_id,
+            "name": upload.name,
+            "data": base64::engine::general_purpose::STANDARD.encode(&buffer[..count]),
+            "offset": offset,
+            "done": done
+        });
+        if let Some(task_id) = task_id {
+            body["taskId"] = json!(task_id);
+        }
+        api_call(client, config, token, "upload", body)?;
+        offset = end;
+        if done {
+            break;
+        }
+    }
+    Ok(upload_id)
+}
+
+fn save_upload(
+    config: &Config,
+    state: &Arc<Mutex<Snapshot>>,
+    bot_id: String,
+    upload_id: String,
+    name: String,
+    destination: PathBuf,
+) {
+    let result = save_upload_inner(config, &bot_id, &upload_id, &destination);
+    let mut current = state.lock().expect("state lock");
+    current.notice = match result {
+        Ok(()) => format!("附件已保存：{}", destination.display()),
+        Err(error) => format!("保存附件失败：{error}"),
+    };
+    let _ = name;
+}
+
+fn save_upload_inner(
+    config: &Config,
+    bot_id: &str,
+    upload_id: &str,
+    destination: &std::path::Path,
+) -> Result<(), String> {
+    let token = read_token(config).ok_or_else(|| "保存附件前请先连接 Host".to_owned())?;
+    let client = Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let mut output =
+        File::create(destination).map_err(|error| format!("创建目标文件失败：{error}"))?;
+    let mut offset = 0_u64;
+    let result = (|| {
+        loop {
+            let answer = api_call(
+                &client,
+                config,
+                &token,
+                "readUpload",
+                json!({"botId": bot_id, "uploadId": upload_id, "offset": offset}),
+            )?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(answer["data"].as_str().unwrap_or_default())
+                .map_err(|error| format!("Host 附件数据无效：{error}"))?;
+            if bytes.is_empty() {
+                break;
+            }
+            output
+                .write_all(&bytes)
+                .map_err(|error| format!("写入目标文件失败：{error}"))?;
+            offset += bytes.len() as u64;
+            if offset >= answer["size"].as_u64().unwrap_or(offset) {
+                break;
+            }
+        }
+        output
+            .flush()
+            .map_err(|error| format!("刷新目标文件失败：{error}"))
+    })();
+    if result.is_err() {
+        drop(output);
+        let _ = std::fs::remove_file(destination);
+    }
+    result
+}
+
+fn load_thread(config: &Config, state: &Arc<Mutex<Snapshot>>, thread: ThreadSelection) {
+    let Some(token) = read_token(config) else {
+        set_offline(state, "加载线程前请先启动 Host。".into());
+        return;
+    };
+    let Ok(client) = Client::builder().timeout(Duration::from_secs(30)).build() else {
+        set_offline(state, "HTTP 客户端初始化失败。".into());
+        return;
+    };
+    let previous = {
+        let mut current = state.lock().expect("state lock");
+        let previous = (
+            current.selected_thread.take(),
+            std::mem::take(&mut current.thread_messages),
+            std::mem::take(&mut current.thread_title),
+            std::mem::take(&mut current.thread_status),
+        );
+        current.selected_thread = Some(thread.clone());
+        current.notice = "正在加载线程对话…".into();
+        previous
+    };
+    match api_call(
+        &client,
+        config,
+        &token,
+        "threadEntries",
+        json!({"botId": thread.bot_id, "threadId": thread.thread_id}),
+    ) {
+        Ok(answer) => {
+            let messages = answer["entries"]
+                .as_array()
+                .map(|entries| entries.iter().filter_map(message_from_entry).collect())
+                .unwrap_or_default();
+            let mut current = state.lock().expect("state lock");
+            if current.selected_thread.as_ref() != Some(&thread) {
+                return;
+            }
+            current.thread_title = answer["thread"]["title"]
+                .as_str()
+                .unwrap_or("工作线程")
+                .to_owned();
+            current.thread_status = answer["thread"]["status"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            let live = std::mem::take(&mut current.thread_messages);
+            let mut merged = messages;
+            for message in live {
+                upsert_message_locked(&mut merged, message);
+            }
+            merged.sort_by_key(|message| message.seq);
+            current.thread_messages = merged;
+            current.notice = "线程对话已加载".into();
+        }
+        Err(error) => {
+            let mut current = state.lock().expect("state lock");
+            if current.selected_thread.as_ref() == Some(&thread) {
+                let (previous_thread, mut previous_messages, thread_title, thread_status) =
+                    previous;
+                let mut live_messages = std::mem::take(&mut current.thread_messages);
+                if live_messages.is_empty() {
+                    current.selected_thread = previous_thread;
+                    current.thread_messages = previous_messages;
+                    current.thread_title = thread_title;
+                    current.thread_status = thread_status;
+                } else if previous_thread.as_ref() == Some(&thread) {
+                    for message in live_messages {
+                        upsert_message_locked(&mut previous_messages, message);
+                    }
+                    previous_messages.sort_by_key(|message| message.seq);
+                    current.thread_messages = previous_messages;
+                    current.thread_title = thread_title;
+                    current.thread_status = thread_status;
+                } else {
+                    live_messages.sort_by_key(|message| message.seq);
+                    current.thread_messages = live_messages;
+                }
+                current.notice = format!("加载线程失败：{error}");
+            }
+        }
+    }
+}
+
+fn send_thread_message(
+    config: &Config,
+    state: &Arc<Mutex<Snapshot>>,
+    request_id: u64,
+    text: String,
+    files: Vec<UploadFile>,
+    thread: ThreadSelection,
+) {
+    let result = send_message_inner(
+        config,
+        state,
+        &text,
+        request_id,
+        files,
+        Some(thread),
+        Value::Null,
+    );
+    let mut current = state.lock().expect("state lock");
+    current.send_result_id = request_id;
+    match result {
+        Ok(_) => {
+            current.send_succeeded = true;
+            current.send_results.insert(request_id, true);
+            current.notice = "线程消息已发送".into();
+        }
+        Err(error) => {
+            current.send_succeeded = false;
+            current.send_results.insert(request_id, false);
+            current.notice = format!("线程消息发送失败：{error}");
+        }
+    }
+}
+
+fn load_older(config: &Config, state: &Arc<Mutex<Snapshot>>) {
+    let (bot_id, before_seq) = {
+        let current = state.lock().expect("state lock");
+        let Some(bot_id) = current.selected_bot.clone() else {
+            drop(current);
+            set_offline(state, "加载更早消息前请先选择一个 Bot。".into());
+            return;
+        };
+        let before = current
+            .trace_messages
+            .iter()
+            .map(|message| message.seq)
+            .min()
+            .unwrap_or(i64::MAX);
+        (bot_id, before)
+    };
+    let Some(token) = read_token(config) else {
+        set_offline(state, "加载历史前请先启动 Host。".into());
+        return;
+    };
+    let Ok(client) = Client::builder().timeout(Duration::from_secs(20)).build() else {
+        set_offline(state, "HTTP 客户端初始化失败。".into());
+        return;
+    };
+    match api_call(
+        &client,
+        config,
+        &token,
+        "history",
+        json!({"botId": bot_id, "beforeSeq": before_seq, "limit": 200}),
+    ) {
+        Ok(answer) => {
+            let older = answer["entries"]
+                .as_array()
+                .map(|entries| {
+                    entries
+                        .iter()
+                        .filter_map(message_from_entry)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let mut current = state.lock().expect("state lock");
+            for message in older {
+                upsert_message_locked(&mut current.messages, message);
+            }
+            for message in answer["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(trace_message_from_entry)
+            {
+                upsert_message_locked(&mut current.trace_messages, message);
+            }
+            current.trace_messages.sort_by_key(|message| message.seq);
+            current.messages.sort_by_key(|message| message.seq);
+            current.notice = format!("已加载更早消息（共 {} 条可见消息）", current.messages.len());
+        }
+        Err(error) => set_offline(state, format!("加载更早消息失败：{error}")),
+    }
+}
+
+fn load_page(config: &Config, state: &Arc<Mutex<Snapshot>>, page: String, body: Value) {
+    let requested_body = body.clone();
+    let methods = match page.as_str() {
+        "threads" => ("olderThreads", body),
+        "routines" | "library" | "memory" | "memoryFile" => {
+            let bot_id = state
+                .lock()
+                .ok()
+                .and_then(|snapshot| snapshot.selected_bot.clone());
+            let Some(bot_id) = bot_id else {
+                set_offline(state, format!("加载 {page} 前请先选择一个 Bot。"));
+                return;
+            };
+            let method = match page.as_str() {
+                "routines" => "routines",
+                "library" => "library",
+                "memory" => "memory",
+                _ => "memoryFile",
+            };
+            let mut body = body;
+            body["botId"] = json!(bot_id);
+            (method, body)
+        }
+        "workflows" => ("workflows", json!({})),
+        "workflow" => ("workflow", body),
+        "workflowVersions" => ("workflowVersions", body),
+        "workflowVersion" => ("workflowVersion", body),
+        "workflowRuns" => ("workflowRuns", body),
+        "workflowRun" => ("workflowRun", body),
+        "hello" => ("hello", json!({})),
+        "agentModels" => ("agentModels", body),
+        "usage" => ("usage", json!({})),
+        "devices" => ("devices", json!({})),
+        "cloud" => ("cloudStatus", json!({})),
+        "network" => ("networkView", json!({})),
+        "access" => ("accessRequests", json!({})),
+        "pairing" => ("pairingRequests", json!({})),
+        "screen" => ("screenStatus", json!({})),
+        "voice" => ("voiceStatus", json!({})),
+        "marketplace" => ("marketConnectors", json!({})),
+        "skills" => ("skills", json!({})),
+        "logins" => ("credentialLogins", json!({})),
+        "updates" => ("hostUpdateStatus", json!({})),
+        _ => {
+            set_offline(state, format!("未知页面：{page}"));
+            return;
+        }
+    };
+    let token = match read_token(config) {
+        Some(token) => token,
+        None => {
+            set_offline(state, format!("加载 {page} 前请先启动 Host。"));
+            return;
+        }
+    };
+    let client = match Client::builder().timeout(Duration::from_secs(20)).build() {
+        Ok(client) => client,
+        Err(error) => {
+            set_offline(state, error.to_string());
+            return;
+        }
+    };
+    match api_call(&client, config, &token, methods.0, methods.1) {
+        Ok(value) => {
+            let mut value = value;
+            if page == "agentModels" {
+                value["_backend"] = requested_body["backend"].clone();
+                value["_loginProfile"] = requested_body["loginProfile"].clone();
+            }
+            let rendered =
+                serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
+            let mut current = state.lock().expect("state lock");
+            if page == "agentModels" {
+                let selected = current
+                    .bots
+                    .iter()
+                    .find(|bot| Some(&bot.id) == current.selected_bot.as_ref());
+                if selected.is_some_and(|bot| {
+                    bot.backend != requested_body["backend"].as_str().unwrap_or_default()
+                        || bot.config["loginProfile"] != requested_body["loginProfile"]
+                }) {
+                    return;
+                }
+            }
+            current.page_data.insert(page.clone(), rendered);
+            current.notice = format!("{page} 数据已从官方 Host 刷新");
+        }
+        Err(error) => {
+            let mut current = state.lock().expect("state lock");
+            current
+                .page_data
+                .insert(page.clone(), format!("加载失败：{error}"));
+            current.notice = format!("加载 {page} 失败：{error}");
+        }
+    }
+}
+
+fn api_action(
+    config: &Config,
+    state: &Arc<Mutex<Snapshot>>,
+    method: String,
+    body: Value,
+    label: String,
+    action_id: Option<u64>,
+) {
+    if let Some(id) = action_id {
+        let mut current = state.lock().expect("state lock");
+        if let Err(error) = reserve_api_action_receipt(&mut current, id) {
+            current.notice = error.message().to_owned();
+            return;
+        }
+    }
+    let target_bot_id = body
+        .get("botId")
+        .or_else(|| body.get("id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let token = match read_token(config) {
+        Some(token) => token,
+        None => {
+            let message = format!("{label} 未发送：请先启动 Host。草稿已保留。");
+            set_offline(state, message.clone());
+            if let Some(id) = action_id {
+                let mut current = state.lock().expect("state lock");
+                insert_api_action_receipt(
+                    &mut current,
+                    id,
+                    label,
+                    target_bot_id,
+                    ApiActionOutcome::NotSent,
+                    message,
+                );
+            }
+            return;
+        }
+    };
+    let client = match Client::builder().timeout(Duration::from_secs(60)).build() {
+        Ok(client) => client,
+        Err(error) => {
+            let message = format!("{label} 未发送：{error}。草稿已保留。");
+            set_offline(state, message.clone());
+            if let Some(id) = action_id {
+                let mut current = state.lock().expect("state lock");
+                insert_api_action_receipt(
+                    &mut current,
+                    id,
+                    label,
+                    target_bot_id,
+                    ApiActionOutcome::NotSent,
+                    message,
+                );
+            }
+            return;
+        }
+    };
+    let refresh_page = match method.as_str() {
+        "saveRoutine" | "setRoutineEnabled" | "runRoutine" | "deleteRoutine"
+        | "retryRoutineRun" => Some(("routines", json!({"botId": body["botId"].clone()}))),
+        "createWorkflow" | "updateWorkflow" | "setWorkflowEnabled" | "startWorkflowRun"
+        | "stopWorkflowRun" | "deleteWorkflow" | "retryWorkflowStep" => {
+            Some(("workflows", json!({})))
+        }
+        _ => None,
+    };
+    let select_created_bot = method == "createBot";
+    let stopped_bot = (method == "stop")
+        .then(|| body["botId"].as_str().map(str::to_owned))
+        .flatten();
+    match api_call_classified(&client, config, &token, &method, body) {
+        Ok(answer) => {
+            let mut created_bot_id = None;
+            let mut current = state.lock().expect("state lock");
+            if method != "markRead" {
+                current.notice = format!("{label}成功");
+            }
+            current.api_action_result_id = current.api_action_result_id.saturating_add(1);
+            current.api_action_result_label = label.clone();
+            if stopped_bot.is_some() && current.response_bot_id == stopped_bot {
+                current.response_state = "stopped".into();
+                current.response_bot_id = None;
+            }
+            if let Some(bot) = answer.get("bot").and_then(bot_from_value) {
+                created_bot_id = Some(bot.id.clone());
+                upsert_bot(&mut current.bots, bot);
+                if select_created_bot {
+                    current.selected_bot = created_bot_id.clone();
+                } else if current.selected_bot.is_none() {
+                    current.selected_bot = current.bots.last().map(|bot| bot.id.clone());
+                }
+            }
+            current.online = true;
+            if let Some(id) = action_id {
+                insert_api_action_receipt(
+                    &mut current,
+                    id,
+                    label.clone(),
+                    created_bot_id.clone().or(target_bot_id),
+                    ApiActionOutcome::Succeeded,
+                    format!("{label}成功"),
+                );
+            }
+            drop(current);
+            if let Some(bot_id) = created_bot_id.filter(|_| select_created_bot) {
+                select_bot(config, state, bot_id);
+            } else if let Some((page, body)) = refresh_page {
+                load_page(config, state, page.to_owned(), body);
+            }
+        }
+        Err(error) => {
+            let mut current = state.lock().expect("state lock");
+            let message = match error.outcome {
+                ApiActionOutcome::Unknown if method == "createBot" => format!(
+                    "{label}结果未知：请先核对 Bot 列表，再确认未创建后重试。草稿已保留。详情：{}",
+                    error.message
+                ),
+                ApiActionOutcome::Unknown => {
+                    format!(
+                        "{label}结果未知：请检查 Host 状态后再决定是否重试。草稿已保留。详情：{}",
+                        error.message
+                    )
+                }
+                _ => format!("{label}失败：{}。草稿已保留。", error.message),
+            };
+            current.notice = message.clone();
+            current.api_action_result_id = current.api_action_result_id.saturating_add(1);
+            current.api_action_result_label = label.clone();
+            if let Some(id) = action_id {
+                insert_api_action_receipt(
+                    &mut current,
+                    id,
+                    label,
+                    target_bot_id,
+                    error.outcome,
+                    message,
+                );
+            }
+        }
+    }
+}
+
+fn insert_api_action_receipt(
+    snapshot: &mut Snapshot,
+    id: u64,
+    label: String,
+    target_bot_id: Option<String>,
+    outcome: ApiActionOutcome,
+    message: String,
+) {
+    snapshot.api_action_reservations.remove(&id);
+    debug_assert!(
+        snapshot.api_action_receipts.contains_key(&id)
+            || snapshot.api_action_receipts.len() < MAX_TRACKED_API_ACTIONS,
+        "tracked API action must reserve a receipt slot before execution"
+    );
+    snapshot.api_action_receipts.insert(
+        id,
+        ApiActionReceipt {
+            id,
+            label,
+            target_bot_id,
+            outcome,
+            message,
+        },
+    );
+}
+
+fn reserve_api_action_receipt(
+    snapshot: &mut Snapshot,
+    id: u64,
+) -> Result<(), ApiActionAdmissionError> {
+    if snapshot.api_action_receipts.contains_key(&id)
+        || snapshot.api_action_reservations.contains(&id)
+    {
+        return Ok(());
+    }
+    if snapshot.api_action_receipts.len() + snapshot.api_action_reservations.len()
+        >= MAX_TRACKED_API_ACTIONS
+    {
+        return Err(ApiActionAdmissionError::CapacityReached);
+    }
+    snapshot.api_action_reservations.insert(id);
+    Ok(())
+}
+
+fn start_host(config: &Config, state: &Arc<Mutex<Snapshot>>, host_process: &HostProcess) {
+    start_host_with_bind(config, state, host_process, HostBind::Loopback);
+}
+
+fn change_host_bind(
+    config: &Config,
+    state: &Arc<Mutex<Snapshot>>,
+    host_process: &HostProcess,
+    bind: HostBind,
+) {
+    let owned = {
+        let mut managed = host_process.0.lock().expect("Host child process lock");
+        match managed.as_mut().map(Child::try_wait) {
+            Some(Ok(None)) => true,
+            Some(Ok(Some(_))) => {
+                *managed = None;
+                false
+            }
+            Some(Err(_)) => {
+                state.lock().expect("state lock").notice =
+                    "无法确认 Host 子进程状态，未修改监听范围。".into();
+                return;
+            }
+            None => false,
+        }
+    };
+    if owned {
+        if state.lock().expect("state lock").host_bind == Some(bind) {
+            return;
+        }
+        stop_host(state, host_process);
+    }
+    start_host_with_bind(config, state, host_process, bind);
+}
+
+fn start_host_with_bind(
+    config: &Config,
+    state: &Arc<Mutex<Snapshot>>,
+    host_process: &HostProcess,
+    bind: HostBind,
+) {
+    if !is_loopback_url(&config.base_url) {
+        state.lock().expect("state lock").notice =
+            "当前连接的是远程 Host；不能从此客户端在本机启动它。".into();
+        return;
+    }
+    let valid_control = remote::endpoint(&config.base_url).is_ok_and(|url| {
+        remote::loopback(&url) && url.port_or_known_default() == Some(config.port)
+    });
+    if !valid_control {
+        state.lock().expect("state lock").notice =
+            "Host 启动地址必须是同端口的本机回环 URL。".into();
+        return;
+    }
+    {
+        let mut managed = host_process.0.lock().expect("Host child process lock");
+        if let Some(child) = managed.as_mut() {
+            match child.try_wait() {
+                Ok(Some(_)) => *managed = None,
+                Ok(None) => {}
+                Err(_) => {
+                    state.lock().expect("state lock").notice =
+                        "无法确认已有子进程状态，未启动另一个 Host。".into();
+                    return;
+                }
+            }
+        }
+        if managed.is_none() {
+            let mut current = state.lock().expect("state lock");
+            current.host_owned = false;
+            current.host_bind = None;
+        }
+    }
+    if let Ok(client) = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(2))
+        .build()
+        && let Ok(response) = client.get(format!("{}/health", config.base_url)).send()
+        && response.status().is_success()
+    {
+        set_online(
+            state,
+            Some("Host 已在运行；未安装、重启或接管现有服务。".into()),
+        );
+        return;
+    }
+    let mut managed = host_process.0.lock().expect("Host child process lock");
+    if let Some(child) = managed.as_mut() {
+        match child.try_wait() {
+            Ok(None) => {
+                state.lock().expect("state lock").notice = "本客户端启动的 Host 正在运行。".into();
+                return;
+            }
+            Ok(Some(_)) => *managed = None,
+            Err(error) => {
+                state.lock().expect("state lock").notice = format!("检查 Host 进程失败：{error}");
+                return;
+            }
+        }
+    }
+    match ProcessCommand::new(&config.host_bin)
+        .arg("serve")
+        .arg("--port")
+        .arg(config.port.to_string())
+        .arg("--bind")
+        .arg(bind.address())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => {
+            *managed = Some(child);
+            let mut current = state.lock().expect("state lock");
+            current.host_status = "正在启动 Host…".into();
+            current.host_owned = true;
+            current.host_bind = Some(bind);
+            current.notice = match bind {
+                HostBind::Loopback => "已启动仅绑定本机回环地址的 Host；手机直连关闭。".into(),
+                HostBind::PhoneAllInterfaces => "已按本次确认启用手机直连（0.0.0.0，所有 IPv4 接口）；手机须配对批准。关闭可恢复回环。".into(),
+            };
+        }
+        Err(error) => set_offline(
+            state,
+            format!("无法启动 Host：{error}（可设置 CODYNC_HOST_BIN）"),
+        ),
+    }
+}
+
+fn stop_host(state: &Arc<Mutex<Snapshot>>, host_process: &HostProcess) {
+    let mut managed = host_process.0.lock().expect("Host child process lock");
+    let Some(mut child) = managed.take() else {
+        let mut current = state.lock().expect("state lock");
+        current.host_owned = false;
+        current.host_bind = None;
+        current.notice = "当前 Host 不是由此客户端启动；为避免中断用户服务，不会停止它。".into();
+        return;
+    };
+    let pid = child.id().to_string();
+    {
+        let mut current = state.lock().expect("state lock");
+        current.host_owned = false;
+        current.host_bind = None;
+    }
+    #[cfg(unix)]
+    let terminate = ProcessCommand::new("/bin/kill")
+        .args(["-TERM", &pid])
+        .status();
+    #[cfg(not(unix))]
+    let terminate = child.kill();
+    if terminate.is_err() {
+        let _ = child.kill();
+    }
+    match child.wait() {
+        Ok(status) => set_offline(state, format!("本客户端启动的 Host 已停止（{status}）。")),
+        Err(error) => set_offline(state, format!("无法回收 Host 进程：{error}")),
+    }
+}
+
+fn terminate_owned_host(host_process: &HostProcess) {
+    let mut managed = host_process.0.lock().expect("Host child process lock");
+    let Some(mut child) = managed.take() else {
+        return;
+    };
+    #[cfg(unix)]
+    let terminate = ProcessCommand::new("/bin/kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status();
+    #[cfg(not(unix))]
+    let terminate = child.kill();
+    if terminate.is_err() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+}
+
+fn is_loopback_url(base_url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(base_url) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        ip.is_loopback()
+    } else {
+        host.eq_ignore_ascii_case("localhost")
+    }
+}
+
+fn api_call(
+    client: &Client,
+    config: &Config,
+    token: &str,
+    method: &str,
+    body: Value,
+) -> Result<Value, String> {
+    api_call_classified(client, config, token, method, body).map_err(|error| error.message)
+}
+
+struct ApiCallError {
+    outcome: ApiActionOutcome,
+    message: String,
+}
+
+fn api_call_classified(
+    client: &Client,
+    config: &Config,
+    token: &str,
+    method: &str,
+    body: Value,
+) -> Result<Value, ApiCallError> {
+    if !is_loopback_url(&config.base_url) {
+        return Err(ApiCallError {
+            outcome: ApiActionOutcome::NotSent,
+            message: "Host Bearer token 仅允许发送到本机 loopback URL".into(),
+        });
+    }
+    let response = client
+        .post(format!("{}/api/{method}", config.base_url))
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .map_err(|error| ApiCallError {
+            outcome: ApiActionOutcome::Unknown,
+            message: error.to_string(),
+        })?;
+    let status = response.status();
+    let value = response.json::<Value>().map_err(|error| ApiCallError {
+        outcome: ApiActionOutcome::Unknown,
+        message: format!("HTTP {status} 响应无法解析：{error}"),
+    })?;
+    if status.is_success() {
+        Ok(value)
+    } else {
+        Err(ApiCallError {
+            outcome: if status.is_client_error() {
+                ApiActionOutcome::Rejected
+            } else {
+                ApiActionOutcome::Unknown
+            },
+            message: format!(
+                "HTTP {status}: {}",
+                value["error"]
+                    .as_str()
+                    .unwrap_or("Host API refused request")
+            ),
+        })
+    }
+}
+
+fn read_token(config: &Config) -> Option<String> {
+    env::var("CODYNC_TOKEN")
+        .ok()
+        .or_else(|| std::fs::read_to_string(&config.token_path).ok())
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+}
+
+fn save_page_data(snapshot: &mut Snapshot, page: &str, value: &Value) {
+    if let Ok(rendered) = serde_json::to_string_pretty(value) {
+        snapshot.page_data.insert(page.to_owned(), rendered);
+    }
+}
+
+fn apply_event(state: &Arc<Mutex<Snapshot>>, event: &Value) -> bool {
+    let mut current = state.lock().expect("state lock");
+    current.online = true;
+    current.host_status = "Host 已连接 · 流式事件中".into();
+    match event["type"].as_str().unwrap_or_default() {
+        "hello" => {
+            current.pending_revision = event["rev"].as_i64().unwrap_or(current.revision);
+            current.catch_up_remaining = event["catchUp"].as_i64().unwrap_or(0).max(0);
+            save_page_data(&mut current, "usage", &event["usage"]);
+            save_page_data(&mut current, "network", &event["network"]);
+            save_page_data(&mut current, "screen", &event["screen"]);
+            if current.catch_up_remaining == 0 {
+                current.revision = current.revision.max(current.pending_revision);
+            }
+        }
+        "bot" if event["bot"]["deleted"] == true => {
+            if let Some(id) = event["bot"]["id"].as_str() {
+                current.bots.retain(|bot| bot.id != id);
+                if current.selected_bot.as_deref() == Some(id) {
+                    current.selected_bot = None;
+                    current.messages.clear();
+                    current.trace_messages.clear();
+                    current.selected_thread = None;
+                    current.thread_messages.clear();
+                    current.thread_title.clear();
+                    current.thread_status.clear();
+                    current.response_state = "idle".into();
+                    current.response_bot_id = None;
+                    current.response_after_seq = 0;
+                }
+            }
+        }
+        "bot" => {
+            if let Some(bot) = bot_from_event(event) {
+                if current.response_bot_id.as_deref() == Some(bot.id.as_str())
+                    && matches!(bot.status.as_str(), "error" | "failed")
+                {
+                    current.response_state = "failed".into();
+                    current.notice = "Agent 运行失败；请检查 Agent 安装与登录状态。".into();
+                }
+                upsert_bot(&mut current.bots, bot);
+            }
+        }
+        "botDeleted" => {
+            if let Some(id) = event["id"].as_str() {
+                current.bots.retain(|bot| bot.id != id);
+                if current.selected_bot.as_deref() == Some(id) {
+                    current.selected_bot = None;
+                    current.messages.clear();
+                    current.trace_messages.clear();
+                    current.selected_thread = None;
+                    current.thread_messages.clear();
+                    current.thread_title.clear();
+                    current.thread_status.clear();
+                    current.response_state = "idle".into();
+                    current.response_bot_id = None;
+                    current.response_after_seq = 0;
+                }
+            }
+        }
+        "entry" => {
+            if event["entry"]["data"]["removed"] == true
+                && let Some(id) = event["entry"]["id"].as_str()
+            {
+                current.messages.retain(|message| message.id != id);
+                current.thread_messages.retain(|message| message.id != id);
+            }
+            if let Some(message) = event.get("entry").and_then(trace_message_from_entry)
+                && current.selected_bot.as_deref() == Some(message.bot_id.as_str())
+            {
+                upsert_message_locked(&mut current.trace_messages, message);
+            }
+            if let Some(entry) = event.get("entry")
+                && entry["kind"] == "agent"
+                && entry["data"]["final"] == true
+                && current.response_bot_id.as_deref() == entry["botId"].as_str()
+                && entry["seq"].as_i64().unwrap_or_default() > current.response_after_seq
+            {
+                current.response_state = "replied".into();
+                current.notice = "Bot 已完成回复".into();
+            }
+            if let Some(message) = event.get("entry").and_then(message_from_entry) {
+                let selected = current.selected_bot.as_deref();
+                if selected == Some(message.bot_id.as_str()) {
+                    upsert_message_locked(&mut current.messages, message);
+                } else if current
+                    .selected_thread
+                    .as_ref()
+                    .is_some_and(|thread| thread.thread_id == message.bot_id)
+                {
+                    upsert_message_locked(&mut current.thread_messages, message);
+                }
+            }
+        }
+        "threadEntry" => {
+            let event_thread = event["thread"].as_str();
+            if let Some(selected) = current.selected_thread.as_ref()
+                && event_thread == Some(selected.thread_id.as_str())
+                && let Some(message) = event.get("entry").and_then(message_from_entry)
+            {
+                upsert_message_locked(&mut current.thread_messages, message);
+                current.thread_messages.sort_by_key(|entry| entry.seq);
+            }
+        }
+        "usage" => save_page_data(&mut current, "usage", &event["usage"]),
+        "cloud" => save_page_data(&mut current, "cloud", &event["cloud"]),
+        "network" => save_page_data(&mut current, "network", &event["network"]),
+        "screen" => save_page_data(&mut current, "screen", &event["screen"]),
+        "accessRequests" => save_page_data(&mut current, "access", &event["requests"]),
+        "pairingRequests" => save_page_data(&mut current, "pairing", &event["requests"]),
+        "artifact" => save_page_data(&mut current, "library", &event["artifact"]),
+        "workflow" => save_page_data(&mut current, "workflows", event),
+        "resync" => return true,
+        _ => {}
+    }
+    let kind = event["type"].as_str().unwrap_or_default();
+    if kind != "hello" && current.catch_up_remaining > 0 {
+        current.catch_up_remaining -= 1;
+        if current.catch_up_remaining == 0 {
+            current.revision = current.revision.max(current.pending_revision);
+        }
+    } else if kind != "hello" {
+        let event_revision = event["rev"]
+            .as_i64()
+            .or_else(|| event["entry"]["rev"].as_i64())
+            .or_else(|| event["bot"]["rev"].as_i64());
+        if let Some(revision) = event_revision {
+            current.revision = current.revision.max(revision);
+        }
+    }
+    false
+}
+
+fn first_bot_to_select(state: &Arc<Mutex<Snapshot>>) -> Option<String> {
+    let mut current = state.lock().expect("state lock");
+    if current.selected_bot.is_none() {
+        let first = current.bots.first().map(|bot| bot.id.clone());
+        current.selected_bot = first.clone();
+        return first;
+    }
+    None
+}
+
+fn bot_from_event(event: &Value) -> Option<BotSummary> {
+    bot_from_value(event.get("bot")?)
+}
+
+fn bot_from_value(bot: &Value) -> Option<BotSummary> {
+    Some(BotSummary {
+        id: bot["id"].as_str()?.to_owned(),
+        name: bot["name"].as_str().unwrap_or("未命名 Bot").to_owned(),
+        backend: bot["backend"].as_str().unwrap_or("unknown").to_owned(),
+        status: bot["status"].as_str().unwrap_or("idle").to_owned(),
+        activity: bot["activity"].as_str().unwrap_or_default().to_owned(),
+        unread: bot["unread"].as_i64().unwrap_or(0),
+        config: bot.clone(),
+    })
+}
+
+fn upsert_bot(bots: &mut Vec<BotSummary>, bot: BotSummary) {
+    if let Some(existing) = bots.iter_mut().find(|existing| existing.id == bot.id) {
+        *existing = bot;
+    } else {
+        bots.push(bot);
+    }
+}
+
+fn message_from_entry(entry: &Value) -> Option<Message> {
+    entry_message(entry, true)
+}
+
+fn trace_message_from_entry(entry: &Value) -> Option<Message> {
+    entry_message(entry, false)
+}
+
+fn entry_message(entry: &Value, chat_only: bool) -> Option<Message> {
+    let data = entry.get("data").cloned().unwrap_or_else(|| json!({}));
+    let kind = entry["kind"].as_str().unwrap_or("notice");
+    // Match official Electron's `isChat`: tool traces/agent reasoning are not transcript rows,
+    // but permission/decision/notice rows are. Keep accepted-but-unacknowledged user messages
+    // out after Host says `removed`.
+    let visible = if data["removed"] == true {
+        false
+    } else {
+        match kind {
+            "user" | "permission" => true,
+            "agent" => data["final"] == true,
+            "notice" => {
+                data["memory"].is_null()
+                    && data["memoryFile"].is_null()
+                    && data["compaction"].is_null()
+                    && data["handoff"]["status"] != "kept"
+            }
+            _ => false,
+        }
+    };
+    if chat_only && !visible {
+        return None;
+    }
+    let text = data["text"]
+        .as_str()
+        .or_else(|| data["output"].as_str())
+        .or_else(|| data["detail"].as_str())
+        .or_else(|| data["question"].as_str())
+        .or_else(|| data["title"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    if text.is_empty()
+        && kind != "permission"
+        && data["attachments"].as_array().is_none_or(Vec::is_empty)
+    {
+        return None;
+    }
+    Some(Message {
+        id: entry["id"].as_str()?.to_owned(),
+        bot_id: entry["botId"].as_str().unwrap_or_default().to_owned(),
+        seq: entry["seq"].as_i64().unwrap_or(0),
+        kind: kind.to_owned(),
+        text,
+        status: data["status"].as_str().unwrap_or_default().to_owned(),
+        data,
+    })
+}
+
+fn upsert_message_locked(messages: &mut Vec<Message>, message: Message) {
+    if let Some(existing) = messages
+        .iter_mut()
+        .find(|existing| existing.id == message.id)
+    {
+        *existing = message;
+    } else {
+        messages.push(message);
+    }
+}
+
+fn bot_name(bots: &[BotSummary], id: &str) -> String {
+    bots.iter()
+        .find(|bot| bot.id == id)
+        .map(|bot| bot.name.clone())
+        .unwrap_or_else(|| "Bot".into())
+}
+
+fn set_online(state: &Arc<Mutex<Snapshot>>, notice: Option<String>) {
+    let mut current = state.lock().expect("state lock");
+    current.online = true;
+    current.host_status = "Host 已连接".into();
+    if let Some(notice) = notice {
+        current.notice = notice;
+    }
+}
+
+fn set_offline(state: &Arc<Mutex<Snapshot>>, notice: String) {
+    let mut current = state.lock().expect("state lock");
+    current.online = false;
+    current.host_status = "Host 未连接".into();
+    current.notice = notice;
+}
+
+fn now_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+}
+
+#[cfg(all(test, unix))]
+mod remote_lifecycle_test;
+
+#[cfg(test)]
+mod host_smoke_test;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct DelayedHistoryRequest {
+        bot_id: String,
+        respond: std::sync::mpsc::Sender<(u16, Value)>,
+    }
+
+    fn delayed_history_fixture(
+        request_count: usize,
+    ) -> (
+        String,
+        std::sync::mpsc::Receiver<DelayedHistoryRequest>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (request_sender, request_receiver) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let mut handlers = Vec::with_capacity(request_count);
+            for _ in 0..request_count {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request_sender = request_sender.clone();
+                handlers.push(std::thread::spawn(move || {
+                    use std::io::{BufRead, BufReader, Read, Write};
+
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut content_length = 0;
+                    loop {
+                        let mut line = String::new();
+                        reader.read_line(&mut line).unwrap();
+                        if line == "\r\n" || line == "\n" {
+                            break;
+                        }
+                        if let Some((name, value)) = line.split_once(':')
+                            && name.eq_ignore_ascii_case("content-length")
+                        {
+                            content_length = value.trim().parse::<usize>().unwrap();
+                        }
+                    }
+                    let mut request_body = vec![0; content_length];
+                    reader.read_exact(&mut request_body).unwrap();
+                    let request: Value = serde_json::from_slice(&request_body).unwrap();
+                    let (response_sender, response_receiver) = std::sync::mpsc::channel();
+                    request_sender
+                        .send(DelayedHistoryRequest {
+                            bot_id: request["botId"].as_str().unwrap().to_owned(),
+                            respond: response_sender,
+                        })
+                        .unwrap();
+                    let (status, response) = response_receiver.recv().unwrap();
+                    let response_body = serde_json::to_vec(&response).unwrap();
+                    let reason = if status == 200 {
+                        "OK"
+                    } else {
+                        "Service Unavailable"
+                    };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        response_body.len()
+                    )
+                    .unwrap();
+                    stream.write_all(&response_body).unwrap();
+                }));
+            }
+            for handler in handlers {
+                handler.join().unwrap();
+            }
+        });
+        (format!("http://127.0.0.1:{port}"), request_receiver, server)
+    }
+
+    fn history_entry(id: &str, bot_id: &str, seq: i64, kind: &str, text: &str) -> Value {
+        json!({
+            "id": id,
+            "botId": bot_id,
+            "seq": seq,
+            "kind": kind,
+            "data": {"text": text}
+        })
+    }
+
+    fn live_message(id: &str, bot_id: &str, seq: i64, kind: &str, text: &str) -> Message {
+        Message {
+            id: id.into(),
+            bot_id: bot_id.into(),
+            seq,
+            kind: kind.into(),
+            text: text.into(),
+            status: "complete".into(),
+            data: json!({"text":text}),
+        }
+    }
+
+    fn run_aba_history_race(stale_status: u16, stale_response: Value) -> Snapshot {
+        let (base_url, requests, server) = delayed_history_fixture(3);
+        let config = Config {
+            base_url,
+            port: 0,
+            host_bin: "fixture".into(),
+            token_path: PathBuf::new(),
+        };
+        let state = Arc::new(Mutex::new(Snapshot {
+            online: true,
+            selected_bot: Some("a".into()),
+            messages: vec![live_message("a-before", "a", 1, "user", "before")],
+            selected_thread: Some(ThreadSelection {
+                bot_id: "a".into(),
+                task_id: "a-before-task".into(),
+                thread_id: "a-before-thread".into(),
+            }),
+            response_state: "replied".into(),
+            response_bot_id: Some("a".into()),
+            response_after_seq: 1,
+            ..Snapshot::default()
+        }));
+        let first_state = state.clone();
+        let first_config = config.clone();
+        let first = std::thread::spawn(move || {
+            select_bot_with_token(&first_config, &first_state, "a".into(), "fixture-token");
+        });
+        let first_request = requests.recv().unwrap();
+        assert_eq!(first_request.bot_id, "a");
+
+        let second_state = state.clone();
+        let second_config = config.clone();
+        let second = std::thread::spawn(move || {
+            select_bot_with_token(&second_config, &second_state, "b".into(), "fixture-token");
+        });
+        let second_request = requests.recv().unwrap();
+        assert_eq!(second_request.bot_id, "b");
+        second_request
+            .respond
+            .send((
+                200,
+                json!({"entries":[history_entry("b-history", "b", 2, "user", "B history")]}),
+            ))
+            .unwrap();
+        second.join().unwrap();
+
+        let third_state = state.clone();
+        let third_config = config.clone();
+        let third = std::thread::spawn(move || {
+            select_bot_with_token(&third_config, &third_state, "a".into(), "fixture-token");
+        });
+        let third_request = requests.recv().unwrap();
+        assert_eq!(third_request.bot_id, "a");
+        {
+            let mut current = state.lock().unwrap();
+            current.selected_thread = Some(ThreadSelection {
+                bot_id: "a".into(),
+                task_id: "a-r2-task".into(),
+                thread_id: "a-r2-thread".into(),
+            });
+            current.messages = vec![live_message("a-r2-live", "a", 42, "agent", "R2 live")];
+            current.trace_messages = vec![live_message("a-r2-trace", "a", 41, "tool", "R2 trace")];
+            current.response_state = "streaming".into();
+            current.response_bot_id = Some("a".into());
+            current.response_after_seq = 40;
+            current.notice = "R2 current status".into();
+            current.online = true;
+            current.host_status = "Host 已连接".into();
+        }
+
+        first_request
+            .respond
+            .send((stale_status, stale_response))
+            .unwrap();
+        first.join().unwrap();
+        let after_stale_reply = state.lock().unwrap().clone();
+
+        third_request
+            .respond
+            .send((200, json!({"entries":[]})))
+            .unwrap();
+        third.join().unwrap();
+        server.join().unwrap();
+        after_stale_reply
+    }
+
+    fn assert_r2_state_preserved(snapshot: &Snapshot) {
+        assert_eq!(snapshot.selected_bot.as_deref(), Some("a"));
+        assert_eq!(
+            snapshot.selected_thread.as_ref().unwrap().thread_id,
+            "a-r2-thread"
+        );
+        assert_eq!(
+            snapshot.messages,
+            vec![live_message("a-r2-live", "a", 42, "agent", "R2 live")]
+        );
+        assert_eq!(
+            snapshot.trace_messages,
+            vec![live_message("a-r2-trace", "a", 41, "tool", "R2 trace")]
+        );
+        assert_eq!(snapshot.response_state, "streaming");
+        assert_eq!(snapshot.response_bot_id.as_deref(), Some("a"));
+        assert_eq!(snapshot.response_after_seq, 40);
+        assert_eq!(snapshot.notice, "R2 current status");
+        assert!(snapshot.online);
+        assert_eq!(snapshot.host_status, "Host 已连接");
+    }
+
+    #[test]
+    fn bot_tombstone_removes_roster_selection_and_chat() {
+        let state = Arc::new(Mutex::new(Snapshot::default()));
+        apply_event(
+            &state,
+            &json!({"type":"bot","bot":{"id":"b1","name":"Bot"}}),
+        );
+        state.lock().unwrap().selected_bot = Some("b1".into());
+        {
+            let mut current = state.lock().unwrap();
+            current.selected_thread = Some(ThreadSelection {
+                bot_id: "b1".into(),
+                task_id: "task-1".into(),
+                thread_id: "thread-1".into(),
+            });
+            current.thread_messages = vec![live_message("thread-entry", "b1", 2, "user", "thread")];
+            current.thread_title = "旧线程".into();
+            current.thread_status = "working".into();
+            current.response_state = "thinking".into();
+            current.response_bot_id = Some("b1".into());
+            current.response_after_seq = 1;
+        }
+        apply_event(
+            &state,
+            &json!({"type":"entry","entry":{"id":"u1","botId":"b1","kind":"user","data":{"text":"hi"}}}),
+        );
+        apply_event(
+            &state,
+            &json!({"type":"bot","bot":{"id":"b1","deleted":true}}),
+        );
+        let current = state.lock().unwrap();
+        assert!(current.bots.is_empty());
+        assert!(current.selected_bot.is_none());
+        assert!(current.messages.is_empty());
+        assert!(current.selected_thread.is_none());
+        assert!(current.thread_messages.is_empty());
+        assert!(current.thread_title.is_empty());
+        assert!(current.thread_status.is_empty());
+        assert_eq!(current.response_state, "idle");
+        assert!(current.response_bot_id.is_none());
+        assert_eq!(current.response_after_seq, 0);
+    }
+
+    #[test]
+    fn bot_deleted_event_clears_selected_thread_and_response_state() {
+        let state = Arc::new(Mutex::new(Snapshot::default()));
+        apply_event(
+            &state,
+            &json!({"type":"bot","bot":{"id":"b2","name":"Bot 2"}}),
+        );
+        {
+            let mut current = state.lock().unwrap();
+            current.selected_bot = Some("b2".into());
+            current.selected_thread = Some(ThreadSelection {
+                bot_id: "b2".into(),
+                task_id: "task-2".into(),
+                thread_id: "thread-2".into(),
+            });
+            current.thread_messages =
+                vec![live_message("thread-entry-2", "b2", 2, "user", "thread")];
+            current.response_state = "replied".into();
+            current.response_bot_id = Some("b2".into());
+            current.response_after_seq = 2;
+        }
+        apply_event(&state, &json!({"type":"botDeleted","id":"b2"}));
+        let current = state.lock().unwrap();
+        assert!(current.bots.is_empty());
+        assert!(current.selected_bot.is_none());
+        assert!(current.selected_thread.is_none());
+        assert!(current.thread_messages.is_empty());
+        assert_eq!(current.response_state, "idle");
+        assert!(current.response_bot_id.is_none());
+        assert_eq!(current.response_after_seq, 0);
+    }
+
+    #[test]
+    fn delayed_send_ack_does_not_restore_response_state_after_bot_deletion() {
+        use std::io::{BufRead, BufReader, Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (request_sender, request_receiver) = std::sync::mpsc::channel();
+        let (response_sender, response_receiver) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut content_length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line == "\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    content_length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut request_body = vec![0; content_length];
+            reader.read_exact(&mut request_body).unwrap();
+            request_sender
+                .send(serde_json::from_slice::<Value>(&request_body).unwrap())
+                .unwrap();
+            let response_body = serde_json::to_vec(&response_receiver.recv().unwrap()).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                response_body.len()
+            )
+            .unwrap();
+            stream.write_all(&response_body).unwrap();
+        });
+
+        let directory = tempfile::tempdir().unwrap();
+        let token_path = directory.path().join("token");
+        std::fs::write(&token_path, "isolated-test-token").unwrap();
+        let config = Config {
+            base_url: format!("http://127.0.0.1:{port}"),
+            port,
+            host_bin: "fixture".into(),
+            token_path,
+        };
+        let state = Arc::new(Mutex::new(Snapshot {
+            bots: vec![BotSummary {
+                id: "b1".into(),
+                name: "Bot 1".into(),
+                backend: "claude".into(),
+                status: "working".into(),
+                activity: String::new(),
+                unread: 0,
+                config: json!({"id":"b1","name":"Bot 1"}),
+            }],
+            selected_bot: Some("b1".into()),
+            notice: "正在发送".into(),
+            ..Snapshot::default()
+        }));
+        let send_state = state.clone();
+        let send_config = config.clone();
+        let send = std::thread::spawn(move || {
+            send_message(
+                &send_config,
+                &send_state,
+                71,
+                "hello".into(),
+                Vec::new(),
+                json!({"botId":"b1"}),
+            );
+        });
+
+        let request = request_receiver.recv().unwrap();
+        assert_eq!(request["botId"], "b1");
+        apply_event(&state, &json!({"type":"botDeleted","id":"b1"}));
+        response_sender
+            .send(json!({"entry":history_entry("user-71","b1",71,"user","hello")}))
+            .unwrap();
+        send.join().unwrap();
+        server.join().unwrap();
+
+        let current = state.lock().unwrap();
+        assert!(current.selected_bot.is_none());
+        assert!(current.bots.is_empty());
+        assert!(current.messages.is_empty());
+        assert_eq!(current.response_state, "idle");
+        assert!(current.response_bot_id.is_none());
+        assert_eq!(current.notice, "正在发送");
+        assert_eq!(current.send_results.get(&71), Some(&true));
+    }
+
+    #[test]
+    fn thread_history_load_keeps_live_thread_entries_received_while_loading() {
+        let (base_url, requests, server) = delayed_history_fixture(1);
+        let directory = tempfile::tempdir().unwrap();
+        let token_path = directory.path().join("token");
+        std::fs::write(&token_path, "isolated-test-token").unwrap();
+        let config = Config {
+            base_url,
+            port: 0,
+            host_bin: "fixture".into(),
+            token_path,
+        };
+        let old_thread = ThreadSelection {
+            bot_id: "b1".into(),
+            task_id: "old-task".into(),
+            thread_id: "old-thread".into(),
+        };
+        let target_thread = ThreadSelection {
+            bot_id: "b1".into(),
+            task_id: "target-task".into(),
+            thread_id: "target-thread".into(),
+        };
+        let state = Arc::new(Mutex::new(Snapshot {
+            selected_thread: Some(old_thread.clone()),
+            thread_messages: vec![live_message("old-entry", "b1", 1, "user", "old thread")],
+            thread_title: "Old thread".into(),
+            thread_status: "idle".into(),
+            response_state: "thinking".into(),
+            response_bot_id: Some("b1".into()),
+            response_after_seq: 9,
+            ..Snapshot::default()
+        }));
+        let load_state = state.clone();
+        let load_config = config.clone();
+        let load_selection = target_thread.clone();
+        let load = std::thread::spawn(move || {
+            load_thread(&load_config, &load_state, load_selection);
+        });
+        let request = requests.recv().unwrap();
+        assert_eq!(request.bot_id, "b1");
+        apply_event(
+            &state,
+            &json!({"type":"threadEntry","thread":"target-thread","entry":history_entry("live-during-load","b1",11,"user","live entry")}),
+        );
+        apply_event(
+            &state,
+            &json!({"type":"threadEntry","thread":"target-thread","entry":{"id":"thread-history","botId":"b1","seq":10,"kind":"user","data":{"text":"live replacement","status":"streaming"}}}),
+        );
+        apply_event(
+            &state,
+            &json!({"type":"threadEntry","thread":"target-thread","entry":{"id":"thread-final","botId":"b1","seq":12,"kind":"agent","data":{"text":"thread reply","final":true}}}),
+        );
+        request
+            .respond
+            .send((
+                200,
+                json!({
+                    "thread":{"title":"target thread","status":"working"},
+                    "entries":[history_entry("thread-history","b1",10,"user","history entry")]
+                }),
+            ))
+            .unwrap();
+        load.join().unwrap();
+        server.join().unwrap();
+        let current = state.lock().unwrap();
+        assert_eq!(current.selected_thread, Some(target_thread));
+        assert!(
+            current
+                .thread_messages
+                .iter()
+                .any(|message| message.id == "live-during-load")
+        );
+        assert!(
+            !current
+                .thread_messages
+                .iter()
+                .any(|message| message.id == "old-entry")
+        );
+        let live_replacement = current
+            .thread_messages
+            .iter()
+            .find(|message| message.id == "thread-history")
+            .unwrap();
+        assert_eq!(live_replacement.text, "live replacement");
+        assert_eq!(live_replacement.status, "streaming");
+        assert_eq!(current.thread_title, "target thread");
+        assert_eq!(current.response_state, "thinking");
+        assert_eq!(current.response_bot_id.as_deref(), Some("b1"));
+    }
+
+    #[test]
+    fn failed_thread_history_load_keeps_target_live_entries() {
+        let (base_url, requests, server) = delayed_history_fixture(1);
+        let directory = tempfile::tempdir().unwrap();
+        let token_path = directory.path().join("token");
+        std::fs::write(&token_path, "isolated-test-token").unwrap();
+        let config = Config {
+            base_url,
+            port: 0,
+            host_bin: "fixture".into(),
+            token_path,
+        };
+        let old_thread = ThreadSelection {
+            bot_id: "b1".into(),
+            task_id: "old-task".into(),
+            thread_id: "old-thread".into(),
+        };
+        let target_thread = ThreadSelection {
+            bot_id: "b1".into(),
+            task_id: "target-task".into(),
+            thread_id: "target-thread".into(),
+        };
+        let state = Arc::new(Mutex::new(Snapshot {
+            selected_thread: Some(old_thread),
+            thread_messages: vec![live_message("old-entry", "b1", 1, "user", "old thread")],
+            thread_title: "Old thread".into(),
+            thread_status: "idle".into(),
+            ..Snapshot::default()
+        }));
+        let load_state = state.clone();
+        let load_config = config.clone();
+        let load_selection = target_thread.clone();
+        let load = std::thread::spawn(move || {
+            load_thread(&load_config, &load_state, load_selection);
+        });
+        let request = requests.recv().unwrap();
+        assert_eq!(request.bot_id, "b1");
+        apply_event(
+            &state,
+            &json!({
+                "type":"threadEntry",
+                "thread":"target-thread",
+                "entry":{"id":"target-live-entry","botId":"b1","seq":11,"kind":"user","data":{"text":"live target entry"}}
+            }),
+        );
+        request
+            .respond
+            .send((503, json!({"error":"temporary offline"})))
+            .unwrap();
+        load.join().unwrap();
+        server.join().unwrap();
+
+        let current = state.lock().unwrap();
+        assert!(
+            current
+                .thread_messages
+                .iter()
+                .any(|message| message.id == "target-live-entry"),
+            "target thread SSE entry should survive the failed history response"
+        );
+        assert_eq!(current.selected_thread, Some(target_thread));
+        assert!(
+            !current
+                .thread_messages
+                .iter()
+                .any(|message| message.id == "old-entry")
+        );
+        assert!(current.notice.contains("加载线程失败"));
+    }
+
+    #[test]
+    fn failed_thread_history_load_keeps_target_entries_without_cross_bot_restore() {
+        let (base_url, requests, server) = delayed_history_fixture(1);
+        let directory = tempfile::tempdir().unwrap();
+        let token_path = directory.path().join("token");
+        std::fs::write(&token_path, "isolated-test-token").unwrap();
+        let config = Config {
+            base_url,
+            port: 0,
+            host_bin: "fixture".into(),
+            token_path,
+        };
+        let old_thread = ThreadSelection {
+            bot_id: "old-bot".into(),
+            task_id: "old-task".into(),
+            thread_id: "old-thread".into(),
+        };
+        let target_thread = ThreadSelection {
+            bot_id: "b1".into(),
+            task_id: "target-task".into(),
+            thread_id: "target-thread".into(),
+        };
+        let state = Arc::new(Mutex::new(Snapshot {
+            selected_thread: Some(old_thread),
+            thread_messages: vec![live_message(
+                "old-bot-entry",
+                "old-bot",
+                1,
+                "user",
+                "old bot",
+            )],
+            thread_title: "Old bot thread".into(),
+            thread_status: "idle".into(),
+            ..Snapshot::default()
+        }));
+        let load_state = state.clone();
+        let load_config = config.clone();
+        let load_selection = target_thread.clone();
+        let load = std::thread::spawn(move || {
+            load_thread(&load_config, &load_state, load_selection);
+        });
+        let request = requests.recv().unwrap();
+        assert_eq!(request.bot_id, "b1");
+        apply_event(
+            &state,
+            &json!({
+                "type":"threadEntry",
+                "thread":"target-thread",
+                "entry":{"id":"target-live-entry","botId":"b1","seq":11,"kind":"user","data":{"text":"live target entry"}}
+            }),
+        );
+        request
+            .respond
+            .send((503, json!({"error":"temporary offline"})))
+            .unwrap();
+        load.join().unwrap();
+        server.join().unwrap();
+
+        let current = state.lock().unwrap();
+        assert_eq!(current.selected_thread, Some(target_thread));
+        assert_eq!(current.thread_messages.len(), 1);
+        assert_eq!(current.thread_messages[0].id, "target-live-entry");
+        assert_eq!(current.thread_messages[0].bot_id, "b1");
+    }
+
+    #[test]
+    fn stale_thread_history_failure_does_not_overwrite_different_selection() {
+        for replacement_thread in [
+            ThreadSelection {
+                bot_id: "b1".into(),
+                task_id: "new-task".into(),
+                thread_id: "new-thread".into(),
+            },
+            ThreadSelection {
+                bot_id: "b2".into(),
+                task_id: "other-task".into(),
+                thread_id: "other-thread".into(),
+            },
+        ] {
+            let (base_url, requests, server) = delayed_history_fixture(2);
+            let directory = tempfile::tempdir().unwrap();
+            let token_path = directory.path().join("token");
+            std::fs::write(&token_path, "isolated-test-token").unwrap();
+            let config = Config {
+                base_url,
+                port: 0,
+                host_bin: "fixture".into(),
+                token_path,
+            };
+            let initial_thread = ThreadSelection {
+                bot_id: "b1".into(),
+                task_id: "initial-task".into(),
+                thread_id: "initial-thread".into(),
+            };
+            let state = Arc::new(Mutex::new(Snapshot {
+                selected_thread: Some(initial_thread),
+                thread_messages: vec![live_message("initial-entry", "b1", 1, "user", "initial")],
+                thread_title: "Initial thread".into(),
+                thread_status: "idle".into(),
+                ..Snapshot::default()
+            }));
+
+            let first_state = state.clone();
+            let first_config = config.clone();
+            let first_selection = ThreadSelection {
+                bot_id: "b1".into(),
+                task_id: "stale-task".into(),
+                thread_id: "stale-thread".into(),
+            };
+            let first = std::thread::spawn(move || {
+                load_thread(&first_config, &first_state, first_selection);
+            });
+            let first_request = requests.recv().unwrap();
+            assert_eq!(first_request.bot_id, "b1");
+
+            let second_state = state.clone();
+            let second_config = config.clone();
+            let second_selection = replacement_thread.clone();
+            let second = std::thread::spawn(move || {
+                load_thread(&second_config, &second_state, second_selection);
+            });
+            let second_request = requests.recv().unwrap();
+            assert_eq!(second_request.bot_id, replacement_thread.bot_id);
+            second_request
+                .respond
+                .send((
+                    200,
+                    json!({
+                        "thread":{"title":"Replacement thread","status":"working"},
+                        "entries":[history_entry("replacement-history", &replacement_thread.bot_id, 2, "user", "replacement history")]
+                    }),
+                ))
+                .unwrap();
+            second.join().unwrap();
+            apply_event(
+                &state,
+                &json!({
+                    "type":"threadEntry",
+                    "thread":replacement_thread.thread_id,
+                    "entry":{
+                        "id":"replacement-live",
+                        "botId":replacement_thread.bot_id,
+                        "seq":3,
+                        "kind":"user",
+                        "data":{"text":"replacement live"}
+                    }
+                }),
+            );
+            let expected = state.lock().unwrap().clone();
+
+            first_request
+                .respond
+                .send((503, json!({"error":"stale request failed"})))
+                .unwrap();
+            first.join().unwrap();
+            server.join().unwrap();
+
+            assert_eq!(*state.lock().unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn failed_thread_history_load_restores_previous_thread_state() {
+        let (base_url, requests, server) = delayed_history_fixture(1);
+        let directory = tempfile::tempdir().unwrap();
+        let token_path = directory.path().join("token");
+        std::fs::write(&token_path, "isolated-test-token").unwrap();
+        let config = Config {
+            base_url,
+            port: 0,
+            host_bin: "fixture".into(),
+            token_path,
+        };
+        let old_thread = ThreadSelection {
+            bot_id: "b1".into(),
+            task_id: "old-task".into(),
+            thread_id: "old-thread".into(),
+        };
+        let target_thread = ThreadSelection {
+            bot_id: "b1".into(),
+            task_id: "target-task".into(),
+            thread_id: "target-thread".into(),
+        };
+        let old_message = live_message("old-entry", "b1", 1, "user", "old thread");
+        let state = Arc::new(Mutex::new(Snapshot {
+            selected_thread: Some(old_thread.clone()),
+            thread_messages: vec![old_message.clone()],
+            thread_title: "Old thread".into(),
+            thread_status: "idle".into(),
+            ..Snapshot::default()
+        }));
+        let load_state = state.clone();
+        let load_config = config.clone();
+        let load_selection = target_thread.clone();
+        let load = std::thread::spawn(move || {
+            load_thread(&load_config, &load_state, load_selection);
+        });
+        let request = requests.recv().unwrap();
+        request
+            .respond
+            .send((503, json!({"error":"temporary offline"})))
+            .unwrap();
+        load.join().unwrap();
+        server.join().unwrap();
+        let current = state.lock().unwrap();
+        assert_eq!(current.selected_thread, Some(old_thread));
+        assert_eq!(current.thread_messages, vec![old_message]);
+        assert_eq!(current.thread_title, "Old thread");
+        assert_eq!(current.thread_status, "idle");
+        assert!(current.notice.contains("加载线程失败"));
+    }
+
+    #[test]
+    fn parses_bot_and_message_wire_shapes() {
+        let bot = bot_from_event(&json!({"bot":{"id":"b1","name":"小助手","backend":"claude","status":"working","activity":"思考"}})).unwrap();
+        assert_eq!(bot.id, "b1");
+        let msg = message_from_entry(
+            &json!({"id":"e1","botId":"b1","kind":"agent","data":{"text":"流式回复","final":true}}),
+        )
+        .unwrap();
+        assert_eq!(msg.text, "流式回复");
+    }
+
+    #[test]
+    fn routes_live_thread_entries_only_to_the_selected_thread() {
+        let state = Arc::new(Mutex::new(Snapshot {
+            selected_bot: Some("bot-1".into()),
+            selected_thread: Some(ThreadSelection {
+                bot_id: "bot-1".into(),
+                task_id: "task-1".into(),
+                thread_id: "thread-1".into(),
+            }),
+            ..Snapshot::default()
+        }));
+        apply_event(
+            &state,
+            &json!({
+                "type":"threadEntry",
+                "rev":8,
+                "thread":"thread-1",
+                "entry":{"id":"thread-entry-1","botId":"thread-1","seq":3,"kind":"agent","data":{"text":"thread reply","final":true}}
+            }),
+        );
+        let current = state.lock().unwrap();
+        assert_eq!(current.thread_messages.len(), 1);
+        assert_eq!(current.thread_messages[0].text, "thread reply");
+        assert!(current.messages.is_empty());
+        drop(current);
+
+        apply_event(
+            &state,
+            &json!({
+                "type":"threadEntry",
+                "rev":9,
+                "thread":"some-other-thread",
+                "entry":{"id":"unrelated","botId":"some-other-thread","seq":4,"kind":"agent","data":{"text":"not selected","final":true}}
+            }),
+        );
+        assert_eq!(state.lock().unwrap().thread_messages.len(), 1);
+    }
+
+    #[test]
+    fn catch_up_cursor_advances_only_after_all_announced_events() {
+        let state = Arc::new(Mutex::new(Snapshot::default()));
+        apply_event(&state, &json!({"type":"hello","rev":20,"catchUp":2}));
+        apply_event(
+            &state,
+            &json!({"type":"bot","rev":10,"bot":{"id":"b1","name":"Bot"}}),
+        );
+        assert_eq!(state.lock().unwrap().revision, 0);
+        apply_event(
+            &state,
+            &json!({"type":"entry","rev":15,"entry":{"id":"e1","botId":"b1","seq":1,"kind":"user","data":{"text":"hi"}}}),
+        );
+        assert_eq!(state.lock().unwrap().revision, 20);
+    }
+
+    #[test]
+    fn interrupted_catch_up_can_replay_from_the_previous_cursor() {
+        let state = Arc::new(Mutex::new(Snapshot {
+            revision: 20,
+            ..Snapshot::default()
+        }));
+        apply_event(&state, &json!({"type":"hello","rev":30,"catchUp":2}));
+        apply_event(
+            &state,
+            &json!({"type":"bot","rev":25,"bot":{"id":"b1","name":"Bot"}}),
+        );
+        assert_eq!(state.lock().unwrap().revision, 20);
+        apply_event(&state, &json!({"type":"hello","rev":30,"catchUp":2}));
+        assert_eq!(state.lock().unwrap().catch_up_remaining, 2);
+        assert_eq!(state.lock().unwrap().revision, 20);
+    }
+
+    #[test]
+    fn hides_tool_and_partial_agent_entries_but_keeps_final_chat_rows() {
+        assert!(
+            message_from_entry(
+                &json!({"id":"t1","botId":"b1","kind":"thought","data":{"text":"private thought"}})
+            )
+            .is_none()
+        );
+        assert!(
+            message_from_entry(
+                &json!({"id":"tool1","botId":"b1","kind":"tool","data":{"title":"Read file","output":"contents"}})
+            )
+            .is_none()
+        );
+        assert!(
+            message_from_entry(
+                &json!({"id":"n1","botId":"b1","kind":"notice","data":{"memory":{}}})
+            )
+            .is_none()
+        );
+        assert!(message_from_entry(&json!({"id":"a1","botId":"b1","seq":2,"kind":"agent","data":{"text":"partial","final":false}})).is_none());
+    }
+
+    #[test]
+    fn transcript_filter_matches_official_chat_rows_and_omits_agent_trace_entries() {
+        for kind in ["thought", "tool", "plan"] {
+            assert!(message_from_entry(&json!({"id":"internal","botId":"b1","kind":kind,"data":{"text":"not a chat row"}})).is_none(), "{kind}");
+        }
+        assert!(message_from_entry(&json!({"id":"partial","botId":"b1","kind":"agent","data":{"text":"unfinished","final":false}})).is_none());
+        assert!(message_from_entry(&json!({"id":"removed","botId":"b1","kind":"user","data":{"text":"withdrawn","removed":true}})).is_none());
+        assert!(message_from_entry(&json!({"id":"decision","botId":"b1","kind":"notice","data":{"decision":true,"text":"Choose","status":"pending"}})).is_some());
+        assert!(message_from_entry(&json!({"id":"approval","botId":"b1","kind":"permission","data":{"status":"pending","title":"Approve"}})).is_some());
+        assert!(message_from_entry(&json!({"id":"handoff","botId":"b1","kind":"notice","data":{"text":"kept","handoff":{"status":"kept"}}})).is_none());
+    }
+
+    #[test]
+    fn streaming_trace_is_retained_and_withdrawn_queue_rows_are_removed() {
+        let state = Arc::new(Mutex::new(Snapshot {
+            selected_bot: Some("b1".into()),
+            ..Snapshot::default()
+        }));
+        apply_event(
+            &state,
+            &json!({"type":"entry","entry":{"id":"u1","botId":"b1","seq":1,"kind":"user","data":{"text":"queued","status":"pending"}}}),
+        );
+        apply_event(
+            &state,
+            &json!({"type":"entry","entry":{"id":"a1","botId":"b1","seq":2,"kind":"agent","data":{"text":"chunk one","final":false}}}),
+        );
+        apply_event(
+            &state,
+            &json!({"type":"entry","entry":{"id":"a1","botId":"b1","seq":2,"kind":"agent","data":{"text":"chunk one two","final":false}}}),
+        );
+        {
+            let current = state.lock().unwrap();
+            assert_eq!(current.messages.len(), 1);
+            assert_eq!(current.trace_messages.len(), 2);
+            assert_eq!(current.trace_messages[1].text, "chunk one two");
+        }
+        apply_event(
+            &state,
+            &json!({"type":"entry","entry":{"id":"u1","botId":"b1","seq":1,"kind":"user","data":{"text":"queued","removed":true}}}),
+        );
+        let current = state.lock().unwrap();
+        assert!(current.messages.is_empty());
+        assert_eq!(current.trace_messages[0].data["removed"], true);
+    }
+
+    #[test]
+    fn final_agent_sse_event_completes_the_response_state() {
+        let state = Arc::new(Mutex::new(Snapshot {
+            selected_bot: Some("b1".into()),
+            response_state: "thinking".into(),
+            response_bot_id: Some("b1".into()),
+            response_after_seq: 2,
+            ..Snapshot::default()
+        }));
+        apply_event(
+            &state,
+            &json!({"type":"entry","rev":3,"entry":{"id":"a1","botId":"b1","seq":3,"kind":"agent","data":{"text":"done","final":true}}}),
+        );
+        let current = state.lock().unwrap();
+        assert_eq!(current.response_state, "replied");
+        assert_eq!(current.messages.len(), 1);
+        assert_eq!(current.messages[0].text, "done");
+    }
+
+    #[test]
+    fn only_loopback_host_urls_can_receive_auth_tokens() {
+        assert!(is_loopback_url("http://127.0.0.1:19222"));
+        assert!(is_loopback_url("http://[::1]:19222"));
+        assert!(is_loopback_url("http://localhost:19222"));
+        assert!(!is_loopback_url("http://example.com:19222"));
+        assert!(!is_loopback_url("http://8.8.8.8:19222"));
+    }
+
+    #[test]
+    fn upsert_keeps_streaming_message_identity() {
+        let mut messages = Vec::new();
+        upsert_message_locked(
+            &mut messages,
+            Message {
+                id: "e1".into(),
+                bot_id: "b1".into(),
+                seq: 1,
+                kind: "agent".into(),
+                text: "a".into(),
+                status: "".into(),
+                data: json!({"text":"a"}),
+            },
+        );
+        upsert_message_locked(
+            &mut messages,
+            Message {
+                id: "e1".into(),
+                bot_id: "b1".into(),
+                seq: 1,
+                kind: "agent".into(),
+                text: "ab".into(),
+                status: "".into(),
+                data: json!({"text":"ab"}),
+            },
+        );
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].text, "ab");
+    }
+
+    #[test]
+    fn failed_history_request_preserves_previous_conversation_snapshot() {
+        use std::io::{BufRead, BufReader, Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut content_length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line == "\n" {
+                    break;
+                }
+                if let Some(value) = line
+                    .strip_prefix("content-length:")
+                    .or_else(|| line.strip_prefix("Content-Length:"))
+                {
+                    content_length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut request_body = vec![0; content_length];
+            reader.read_exact(&mut request_body).unwrap();
+            let body = r#"{"error":"offline fixture"}"#;
+            write!(
+                stream,
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        });
+        let message = Message {
+            id: "old-entry".into(),
+            bot_id: "old-bot".into(),
+            seq: 7,
+            kind: "user".into(),
+            text: "existing conversation".into(),
+            status: "complete".into(),
+            data: json!({"text":"existing conversation"}),
+        };
+        let mut snapshot = Snapshot {
+            online: true,
+            selected_bot: Some("old-bot".into()),
+            messages: vec![message.clone()],
+            trace_messages: vec![message.clone()],
+            selected_thread: Some(ThreadSelection {
+                bot_id: "old-bot".into(),
+                task_id: "old-task".into(),
+                thread_id: "old-thread".into(),
+            }),
+            response_state: "streaming".into(),
+            response_bot_id: Some("old-bot".into()),
+            response_after_seq: 6,
+            ..Snapshot::default()
+        };
+        snapshot.notice = "existing status".into();
+        let state = Arc::new(Mutex::new(snapshot));
+        let config = Config {
+            base_url: format!("http://127.0.0.1:{port}"),
+            port,
+            host_bin: "fixture".into(),
+            token_path: PathBuf::new(),
+        };
+
+        select_bot_with_token(&config, &state, "new-bot".into(), "fixture-token");
+        server.join().unwrap();
+
+        let current = state.lock().unwrap();
+        assert_eq!(current.messages, vec![message.clone()]);
+        assert_eq!(current.trace_messages, vec![message]);
+        assert_eq!(current.selected_bot.as_deref(), Some("old-bot"));
+        assert_eq!(
+            current.selected_thread.as_ref().unwrap().thread_id,
+            "old-thread"
+        );
+        assert_eq!(current.response_state, "streaming");
+        assert_eq!(current.response_bot_id.as_deref(), Some("old-bot"));
+        assert_eq!(current.response_after_seq, 6);
+        assert!(!current.online);
+    }
+
+    #[test]
+    fn stale_failed_history_request_does_not_overwrite_new_bot_state() {
+        use std::io::{BufRead, BufReader, Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (request_tx, request_rx) = std::sync::mpsc::channel();
+        let (response_tx, response_rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut content_length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line == "\n" {
+                    break;
+                }
+                if let Some(value) = line
+                    .strip_prefix("content-length:")
+                    .or_else(|| line.strip_prefix("Content-Length:"))
+                {
+                    content_length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut request_body = vec![0; content_length];
+            reader.read_exact(&mut request_body).unwrap();
+            request_tx.send(()).unwrap();
+            response_rx.recv().unwrap();
+            let body = r#"{"error":"stale offline fixture"}"#;
+            write!(
+                stream,
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        });
+        let state = Arc::new(Mutex::new(Snapshot {
+            online: true,
+            selected_bot: Some("old-bot".into()),
+            notice: "prior status".into(),
+            ..Snapshot::default()
+        }));
+        let config = Config {
+            base_url: format!("http://127.0.0.1:{port}"),
+            port,
+            host_bin: "fixture".into(),
+            token_path: PathBuf::new(),
+        };
+        let selection_state = state.clone();
+        let selection = std::thread::spawn(move || {
+            select_bot_with_token(
+                &config,
+                &selection_state,
+                "pending-bot".into(),
+                "fixture-token",
+            );
+        });
+
+        request_rx.recv().unwrap();
+        {
+            let mut current = state.lock().unwrap();
+            current.selected_bot = Some("new-bot".into());
+            current.notice = "new selection status".into();
+        }
+        response_tx.send(()).unwrap();
+        server.join().unwrap();
+        selection.join().unwrap();
+
+        let current = state.lock().unwrap();
+        assert_eq!(current.selected_bot.as_deref(), Some("new-bot"));
+        assert_eq!(current.notice, "new selection status");
+        assert!(current.online);
+    }
+
+    #[test]
+    fn stale_failed_aba_history_request_preserves_reselected_bot_state() {
+        let snapshot =
+            run_aba_history_race(503, json!({"error":"stale A request failed after A-B-A"}));
+
+        assert_r2_state_preserved(&snapshot);
+    }
+
+    #[test]
+    fn stale_successful_aba_history_request_does_not_merge_old_entries() {
+        let snapshot = run_aba_history_race(
+            200,
+            json!({
+                "entries": [
+                    history_entry("a-stale-user", "a", 2, "user", "stale user"),
+                    history_entry("a-stale-tool", "a", 3, "tool", "stale trace")
+                ]
+            }),
+        );
+
+        assert_r2_state_preserved(&snapshot);
+    }
+
+    #[test]
+    fn stale_failed_same_bot_history_request_preserves_newer_state() {
+        let (base_url, requests, server) = delayed_history_fixture(2);
+        let config = Config {
+            base_url,
+            port: 0,
+            host_bin: "fixture".into(),
+            token_path: PathBuf::new(),
+        };
+        let state = Arc::new(Mutex::new(Snapshot {
+            online: true,
+            selected_bot: Some("a".into()),
+            messages: vec![live_message("a-before", "a", 1, "user", "before")],
+            selected_thread: Some(ThreadSelection {
+                bot_id: "a".into(),
+                task_id: "a-before-task".into(),
+                thread_id: "a-before-thread".into(),
+            }),
+            response_state: "replied".into(),
+            response_bot_id: Some("a".into()),
+            response_after_seq: 1,
+            ..Snapshot::default()
+        }));
+
+        let first_state = state.clone();
+        let first_config = config.clone();
+        let first = std::thread::spawn(move || {
+            select_bot_with_token(&first_config, &first_state, "a".into(), "fixture-token");
+        });
+        let first_request = requests.recv().unwrap();
+        assert_eq!(first_request.bot_id, "a");
+
+        let second_state = state.clone();
+        let second_config = config.clone();
+        let second = std::thread::spawn(move || {
+            select_bot_with_token(&second_config, &second_state, "a".into(), "fixture-token");
+        });
+        let second_request = requests.recv().unwrap();
+        assert_eq!(second_request.bot_id, "a");
+        {
+            let mut current = state.lock().unwrap();
+            current.selected_thread = Some(ThreadSelection {
+                bot_id: "a".into(),
+                task_id: "a-r2-task".into(),
+                thread_id: "a-r2-thread".into(),
+            });
+            current.messages = vec![live_message("a-r2-live", "a", 42, "agent", "R2 live")];
+            current.trace_messages = vec![live_message("a-r2-trace", "a", 41, "tool", "R2 trace")];
+            current.response_state = "streaming".into();
+            current.response_bot_id = Some("a".into());
+            current.response_after_seq = 42;
+        }
+        second_request
+            .respond
+            .send((
+                200,
+                json!({"entries":[history_entry("a-r2-history", "a", 40, "user", "R2 history")]}),
+            ))
+            .unwrap();
+        second.join().unwrap();
+        let expected = state.lock().unwrap().clone();
+
+        first_request
+            .respond
+            .send((503, json!({"error":"stale same-Bot request failed"})))
+            .unwrap();
+        first.join().unwrap();
+        server.join().unwrap();
+
+        let current = state.lock().unwrap();
+        assert_eq!(current.selected_bot.as_deref(), Some("a"));
+        assert_eq!(
+            current.selected_thread.as_ref().unwrap().thread_id,
+            "a-r2-thread"
+        );
+        assert_eq!(current.response_state, "streaming");
+        assert_eq!(current.response_bot_id.as_deref(), Some("a"));
+        assert_eq!(current.response_after_seq, 42);
+        assert_eq!(*current, expected);
+    }
+
+    #[test]
+    fn tracked_bot_action_preflight_receipt_is_terminal_and_kept_per_id() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = Config {
+            base_url: "http://example.invalid".into(),
+            port: 0,
+            host_bin: "fixture".into(),
+            token_path: directory.path().join("missing-token"),
+        };
+        let state = Arc::new(Mutex::new(Snapshot::default()));
+
+        api_action(
+            &config,
+            &state,
+            "createBot".into(),
+            json!({"name":"QA"}),
+            "创建 Bot".into(),
+            Some(41),
+        );
+        api_action(
+            &config,
+            &state,
+            "updateBot".into(),
+            json!({"id":"bot-2"}),
+            "保存 Bot 设置".into(),
+            Some(42),
+        );
+
+        let mut current = state.lock().unwrap();
+        assert_eq!(current.api_action_receipts.len(), 2);
+        assert_eq!(
+            current.api_action_receipts[&41].outcome,
+            ApiActionOutcome::NotSent
+        );
+        assert_eq!(current.api_action_receipts[&41].target_bot_id, None);
+        assert_eq!(
+            current.api_action_receipts[&42].target_bot_id.as_deref(),
+            Some("bot-2")
+        );
+        assert!(current.api_action_receipts[&41].message.contains("未发送"));
+        current.api_action_receipts.remove(&41);
+        assert!(current.api_action_receipts.contains_key(&42));
+    }
+
+    #[test]
+    fn abandoned_receipts_are_bounded_and_new_actions_are_rejected_without_eviction() {
+        let mut snapshot = Snapshot::default();
+        for id in 1..=MAX_TRACKED_API_ACTIONS as u64 {
+            reserve_api_action_receipt(&mut snapshot, id).unwrap();
+            insert_api_action_receipt(
+                &mut snapshot,
+                id,
+                "QA action".into(),
+                None,
+                ApiActionOutcome::Rejected,
+                format!("terminal outcome {id}"),
+            );
+        }
+
+        assert_eq!(snapshot.api_action_receipts.len(), MAX_TRACKED_API_ACTIONS);
+        assert!(snapshot.api_action_reservations.is_empty());
+        assert_eq!(
+            reserve_api_action_receipt(&mut snapshot, MAX_TRACKED_API_ACTIONS as u64 + 1),
+            Err(ApiActionAdmissionError::CapacityReached)
+        );
+        assert_eq!(snapshot.api_action_receipts.len(), MAX_TRACKED_API_ACTIONS);
+        for id in 1..=MAX_TRACKED_API_ACTIONS as u64 {
+            assert_eq!(
+                snapshot.api_action_receipts[&id].message,
+                format!("terminal outcome {id}")
+            );
+        }
+        snapshot.api_action_receipts.remove(&1);
+        reserve_api_action_receipt(&mut snapshot, MAX_TRACKED_API_ACTIONS as u64 + 1).unwrap();
+        assert!(
+            ApiActionAdmissionError::CapacityReached
+                .message()
+                .contains("本次请求未发送")
+        );
+    }
+
+    #[test]
+    fn active_receipt_reservation_keeps_its_terminal_slot_at_capacity() {
+        let mut snapshot = Snapshot::default();
+        for id in 1..MAX_TRACKED_API_ACTIONS as u64 {
+            insert_api_action_receipt(
+                &mut snapshot,
+                id,
+                "abandoned action".into(),
+                None,
+                ApiActionOutcome::Unknown,
+                "结果未知".into(),
+            );
+        }
+        let active_id = MAX_TRACKED_API_ACTIONS as u64 + 20;
+        reserve_api_action_receipt(&mut snapshot, active_id).unwrap();
+
+        assert_eq!(
+            reserve_api_action_receipt(&mut snapshot, active_id + 1),
+            Err(ApiActionAdmissionError::CapacityReached)
+        );
+        assert!(snapshot.api_action_reservations.contains(&active_id));
+        assert_eq!(
+            snapshot.api_action_receipts.len(),
+            MAX_TRACKED_API_ACTIONS - 1
+        );
+
+        insert_api_action_receipt(
+            &mut snapshot,
+            active_id,
+            "active action".into(),
+            Some("target-bot".into()),
+            ApiActionOutcome::Succeeded,
+            "terminal success".into(),
+        );
+        assert_eq!(snapshot.api_action_receipts.len(), MAX_TRACKED_API_ACTIONS);
+        assert!(!snapshot.api_action_reservations.contains(&active_id));
+        assert_eq!(
+            snapshot.api_action_receipts[&active_id].outcome,
+            ApiActionOutcome::Succeeded
+        );
+    }
+
+    #[test]
+    fn tracked_create_transport_failure_is_unknown_not_silently_retryable() {
+        use std::io::{BufRead, BufReader, Read};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut content_length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line == "\n" {
+                    break;
+                }
+                if let Some(value) = line
+                    .strip_prefix("content-length:")
+                    .or_else(|| line.strip_prefix("Content-Length:"))
+                {
+                    content_length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut request_body = vec![0; content_length];
+            reader.read_exact(&mut request_body).unwrap();
+            drop(reader);
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let token_path = directory.path().join("token");
+        std::fs::write(&token_path, "isolated-test-token").unwrap();
+        let config = Config {
+            base_url: format!("http://127.0.0.1:{port}"),
+            port,
+            host_bin: "fixture".into(),
+            token_path,
+        };
+        let state = Arc::new(Mutex::new(Snapshot::default()));
+
+        api_action(
+            &config,
+            &state,
+            "createBot".into(),
+            json!({"name":"isolated QA"}),
+            "创建 Bot".into(),
+            Some(51),
+        );
+        server.join().unwrap();
+
+        let current = state.lock().unwrap();
+        let receipt = &current.api_action_receipts[&51];
+        assert_eq!(receipt.outcome, ApiActionOutcome::Unknown);
+        assert!(receipt.message.contains("结果未知"));
+        assert!(receipt.message.contains("核对 Bot 列表"));
+        assert!(receipt.message.contains("草稿已保留"));
+    }
+
+    #[test]
+    fn tracked_bot_rejection_returns_a_definite_editable_failure() {
+        use std::io::{BufRead, BufReader, Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut content_length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line == "\n" {
+                    break;
+                }
+                if let Some(value) = line
+                    .strip_prefix("content-length:")
+                    .or_else(|| line.strip_prefix("Content-Length:"))
+                {
+                    content_length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut request_body = vec![0; content_length];
+            reader.read_exact(&mut request_body).unwrap();
+            let body = r#"{"error":"invalid Bot configuration"}"#;
+            write!(
+                stream,
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let token_path = directory.path().join("token");
+        std::fs::write(&token_path, "isolated-test-token").unwrap();
+        let config = Config {
+            base_url: format!("http://127.0.0.1:{port}"),
+            port,
+            host_bin: "fixture".into(),
+            token_path,
+        };
+        let state = Arc::new(Mutex::new(Snapshot::default()));
+
+        api_action(
+            &config,
+            &state,
+            "updateBot".into(),
+            json!({"id":"bot-edit"}),
+            "保存 Bot 设置".into(),
+            Some(61),
+        );
+        server.join().unwrap();
+
+        let current = state.lock().unwrap();
+        let receipt = &current.api_action_receipts[&61];
+        assert_eq!(receipt.outcome, ApiActionOutcome::Rejected);
+        assert_eq!(receipt.target_bot_id.as_deref(), Some("bot-edit"));
+        assert!(receipt.message.contains("invalid Bot configuration"));
+        assert!(receipt.message.contains("草稿已保留"));
+    }
+}

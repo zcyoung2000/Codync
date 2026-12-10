@@ -1,0 +1,153 @@
+--- a/nshm/src/lib.rs
++++ b/nshm/src/lib.rs
+@@ -76,6 +76,7 @@
+     pub online: bool,
+     pub bots: Vec<BotSummary>,
+     pub selected_bot: Option<String>,
++    pub history_request_generation: u64,
+     pub messages: Vec<Message>,
+     /// All selected-chat entries, including live ACP/tool updates, for the Trace drawer.
+     pub trace_messages: Vec<Message>,
+@@ -113,6 +114,7 @@
+             online: false,
+             bots: Vec::new(),
+             selected_bot: None,
++            history_request_generation: 0,
+             messages: Vec::new(),
+             trace_messages: Vec::new(),
+             selected_thread: None,
+@@ -724,8 +726,10 @@
+             return;
+         }
+     };
+-    let previous = {
++    let (request_generation, previous) = {
+         let mut current = state.lock().expect("state lock");
++        current.history_request_generation = current.history_request_generation.wrapping_add(1);
++        let request_generation = current.history_request_generation;
+         let previous = (
+             current.selected_bot.take(),
+             current.selected_thread.take(),
+@@ -740,7 +744,7 @@
+         current.response_bot_id = None;
+         current.response_after_seq = 0;
+         current.notice = format!("正在加载 {} 的聊天历史…", bot_name(&current.bots, &bot_id));
+-        previous
++        (request_generation, previous)
+     };
+     match api_call(
+         &client,
+@@ -761,7 +765,9 @@
+                 .map(|entries| entries.iter().filter_map(message_from_entry).collect())
+                 .unwrap_or_default();
+             let mut current = state.lock().expect("state lock");
+-            if current.selected_bot.as_deref() != Some(bot_id.as_str()) {
++            if current.selected_bot.as_deref() != Some(bot_id.as_str())
++                || current.history_request_generation != request_generation
++            {
+                 return;
+             }
+             let live = std::mem::take(&mut current.messages);
+@@ -791,7 +797,9 @@
+         }
+         Err(error) => {
+             let mut current = state.lock().expect("state lock");
+-            if current.selected_bot.as_deref() == Some(bot_id.as_str()) {
++            if current.selected_bot.as_deref() == Some(bot_id.as_str())
++                && current.history_request_generation == request_generation
++            {
+                 let (
+                     selected_bot,
+                     selected_thread,
+@@ -2534,4 +2542,91 @@
+ 
+         assert_r2_state_preserved(&snapshot);
+     }
++
++    #[test]
++    fn stale_failed_same_bot_history_request_preserves_newer_state() {
++        let (base_url, requests, server) = delayed_history_fixture(2);
++        let config = Config {
++            base_url,
++            port: 0,
++            host_bin: "fixture".into(),
++            token_path: PathBuf::new(),
++        };
++        let state = Arc::new(Mutex::new(Snapshot {
++            online: true,
++            selected_bot: Some("a".into()),
++            messages: vec![live_message("a-before", "a", 1, "user", "before")],
++            selected_thread: Some(ThreadSelection {
++                bot_id: "a".into(),
++                task_id: "a-before-task".into(),
++                thread_id: "a-before-thread".into(),
++            }),
++            response_state: "replied".into(),
++            response_bot_id: Some("a".into()),
++            response_after_seq: 1,
++            ..Snapshot::default()
++        }));
++
++        let first_state = state.clone();
++        let first_config = config.clone();
++        let first = std::thread::spawn(move || {
++            select_bot_with_token(&first_config, &first_state, "a".into(), "fixture-token");
++        });
++        let first_request = requests.recv().unwrap();
++        assert_eq!(first_request.bot_id, "a");
++
++        let second_state = state.clone();
++        let second_config = config.clone();
++        let second = std::thread::spawn(move || {
++            select_bot_with_token(&second_config, &second_state, "a".into(), "fixture-token");
++        });
++        let second_request = requests.recv().unwrap();
++        assert_eq!(second_request.bot_id, "a");
++        {
++            let mut current = state.lock().unwrap();
++            current.selected_thread = Some(ThreadSelection {
++                bot_id: "a".into(),
++                task_id: "a-r2-task".into(),
++                thread_id: "a-r2-thread".into(),
++            });
++            current.messages = vec![live_message("a-r2-live", "a", 42, "agent", "R2 live")];
++            current.trace_messages = vec![live_message(
++                "a-r2-trace",
++                "a",
++                41,
++                "tool",
++                "R2 trace",
++            )];
++            current.response_state = "streaming".into();
++            current.response_bot_id = Some("a".into());
++            current.response_after_seq = 42;
++        }
++        second_request
++            .respond
++            .send((
++                200,
++                json!({"entries":[history_entry("a-r2-history", "a", 40, "user", "R2 history")]}),
++            ))
++            .unwrap();
++        second.join().unwrap();
++        let expected = state.lock().unwrap().clone();
++
++        first_request
++            .respond
++            .send((503, json!({"error":"stale same-Bot request failed"})))
++            .unwrap();
++        first.join().unwrap();
++        server.join().unwrap();
++
++        let current = state.lock().unwrap();
++        assert_eq!(current.selected_bot.as_deref(), Some("a"));
++        assert_eq!(
++            current.selected_thread.as_ref().unwrap().thread_id,
++            "a-r2-thread"
++        );
++        assert_eq!(current.response_state, "streaming");
++        assert_eq!(current.response_bot_id.as_deref(), Some("a"));
++        assert_eq!(current.response_after_seq, 42);
++        assert_eq!(*current, expected);
++    }
+ }

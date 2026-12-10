@@ -1,0 +1,4 @@
+[workspace]
+members = ["nshm", "nsh-client/ext/codync-native"]
+exclude = ["nsh-client"]
+resolver = "3"

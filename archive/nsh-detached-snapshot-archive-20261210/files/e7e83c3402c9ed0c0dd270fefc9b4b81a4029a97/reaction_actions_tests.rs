@@ -1,0 +1,299 @@
+use super::*;
+
+fn target() -> Target {
+    Target {
+        bot_id: "a".into(),
+        entry_id: "entry".into(),
+        seq: 12,
+    }
+}
+
+fn entry(revision: i64, reactions: Value) -> Value {
+    json!({"id":"entry","botId":"a","seq":12,"rev":revision,"kind":"agent","data":{"text":"reply","final":true,"reactions":reactions}})
+}
+
+fn snapshot() -> Snapshot {
+    Snapshot {
+        online: true,
+        selected_bot: Some("a".into()),
+        bots: vec![BotSummary {
+            id: "a".into(),
+            name: "same".into(),
+            backend: "fixture".into(),
+            status: "idle".into(),
+            activity: String::new(),
+            unread: 0,
+            config: json!({}),
+        }],
+        messages: vec![message_from_entry(&entry(1, json!([]))).unwrap()],
+        ..Snapshot::default()
+    }
+}
+
+fn request(operation: Operation) -> Request {
+    Request {
+        id: 9,
+        generation: 3,
+        target: target(),
+        operation,
+    }
+}
+
+fn run(operation: Operation, response: Option<(u16, Value)>) -> (Snapshot, Value, String) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let worker = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let stream = loop {
+            if let Ok((stream, _)) = listener.accept() {
+                break stream;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "request not dispatched"
+            );
+            thread::sleep(Duration::from_millis(2));
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut first = String::new();
+        reader.read_line(&mut first).unwrap();
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line == "\r\n" {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("content-length")
+            {
+                length = value.trim().parse::<usize>().unwrap();
+            }
+        }
+        let mut bytes = vec![0; length];
+        reader.read_exact(&mut bytes).unwrap();
+        if let Some((status, value)) = response {
+            let text = value.to_string();
+            write!(reader.get_mut(), "HTTP/1.1 {status} result\r\nContent-Length: {}\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n{text}", text.len()).unwrap();
+        }
+        (serde_json::from_slice(&bytes).unwrap(), first)
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let token_path = directory.path().join("token");
+    std::fs::write(&token_path, "reaction-fixture-only").unwrap();
+    let config = Config {
+        base_url: format!("http://127.0.0.1:{port}"),
+        port,
+        host_bin: "unused".into(),
+        token_path,
+    };
+    let state = Arc::new(Mutex::new(snapshot()));
+    let request = request(operation);
+    enqueue(&state, request.clone(), |_| true).unwrap();
+    execute(&config, &state, request);
+    let (body, path) = worker.join().unwrap();
+    let result = state.lock().unwrap().clone();
+    (result, body, path)
+}
+
+#[test]
+fn canonical_response_is_preserved_without_replacing_message_or_selection() {
+    let (snapshot, body, path) = run(
+        Operation::Toggle("👍".into()),
+        Some((200, json!({"entry":entry(8,json!(["👍"]))}))),
+    );
+    assert!(path.starts_with("POST /api/react "));
+    assert_eq!(body, json!({"entryId":"entry","emoji":"👍"}));
+    let slot = &snapshot.reaction_actions.results[&9];
+    assert_eq!(slot.request, request(Operation::Toggle("👍".into())));
+    let result = slot.completion.as_ref().unwrap();
+    assert_eq!(result.outcome, ApiActionOutcome::Succeeded);
+    assert_eq!(
+        result.observation.as_ref().unwrap().source,
+        Source::CanonicalResponse
+    );
+    assert_eq!(snapshot.messages[0].data["reactions"], json!([]));
+    assert_eq!(snapshot.selected_bot.as_deref(), Some("a"));
+    assert!(snapshot.api_action_receipts.is_empty());
+}
+
+#[test]
+fn missing_or_malformed_canonical_is_unknown_despite_http_success() {
+    for invalid in [
+        json!({}),
+        json!({"entry":entry(8,json!(12))}),
+        json!({"entry": {"id":"entry","botId":"a","seq":12,"kind":"user","data":{}}}),
+    ] {
+        let (snapshot, _, _) = run(Operation::Toggle("👍".into()), Some((200, invalid)));
+        let result = snapshot.reaction_actions.results[&9]
+            .completion
+            .as_ref()
+            .unwrap();
+        assert_eq!(result.outcome, ApiActionOutcome::Unknown);
+        assert!(result.observation.is_none());
+    }
+}
+
+#[test]
+fn response_loss_and_host_rejection_are_distinct() {
+    for (response, expected) in [
+        (None, ApiActionOutcome::Unknown),
+        (
+            Some((400, json!({"error":"not a message"}))),
+            ApiActionOutcome::Rejected,
+        ),
+    ] {
+        let (snapshot, _, _) = run(Operation::Toggle("👍".into()), response);
+        assert_eq!(
+            snapshot.reaction_actions.results[&9]
+                .completion
+                .as_ref()
+                .unwrap()
+                .outcome,
+            expected
+        );
+    }
+}
+
+#[test]
+fn explicit_read_uses_exact_bounded_history_and_does_not_repeat_toggle() {
+    let (snapshot, body, path) = run(
+        Operation::Read,
+        Some((200, json!({"entries":[entry(9,json!(["👍"]))]}))),
+    );
+    assert!(path.starts_with("POST /api/history "));
+    assert_eq!(body, json!({"botId":"a","beforeSeq":13,"limit":1}));
+    assert_eq!(
+        snapshot.reaction_actions.results[&9]
+            .completion
+            .as_ref()
+            .unwrap()
+            .observation
+            .as_ref()
+            .unwrap()
+            .source,
+        Source::ExplicitFreshRead
+    );
+}
+
+#[test]
+fn unlocated_history_result_is_not_reported_deleted_or_confirmed() {
+    for response in [
+        json!({"entries":[]}),
+        json!({"entries":[{"id":"older","seq":11,"botId":"a"}]}),
+    ] {
+        let (snapshot, _, _) = run(Operation::Read, Some((200, response)));
+        let result = snapshot.reaction_actions.results[&9]
+            .completion
+            .as_ref()
+            .unwrap();
+        assert_eq!(result.outcome, ApiActionOutcome::Unknown);
+        assert!(result.detail.contains("不代表已删除"));
+    }
+}
+
+#[test]
+fn canonical_checks_owner_entry_seq_kind_removed_and_real_revision() {
+    for (key, value) in [
+        ("id", json!("other")),
+        ("botId", json!("b")),
+        ("seq", json!(13)),
+        ("kind", json!("permission")),
+        ("rev", json!(null)),
+    ] {
+        let mut value_entry = entry(8, json!([]));
+        value_entry[key] = value;
+        assert!(observation(&value_entry, &target(), Source::CanonicalResponse).is_err());
+    }
+    let mut removed = entry(8, json!([]));
+    removed["data"]["removed"] = json!(true);
+    assert!(observation(&removed, &target(), Source::CanonicalResponse).is_err());
+}
+
+#[test]
+fn real_revision_prevents_late_canonical_overwriting_newer_sse_reactions() {
+    let mut snapshot = snapshot();
+    snapshot.reaction_actions.observe(
+        observation(
+            &entry(8, json!(["👍"])),
+            &target(),
+            Source::CanonicalResponse,
+        )
+        .unwrap(),
+    );
+    observe_event(&mut snapshot, &entry(10, json!(["❤️"])));
+    snapshot.reaction_actions.observe(
+        observation(
+            &entry(9, json!(["👍", "👀"])),
+            &target(),
+            Source::CanonicalResponse,
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        snapshot.reaction_actions.observations[&target()].reactions,
+        vec!["❤️"]
+    );
+    assert_eq!(
+        snapshot.reaction_actions.observations[&target()].revision,
+        10
+    );
+}
+
+#[test]
+fn bounded_admission_and_failed_dispatch_do_not_evict_existing_results() {
+    let state = Arc::new(Mutex::new(snapshot()));
+    for id in 0..CAPACITY as u64 {
+        let mut request = request(Operation::Read);
+        request.id = id;
+        enqueue(&state, request, |_| false).unwrap();
+    }
+    assert!(
+        enqueue(&state, request(Operation::Read), |_| panic!(
+            "full channel dispatched"
+        ))
+        .is_err()
+    );
+    assert_eq!(
+        state.lock().unwrap().reaction_actions.results.len(),
+        CAPACITY
+    );
+    assert!(
+        state
+            .lock()
+            .unwrap()
+            .reaction_actions
+            .results
+            .values()
+            .all(|slot| slot.completion.as_ref().unwrap().outcome == ApiActionOutcome::NotSent)
+    );
+}
+
+#[test]
+fn preflight_rechecks_deleted_or_offline_target_without_transport() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = Config {
+        base_url: "http://127.0.0.1:1".into(),
+        port: 1,
+        host_bin: "unused".into(),
+        token_path: directory.path().join("absent"),
+    };
+    let state = Arc::new(Mutex::new(snapshot()));
+    let request = request(Operation::Toggle("👍".into()));
+    enqueue(&state, request.clone(), |_| true).unwrap();
+    state.lock().unwrap().messages.clear();
+    execute(&config, &state, request);
+    assert_eq!(
+        state.lock().unwrap().reaction_actions.results[&9]
+            .completion
+            .as_ref()
+            .unwrap()
+            .outcome,
+        ApiActionOutcome::NotSent
+    );
+}

@@ -1,0 +1,427 @@
+use codync_nshm::{ApiActionOutcome, ApiActionReceipt};
+use serde_json::{Map, Value, json};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BotSettingsDraft {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub backend: String,
+    pub model: String,
+    pub cwd: String,
+    pub projects: String,
+    pub permission: String,
+    pub extra: Value,
+    pub model_options: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SettingsSubmission {
+    pub action_id: u64,
+    pub session_generation: u64,
+    pub draft: BotSettingsDraft,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SettingsEditSession {
+    pub generation: u64,
+    pub saving: bool,
+    pub submission: Option<SettingsSubmission>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsReceiptResolution {
+    pub submitted_permission: String,
+    pub draft_unchanged: bool,
+}
+
+impl SettingsEditSession {
+    pub fn begin_session(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.saving = false;
+        self.submission = None;
+    }
+
+    pub fn begin_submission(&mut self, action_id: u64, draft: BotSettingsDraft) {
+        self.saving = true;
+        self.submission = Some(SettingsSubmission {
+            action_id,
+            session_generation: self.generation,
+            draft,
+        });
+    }
+
+    pub fn cancel(&mut self) {
+        self.begin_session();
+    }
+
+    pub fn resolve_receipt(
+        &mut self,
+        current_bot_id: &str,
+        current_draft: &BotSettingsDraft,
+        receipt: &ApiActionReceipt,
+    ) -> Option<SettingsReceiptResolution> {
+        let submission = self.submission.as_ref()?;
+        let draft_unchanged = settings_receipt_resolution(
+            Some(submission),
+            self.generation,
+            current_bot_id,
+            current_draft,
+            receipt,
+        )?;
+        let resolution = SettingsReceiptResolution {
+            submitted_permission: submission.draft.permission.clone(),
+            draft_unchanged,
+        };
+        self.submission = None;
+        self.saving = false;
+        Some(resolution)
+    }
+}
+
+pub fn discard_draft(already_submitting: bool) -> Option<BotSettingsDraft> {
+    if already_submitting {
+        return None;
+    }
+    Some(BotSettingsDraft {
+        id: String::new(),
+        name: String::new(),
+        description: String::new(),
+        backend: String::new(),
+        model: String::new(),
+        cwd: String::new(),
+        projects: String::new(),
+        permission: "ask".into(),
+        extra: json!({}),
+        model_options: "{}".into(),
+    })
+}
+
+pub fn update_payload(draft: BotSettingsDraft) -> Result<Value, &'static str> {
+    let name = draft.name.trim();
+    if name.is_empty() {
+        return Err("Bot 名称不能为空；设置未保存。");
+    }
+    let Ok(Value::Object(model_options)) = serde_json::from_str::<Value>(&draft.model_options)
+    else {
+        return Err("模型选项必须是有效的 JSON 对象；设置未保存。");
+    };
+    let extra = draft.extra;
+    let projects = draft
+        .projects
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let mut payload = json!({
+        "id": draft.id,
+        "name": name,
+        "description": draft.description,
+        "backend": draft.backend,
+        "model": if draft.model.trim().is_empty() { Value::Null } else { json!(draft.model.trim()) },
+        "cwd": draft.cwd,
+        "projects": projects,
+        "permission": draft.permission,
+    });
+    for key in [
+        "command",
+        "loginProfile",
+        "mode",
+        "avatarColor",
+        "avatarShape",
+        "section",
+        "skills",
+        "connectors",
+        "fastMode",
+        "pinned",
+        "hidden",
+        "notify",
+        "computer",
+        "manageTeam",
+        "sharedMemory",
+        "harnessMemory",
+        "fallbacks",
+        "maxThreads",
+        "threadWorktrees",
+        "slowNearLimit",
+        "worktreeMode",
+    ] {
+        if extra.get(key).is_some() {
+            payload[key] = match key {
+                "command" | "loginProfile" | "mode" | "section" => nullable_text(&extra[key]),
+                "avatarColor" => extra.get(key).cloned().unwrap_or_else(|| json!("blue")),
+                "avatarShape" => extra.get(key).cloned().unwrap_or_else(|| json!("blob")),
+                "skills" | "connectors" => json!(string_array(&extra[key])),
+                "fastMode" | "pinned" | "hidden" | "computer" | "manageTeam" | "sharedMemory"
+                | "harnessMemory" => {
+                    json!(extra[key].as_bool().unwrap_or(false))
+                }
+                "fallbacks" => extra
+                    .get(key)
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .map_or_else(|| json!([]), |value| json!(value)),
+                _ => extra[key].clone(),
+            };
+        }
+    }
+    if extra.get("modelOptions").is_some() || !model_options.is_empty() {
+        payload["modelOptions"] = json!(Map::from_iter(model_options));
+    }
+    Ok(payload)
+}
+
+pub fn prepare_update(
+    draft: BotSettingsDraft,
+    already_submitting: bool,
+) -> Result<Option<Value>, &'static str> {
+    if already_submitting {
+        return Ok(None);
+    }
+    update_payload(draft).map(Some)
+}
+
+pub fn receipt_resolution(
+    pending_id: Option<u64>,
+    receipt_id: u64,
+    outcome: ApiActionOutcome,
+    is_create: bool,
+) -> Option<bool> {
+    (pending_id == Some(receipt_id)).then_some(is_create && outcome == ApiActionOutcome::Unknown)
+}
+
+pub fn settings_receipt_resolution(
+    submission: Option<&SettingsSubmission>,
+    current_session_generation: u64,
+    current_bot_id: &str,
+    current_draft: &BotSettingsDraft,
+    receipt: &ApiActionReceipt,
+) -> Option<bool> {
+    let submission = submission?;
+    if receipt.label != "保存 Bot 设置"
+        || submission.action_id != receipt.id
+        || submission.session_generation != current_session_generation
+        || submission.draft.id != current_bot_id
+        || receipt.target_bot_id.as_deref() != Some(current_bot_id)
+    {
+        return None;
+    }
+    Some(submission.draft == *current_draft)
+}
+
+fn nullable_text(value: &Value) -> Value {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map_or(Value::Null, |text| json!(text))
+}
+
+fn string_array(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draft() -> BotSettingsDraft {
+        BotSettingsDraft {
+            id: "bot-a".into(),
+            name: "  QA Bot  ".into(),
+            description: "Standing rules".into(),
+            backend: "custom".into(),
+            model: String::new(),
+            cwd: "/isolated/workspace".into(),
+            projects: "/isolated/project-a, /isolated/project-b".into(),
+            permission: "ask".into(),
+            extra: json!({
+                "mode":"auto",
+                "pinned":true,
+                "notify":false,
+                "retainedHostField":"unchanged",
+                "maxThreads":4
+            }),
+            model_options: "{}".into(),
+        }
+    }
+
+    #[test]
+    fn settings_save_validates_and_builds_the_official_partial_update_shape() {
+        let payload = update_payload(draft()).unwrap();
+        assert_eq!(payload["id"], "bot-a");
+        assert_eq!(payload["name"], "QA Bot");
+        assert_eq!(payload["description"], "Standing rules");
+        assert_eq!(payload["model"], Value::Null);
+        assert_eq!(
+            payload["projects"],
+            json!(["/isolated/project-a", "/isolated/project-b"])
+        );
+        assert_eq!(payload["permission"], "ask");
+        assert_eq!(payload["mode"], "auto");
+        assert_eq!(payload["pinned"], true);
+        assert_eq!(payload["notify"], false);
+        assert_eq!(payload["maxThreads"], 4);
+        assert!(payload.get("retainedHostField").is_none());
+        assert!(payload.get("fallbacks").is_none());
+        assert!(payload.get("mode").is_some());
+    }
+
+    #[test]
+    fn settings_save_omits_absent_optional_and_unknown_fields() {
+        let mut saved = draft();
+        saved.extra.as_object_mut().unwrap().remove("maxThreads");
+        let payload = update_payload(saved).unwrap();
+        for key in [
+            "command",
+            "loginProfile",
+            "fallbacks",
+            "maxThreads",
+            "threadWorktrees",
+            "slowNearLimit",
+            "worktreeMode",
+            "unknownFutureSetting",
+        ] {
+            assert!(payload.get(key).is_none(), "unexpected update field {key}");
+        }
+    }
+
+    #[test]
+    fn settings_save_gate_prevents_duplicate_submissions() {
+        assert!(prepare_update(draft(), false).unwrap().is_some());
+        assert_eq!(prepare_update(draft(), true).unwrap(), None);
+    }
+
+    #[test]
+    fn host_permission_and_agent_mode_remain_independent_fields() {
+        let mut changed_permission = draft();
+        changed_permission.permission = "auto".into();
+        let payload = update_payload(changed_permission).unwrap();
+        assert_eq!(payload["permission"], "auto");
+        assert_eq!(payload["mode"], "auto");
+    }
+
+    #[test]
+    fn settings_save_rejects_empty_names_and_non_object_model_options() {
+        let mut empty_name = draft();
+        empty_name.name = " \n ".into();
+        assert_eq!(
+            update_payload(empty_name),
+            Err("Bot 名称不能为空；设置未保存。")
+        );
+
+        let mut invalid_options = draft();
+        invalid_options.model_options = "[]".into();
+        assert_eq!(
+            update_payload(invalid_options),
+            Err("模型选项必须是有效的 JSON 对象；设置未保存。")
+        );
+    }
+
+    #[test]
+    fn settings_cancel_discards_only_idle_local_draft() {
+        assert!(discard_draft(true).is_none());
+        let discarded = discard_draft(false).unwrap();
+        assert!(discarded.id.is_empty());
+        assert!(discarded.name.is_empty());
+        assert!(discarded.description.is_empty());
+        assert!(discarded.backend.is_empty());
+        assert!(discarded.model.is_empty());
+        assert!(discarded.cwd.is_empty());
+        assert!(discarded.projects.is_empty());
+        assert_eq!(discarded.permission, "ask");
+        assert_eq!(discarded.extra, json!({}));
+        assert_eq!(discarded.model_options, "{}");
+    }
+
+    #[test]
+    fn unrelated_or_late_receipts_cannot_resolve_a_newer_submission() {
+        assert_eq!(
+            receipt_resolution(Some(8), 7, ApiActionOutcome::Rejected, false),
+            None
+        );
+        assert_eq!(
+            receipt_resolution(None, 8, ApiActionOutcome::Succeeded, false),
+            None
+        );
+    }
+
+    #[test]
+    fn settings_receipt_is_bound_to_bot_session_and_submitted_draft() {
+        let submitted_draft = draft();
+        let receipt = ApiActionReceipt {
+            id: 81,
+            label: "保存 Bot 设置".into(),
+            target_bot_id: Some(submitted_draft.id.clone()),
+            outcome: ApiActionOutcome::Succeeded,
+            message: "保存 Bot 设置成功".into(),
+        };
+
+        let mut reopened = SettingsEditSession::default();
+        reopened.begin_session();
+        reopened.begin_submission(81, submitted_draft.clone());
+        reopened.begin_session();
+        assert!(!reopened.saving);
+        assert!(reopened.submission.is_none());
+        let mut current_draft = submitted_draft.clone();
+        current_draft.name = "current session draft".into();
+        reopened.begin_submission(82, current_draft.clone());
+        let current_session = reopened.clone();
+        assert_eq!(
+            reopened.resolve_receipt(&current_draft.id, &current_draft, &receipt),
+            None,
+            "a late receipt cannot affect a reopened same-Bot edit session"
+        );
+        assert_eq!(reopened, current_session);
+
+        let mut active = SettingsEditSession::default();
+        active.begin_session();
+        active.begin_submission(81, submitted_draft.clone());
+        let mut wrong_target_receipt = receipt.clone();
+        wrong_target_receipt.target_bot_id = Some("another-bot".into());
+        assert_eq!(
+            active.resolve_receipt(&submitted_draft.id, &submitted_draft, &wrong_target_receipt,),
+            None
+        );
+        assert!(active.saving);
+        let mut edited_draft = submitted_draft.clone();
+        edited_draft.name = "new unsaved name".into();
+        let resolution = active
+            .resolve_receipt(&edited_draft.id, &edited_draft, &receipt)
+            .unwrap();
+        assert_eq!(resolution.submitted_permission, submitted_draft.permission);
+        assert!(!resolution.draft_unchanged);
+        assert!(!active.saving);
+        assert!(active.submission.is_none());
+    }
+
+    #[test]
+    fn every_matching_terminal_receipt_unlocks_and_unknown_create_requires_confirmation() {
+        assert_eq!(
+            receipt_resolution(Some(8), 8, ApiActionOutcome::Rejected, false),
+            Some(false)
+        );
+        assert_eq!(
+            receipt_resolution(Some(9), 9, ApiActionOutcome::NotSent, true),
+            Some(false)
+        );
+        assert_eq!(
+            receipt_resolution(Some(10), 10, ApiActionOutcome::Unknown, true),
+            Some(true)
+        );
+        assert_eq!(
+            receipt_resolution(Some(10), 10, ApiActionOutcome::Unknown, false),
+            Some(false)
+        );
+    }
+}
