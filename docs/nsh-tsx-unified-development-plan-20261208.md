@@ -811,3 +811,11 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **验证**：`tests/chat/mentions.test.ts` 3/3（过滤、选择策略、焦点/光标/composition/modifier门控）；`tests/chat/ChatPage.test.tsx` 12/12（方向键改变候选、Return先选后发、Tab选中、Escape在编辑改变后重显、过期Bot config与线程作用域不展示）。最终 `nsh check App.tsx`、`nsh build App.tsx --out .nsh/out-group-mentions-menu-20261210` 通过；日志/JUnit在 `nsh-client/.nsh/validation-tsx/group-mentions-menu-20261210/`。完整runner/包未运行；非UI可见测试的进程截图不是WindowServer视觉验收。
 - **Slash 共用边界**：官方 `ComposerMenu` 的确共用slash/member列表；本次不接slash。官方Host在 `official-electron/host/src/hub/sync.rs::bot_json` 派生 `agentCommands`，而当前 Native `feature-contract.md`/`schema.rs::BOT_FIELDS` 与TSX Bot投影没有这个派生字段；技能目录之外的Agent命令数据无法可信显示。用户明确不改native/Host，因此不伪造或猜测命令；需未来单独冻结只读投影后，才可共用候选菜单接入 slash。
 - **边界**：真实 Host 群成员/发送路由、物理键盘/IME、WindowServer头像视觉和平台验收未做；官方点阵头像/customIcon仍为视觉差异。CHAT-02依旧不计完整ID分，27-ID严格率不变；Remote默认关闭、SSH unsupported，未跟踪Remote材料未修改。
+
+### 2026-12-10 CHAT-02 图片附件按需内联预览
+
+- **基线/官方对照**：起始 HEAD/upstream `f756a528ba1839208b19672cc6a756a7afafd5f7`。官方 `official-electron/apps/desktop/src/renderer/views/chat/Attachments.tsx::AttachmentList` 将图片作为内联缩略图并可打开大图；普通附件保留文件卡片。
+- **实现/范围**：在 NSH `ChatPage` 的附件行增加按需展开/收起已验证图片、内联复制入口；沿用当前 `readAttachment`、`PreviewRequest` 与完整 target/entry/file fence，未扩 native/API/Host wire。文本附件继续走既有对话框预览。此为按需加载适配，不声称官方自动预取缩略图的性能/视觉完全等价。
+- **验证**：新增 ChatPage fixture 用合成图片和 fake Conversation port；内联展开与收起断言通过。`nsh test tests/chat/ChatPage.test.tsx` 为 12 passed、1 failed、0 skipped；唯一失败是原有 thread-quote 测试的 `app.screenshot` 要求真实平台窗口绘制，按runner提示需 `--target`，本阶段未为截图改参数重跑。`nsh check App.tsx` 与 `nsh build App.tsx` 通过；artifact-view 缺 rustdoc 注释 warning 保留。真实 Host 图片读取、系统 Clipboard 权限与窗口视觉未验。
+- **交付**：功能与U0矩阵更新在 `e5d75ea39d2c584dc1789b997ac0c1bd0350048f`；分支 `codync/nsh-tsx` 已推送并与 upstream 同步。未跟踪 `docs/nsh-tsx-remote/` 未暂存/修改。
+- **后续依赖**：slash command 官方证据为 `official-electron/apps/desktop/src/shared/models.ts::Bot.agentCommands`、`AgentCommand` 与 `normalizeBot`，消费端 `renderer/views/chat/slash-commands.ts`；已请 e5 原生 owner 只读核权威 Host/ACP 来源、NSH生成声明缺口、精确字段预算和身份 fencing，收到冻结契约后才接线。当前不透传 raw、不猜命令，也不访问生产 Host/Remote。
