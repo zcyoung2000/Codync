@@ -864,3 +864,10 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **实现**：新增 `chat/slash-commands.ts` 严格解析并过滤 `/query`，在在线当前 Bot Composer 展示候选；依官方语义，同一 Bot 的主聊天及线程可用 Agent 命令，群聊、离线、陈旧target和非法数据不消费。支持上下键、Tab、首个 Return 补全；精确命令第二次 Return 才发送；Esc关闭。点选前再次验证当前 Bot/config与候选仍有效。
 - **验证**：`nsh test tests/chat/slash-commands.test.ts --target macos` 4/4；`nsh test tests/chat/AgentCommands.test.tsx --target macos` 4/4（群聊拒绝、所属线程可用）；`nsh check App.tsx` exit 0；`nsh build App.tsx --out .nsh/out/agent-commands-test` exit 0，产物 JS 946.5 KB、bytecode 3.7 MB。新增 native 边界测试后 `cargo test --offline -p codync-nshm projection::work_projection_tests` 6 passed / 305 filtered，`cargo check --offline -p codync-nshm` 通过（4 crates compiled）。构建保留 artifact-view rustdoc warning；macOS host 忽略未支持的 `Tokens` capability。测试是隔离UI fixture，不是实时 Host/ACP、OS键盘或视觉验收。
 - **状态**：CHAT-03 slash command 本地接线子项完成；27-ID严格完成率仍为 `0/27`。真实 ACP命令变更/Host poll、可见UI/可访问性门槛未验。Remote默认关闭、SSH unsupported；未跟踪 `docs/nsh-tsx-remote/` 未触碰。
+
+### U3zz — CHAT-03 本地已安装 Skill slash 候选
+
+- **官方/契约**：官方 `renderer/views/chat/slash-commands.ts` 将 Bot 显式启用的 Skill 插入为 `/<skill-id> `。实现只用冻结 `feature-contract.md` 的 global `skills {}` 本地公开元数据 read，不走联网 `marketSkills`，不读取 Skill 指令正文。
+- **实现**：Chat目标内以 `createRead` 做带生命周期/迟到响应保护的本地 Skills读取；候选需同时命中当前 Bot `config.skills` 与已安装条目，支持按 ID 或名称筛选，但始终插入精确 ID。非法/缺失元数据 fail closed；群聊成员Skills不猜。
+- **验证**：slash纯逻辑 5/5、AgentCommands交互 5/5、mentions纯逻辑 3/3；`nsh check App.tsx` 与 `nsh build App.tsx --out .nsh/out/chat-skills-slash` 通过（947.6 KB JS、3.7 MB bytecode）。构建留存已知 rustdoc警告；fixture Skills read 不是真实 Host，未做实时窗口、IME、视觉或 package验收。
+- **剩余**：只完成已安装 Bot Skill候选子项；官方群聊多成员聚合、Fast mode/side built-ins未接，需基于各自完整数据/行为合同另做。CHAT-02及CHAT-03总体仍部分实现，27-ID严格率维持 `0/27`。

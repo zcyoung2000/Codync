@@ -52,12 +52,15 @@ function Fixture() {
     online: () => online(), botId: () => target().botId, botConfig: (): JsonObject => {
       const config: JsonObject = groupMode()
         ? { id: groupOwner(), kind: "group", members: ["bot-a", "bot-b"] }
-        : { id: target().botId, kind: "agent" };
+        : { id: target().botId, kind: "agent", skills: ["pdf"] };
       const commands = agentCommands();
       if (commands !== undefined) config.agentCommands = commands;
       return config;
     },
-    read: async () => { throw new Error("fixture 不调用真实读取 API"); },
+    read: async method => {
+      if (method === "skills") return { items: [{ id: "pdf", name: "PDF guide", description: "Read PDF documents" }, { id: "unused", name: "Unused skill", description: "Not enabled" }] };
+      throw new Error("fixture 不调用真实读取 API");
+    },
     mutate: async () => { throw new Error("fixture 不调用真实变更 API"); },
     notify: value => notice.set(value),
   };

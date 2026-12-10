@@ -13,6 +13,17 @@ test("main-chat slash menu filters exact projected commands and strips unknown k
   expect(app.texts().join("\n")).not.toContain('"operation":"send"');
 }, 30_000);
 
+test("enabled locally installed skills appear by ID or display name and insert their contract ID", async () => {
+  const app = await open("./ChatFixture.tsx", { width: 900, height: 800 });
+  await app.type("id:chat-input", "/PDF");
+  await app.waitFor("id:chat-slash-option-0");
+  expect(app.texts()).toContain("/pdf");
+  expect(app.texts()).toContain("Read PDF documents");
+  expect(app.texts()).not.toContain("/unused");
+  await app.press("id:chat-slash-option-0");
+  expect(app.value("id:chat-input")).toBe("/pdf ");
+}, 30_000);
+
 test("legacy missing command list stays empty and a group never borrows Agent commands", async () => {
   const legacy = await open("./ChatFixture.tsx", { width: 900, height: 800 });
   await legacy.type("id:chat-input", "/rev");

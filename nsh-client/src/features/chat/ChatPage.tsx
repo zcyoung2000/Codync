@@ -17,9 +17,10 @@ import { copyChatText, copyVerifiedImage } from "./copy-image";
 import { readGrantedFiles } from "./uploads";
 import { createComposerAccessory } from "./accessory";
 import { mentionMenuAction, mentionSuggestions, returnMentions, withMention } from "./mentions";
-import { slashCommandReturnPicks, slashSuggestions, withSlashCommand } from "./slash-commands";
+import { installedSkills, slashCommandReturnPicks, slashSuggestions, withSlashCommand } from "./slash-commands";
 import { BOT_AVATAR_COLORS } from "../bots/avatar";
 import { FindBar } from "./FindBar";
+import { createRead } from "../requests";
 
 export interface ChatPageProps {
   client: FeatureClient;
@@ -30,6 +31,7 @@ export interface ChatPageProps {
 interface PaneProps extends ChatPageProps {
   target: ChatTarget;
   pulse(): number;
+  skills?(): { id: string; name: string; description: string }[];
 }
 
 interface FileRequest {
@@ -76,6 +78,8 @@ export function ChatPage(props: ChatPageProps) {
 function ConversationPane(props: PaneProps) {
   const target = { ...props.target };
   const port = props.conversation;
+  const skills = createRead(props.client, "skills", () => props.client.online() ? {} : null);
+  const getSkills = () => installedSkills(skills.value());
   const session = () => { props.pulse(); return port.session; };
   const rows = computed(() => timeline(port.messages(), port.activity().working));
   const toldEntryId = computed(() => target.threadId
@@ -186,7 +190,7 @@ function ConversationPane(props: PaneProps) {
     newThread.set({ entry: { ...entry }, quote: quote.text, ...(current.rev !== undefined ? { rev: current.rev } : {}), truncated: quote.truncated });
   };
   const paneProps = { client: props.client, conversation: port, target, pulse: () => props.pulse(), composerAccessory: props.composerAccessory,
-    preview: () => preview(), onClosePreview: closePreview, onCopyImage: copyPreviewImage, toldEntryId: () => toldEntryId() };
+    skills: getSkills, preview: () => preview(), onClosePreview: closePreview, onCopyImage: copyPreviewImage, toldEntryId: () => toldEntryId() };
   return <View testID="chat-conversation" accessibilityLabel={target.threadId ? "工作线程聊天" : "Bot 聊天"} class="min-h-0 min-w-0 flex-1 pb-[env(keyboard-inset-height)]">
     <View class="flex-row flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2">
       <View class="min-w-0 flex-1 gap-1">
@@ -293,7 +297,7 @@ function Composer(props: PaneProps) {
     if (!props.client.online() || props.client.botId() !== target.botId
       || dismissedDraft() === draft().text || !caretAtEnd()) return [];
     const config = props.client.botConfig();
-    return config.id === target.botId ? slashSuggestions(config, draft().text) : [];
+    return config.id === target.botId ? slashSuggestions(config, draft().text, props.skills?.() ?? []) : [];
   };
   const mentionIndex = () => {
     const text = draft().text;
@@ -330,10 +334,10 @@ function Composer(props: PaneProps) {
     run(props.client, () => session().editCurrent(port, target, { text: withMention(draft().text, member) }));
     input?.focus();
   };
-  const chooseCommand = (command: { name: string }) => {
+  const chooseCommand = (command: { name: string; skillId?: string }) => {
     const config = props.client.botConfig();
-    const current = slashSuggestions(config, draft().text);
-    const value = current.find(item => item.name === command.name);
+    const current = slashSuggestions(config, draft().text, props.skills?.() ?? []);
+    const value = current.find(item => item.name === command.name && item.skillId === command.skillId);
     if (!sameTarget(port.target(), target) || !props.client.online() || props.client.botId() !== target.botId
       || !caretAtEnd() || dismissedDraft() === draft().text || config.id !== target.botId || !value) return;
     const text = withSlashCommand(draft().text, value);

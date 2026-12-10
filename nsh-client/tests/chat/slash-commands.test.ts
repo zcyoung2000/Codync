@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { projectAgentCommands, slashSuggestions, withSlashCommand } from "../../src/features/chat/slash-commands";
+import { installedSkills, projectAgentCommands, slashSuggestions, withSlashCommand } from "../../src/features/chat/slash-commands";
 
 test("Agent command projection keeps only documented keys and preserves order and optional hint", () => {
   const commands = projectAgentCommands({ kind: "agent", agentCommands: [
@@ -29,4 +29,17 @@ test("slash filtering is case-insensitive and insertion only completes a leading
   expect(slashSuggestions(config, "please /rev")).toEqual([]);
   expect(withSlashCommand("/rev", { name: "Review", description: "Review changes" })).toBe("/Review ");
   expect(withSlashCommand("reply", { name: "Review", description: "Review changes" })).toBe(null);
+});
+
+test("only explicitly enabled installed skills become slash commands and insert their exact ID", () => {
+  const skills = installedSkills({ items: [
+    { id: "pdf", name: "PDF guide", description: "Read PDF files", source: "hidden" },
+    { id: "unused", name: "Unused guide", description: "Not enabled" },
+  ] });
+  const config = { id: "bot", kind: "agent", skills: ["pdf"] };
+  const commands = slashSuggestions(config, "/pdf", skills);
+  expect(commands).toEqual([{ name: "pdf", description: "Read PDF files", skillId: "pdf" }]);
+  expect(slashSuggestions(config, "/PDF", skills).map(command => command.name)).toEqual(["pdf"]);
+  expect(withSlashCommand("/pdf", commands[0]!)).toBe("/pdf ");
+  expect(installedSkills({ items: [{ id: "ok", name: "ok", description: "ok" }, { id: 3, name: "bad", description: "bad" }] })).toEqual([]);
 });
