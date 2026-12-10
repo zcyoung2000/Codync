@@ -69,11 +69,38 @@ fn main_history_window(snapshot: &Snapshot, messages: &Value) -> Value {
         "windowId":window_id.to_string(),"beforeSeq":before_seq})
 }
 
+fn agent_commands(config: &Value) -> Option<Value> {
+    if config["kind"] == "group" {
+        return None;
+    }
+    let Some(commands) = config.get("agentCommands") else {
+        return Some(json!([]));
+    };
+    let commands = commands
+        .as_array()?
+        .iter()
+        .map(|command| {
+            let mut row = json!({
+                "name": command.get("name")?.as_str()?,
+                "description": command.get("description")?.as_str()?,
+            });
+            if let Some(hint) = command.get("hint") {
+                row["hint"] = hint.as_str()?.into();
+            }
+            Some(row)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Value::Array(commands))
+}
+
 fn public_config(config: &Value) -> Value {
     let mut result = super::features::public_config(config)
         .as_object()
         .expect("public config")
         .clone();
+    if let Some(commands) = agent_commands(config) {
+        result.insert("agentCommands".into(), commands);
+    }
     for key in ["engine", "permissionMode"] {
         if let Some(value) = config
             .get(key)
@@ -254,6 +281,203 @@ pub(super) fn project(shared: &Shared, snapshot: Option<&Snapshot>) -> Value {
             "generation":shared.generation.load(Ordering::Acquire).to_string(),"error":{"code":"projection_budget","message":"receipts retained in Runtime; no acknowledgement or eviction performed"}});
     }
     value
+}
+
+#[cfg(test)]
+mod agent_commands_projection_tests {
+    use super::*;
+
+    fn project_snapshot(snapshot: &Snapshot) -> Value {
+        let shared = Shared {
+            id: "projection-fixture".into(),
+            closed: AtomicBool::new(false),
+            generation: AtomicU64::new(7),
+            next_id: AtomicU64::new(1),
+            read_count: AtomicUsize::new(0),
+            runtime: Mutex::new(None),
+            cache: Mutex::new(Value::Null),
+            results: Mutex::new(BTreeMap::new()),
+            admission: Mutex::new(()),
+            selecting: AtomicBool::new(false),
+            uploads: Mutex::new(BTreeMap::new()),
+        };
+        project(&shared, Some(snapshot))
+    }
+
+    fn bot(id: &str, commands: Value) -> crate::BotSummary {
+        crate::bot_from_value(&json!({
+            "id": id,
+            "name": "Fixture",
+            "backend": "fixture",
+            "kind": "agent",
+            "agentCommands": commands,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn preserves_order_strings_and_optional_hint_without_raw_fields() {
+        let commands = json!([
+            {"name":"review","description":" Review the changes\n","hint":"范围",
+                "input":{"hint":"not the Host field"},"raw":{"token":"private"}},
+            {"name":"compact","description":""},
+            {"name":"review","description":"second occurrence","hint":"","skill":true},
+        ]);
+        let snapshot = Snapshot {
+            selected_bot: Some("other".into()),
+            bots: vec![
+                bot("owner", commands.clone()),
+                bot("other", json!([{"name":"other-command","description":"Other"}])),
+            ],
+            ..Snapshot::default()
+        };
+        let projected = project_snapshot(&snapshot);
+        assert_eq!(projected["sessionId"], "projection-fixture");
+        assert_eq!(projected["generation"], "7");
+        assert_eq!(projected["snapshot"]["bots"][0]["id"], "owner");
+        assert_eq!(projected["snapshot"]["bots"][0]["config"]["agentCommands"], json!([
+            {"name":"review","description":" Review the changes\n","hint":"范围"},
+            {"name":"compact","description":""},
+            {"name":"review","description":"second occurrence","hint":""},
+        ]));
+        assert_eq!(projected["snapshot"]["bots"][1]["config"]["agentCommands"],
+            json!([{"name":"other-command","description":"Other"}]));
+        assert_eq!(snapshot.bots[0].config["agentCommands"], commands);
+    }
+
+    #[test]
+    fn missing_legacy_field_and_explicit_empty_list_project_empty() {
+        for config in [json!({}), json!({"kind":"agent"}), json!({"agentCommands":[]})] {
+            assert_eq!(public_config(&config)["agentCommands"], json!([]));
+        }
+    }
+
+    #[test]
+    fn groups_never_project_agent_commands() {
+        for config in [
+            json!({"kind":"group"}),
+            json!({"kind":"group","agentCommands":[]}),
+            json!({"kind":"group","agentCommands":[{"name":"review","description":"Review"}]}),
+        ] {
+            assert!(public_config(&config).get("agentCommands").is_none());
+        }
+    }
+
+    #[test]
+    fn invalid_lists_or_any_invalid_entry_omit_the_entire_list() {
+        for commands in [Value::Null, json!(false), json!(1), json!("commands"), json!({})] {
+            assert!(public_config(&json!({"agentCommands":commands})).get("agentCommands").is_none());
+        }
+        let valid = json!({"name":"review","description":"Review"});
+        for invalid in [
+            Value::Null,
+            json!("review"),
+            json!([]),
+            json!({}),
+            json!({"name":12,"description":"Review"}),
+            json!({"name":"review"}),
+            json!({"name":"review","description":null}),
+            json!({"name":"review","description":"","hint":null}),
+            json!({"name":"review","description":"","hint":true}),
+            json!({"name":"review","description":"","hint":{}}),
+        ] {
+            for position in 0..3 {
+                let mut commands = vec![valid.clone(); 3];
+                commands[position] = invalid.clone();
+                let config = public_config(&json!({"agentCommands":commands}));
+                assert!(config.get("agentCommands").is_none(), "{invalid} at {position}");
+            }
+        }
+    }
+
+    #[test]
+    fn command_list_is_not_a_writable_config_field() {
+        let commands = json!([{"name":"review","description":"Review"}]);
+        assert!(features::validate_action("updateBot", &json!({
+            "id":"owner","agentCommands":commands,
+        })).is_err());
+        assert!(features::public_config(&json!({"agentCommands":commands})).get("agentCommands").is_none());
+    }
+
+    #[test]
+    fn command_count_is_not_limited_by_the_roster_row_count() {
+        let commands: Vec<_> = (0..201)
+            .map(|index| json!({"name":format!("command-{index}"),"description":""}))
+            .collect();
+        let snapshot = Snapshot {
+            bots: vec![bot("owner", json!(commands))],
+            ..Snapshot::default()
+        };
+        let projected = project_snapshot(&snapshot);
+        assert_eq!(projected["snapshot"]["bots"][0]["config"]["agentCommands"], json!(commands));
+        assert_ne!(projected["snapshot"]["bots"][0]["truncated"], true);
+    }
+
+    #[test]
+    fn bot_byte_budget_keeps_the_whole_list_or_the_existing_stub() {
+        let mut snapshot = Snapshot {
+            bots: vec![bot("owner", json!([{"name":"review","description":"","hint":"范围"}]))],
+            ..Snapshot::default()
+        };
+        let initial = project_snapshot(&snapshot);
+        let initial_size = serde_json::to_vec(&initial["snapshot"]["bots"][0]).unwrap().len();
+        let description = "x".repeat(16 * 1024 - initial_size);
+        snapshot.bots[0].config["agentCommands"][0]["description"] = json!(description);
+        let at_limit = project_snapshot(&snapshot);
+        let row = &at_limit["snapshot"]["bots"][0];
+        assert_eq!(serde_json::to_vec(row).unwrap().len(), 16 * 1024);
+        assert_eq!(row["config"]["agentCommands"], snapshot.bots[0].config["agentCommands"]);
+        snapshot.bots[0].config["agentCommands"][0]["description"] = json!(format!("{description}x"));
+        let over_limit = project_snapshot(&snapshot);
+        assert_eq!(over_limit["snapshot"]["bots"][0], json!({"id":"owner","name":"Fixture","truncated":true}));
+    }
+
+    #[test]
+    fn roster_budget_keeps_200_ordered_bots_with_their_own_lists() {
+        let snapshot = Snapshot {
+            bots: (0..201)
+                .map(|index| bot(&format!("bot-{index}"), json!([{
+                    "name":format!("command-{index}"),"description":"",
+                }])))
+                .collect(),
+            ..Snapshot::default()
+        };
+        let projected = project_snapshot(&snapshot);
+        let rows = projected["snapshot"]["bots"].as_array().unwrap();
+        assert_eq!(rows.len(), 200);
+        assert_eq!(projected["snapshot"]["truncated"]["bots"], true);
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(row["id"], format!("bot-{index}"));
+            assert_eq!(row["config"]["agentCommands"], snapshot.bots[index].config["agentCommands"]);
+        }
+    }
+
+    #[test]
+    fn poll_budget_omits_bots_as_unknown_and_preserves_receipts() {
+        let commands = json!([{"name":"review","description":"x".repeat(12 * 1024)}]);
+        let mut snapshot = Snapshot {
+            bots: vec![bot("owner", commands.clone())],
+            ..Snapshot::default()
+        };
+        let single = project_snapshot(&snapshot);
+        assert_eq!(single["snapshot"]["bots"][0]["config"]["agentCommands"], commands);
+        snapshot.bots = (0..200)
+            .map(|index| bot(&format!("bot-{index}"), commands.clone()))
+            .collect();
+        snapshot.send_receipts.insert(1, crate::SendReceipt {
+            id: 1,
+            bot_id: "bot-0".into(),
+            nonce: "fixture".into(),
+            entry_id: None,
+            outcome: crate::SendOutcome::Unknown,
+        });
+        let projected = project_snapshot(&snapshot);
+        assert!(projected["snapshot"]["bots"].is_null());
+        assert_eq!(projected["snapshot"]["truncated"]["budget"], true);
+        assert_eq!(projected["snapshot"]["sendReceipts"][0]["outcome"], "Unknown");
+        assert!(projected.get("error").is_none());
+        assert!(serde_json::to_vec(&projected).unwrap().len() <= POLL_LIMIT);
+    }
 }
 
 #[cfg(test)]
