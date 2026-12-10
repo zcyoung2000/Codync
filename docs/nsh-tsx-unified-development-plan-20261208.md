@@ -856,4 +856,11 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **官方依据**：`official-electron/apps/desktop/src/renderer/views/chat/ChatLog.tsx` 明确“用户发送的消息会将聊天带回最新”，而普通内容增长不会擅自改变用户是否跟随最新的状态。
 - **实现**：`ChatPage` 观察最后一条消息的精确 entry key；新增末条 user message 时清除“回到最新”状态并调用现有 NSH `ListRef.scrollToEnd`。其它消息增长仍由 `maintainVisibleContentPosition` 处理，不强制将阅读旧历史的用户拉到底部。
 - **验证**：`nsh test tests/chat/AutoFollow.test.tsx` 1/1，`nsh test tests/chat/QuoteJump.test.tsx` 5/5；`nsh check App.tsx` 与 `nsh build App.tsx` 通过（941.1 KB JS、3.7 MB bytecode）。Fake ChatFixture，不代表真实 SSE、Host或 WindowServer滚动；全量runner/package未运行。
-- **剩余**：完整 CHAT-01 与27-ID严格完成率不变；真实消息时序、历史窗口滚动、可访问性依然未验。agentCommands native projection 的准确提交信息待 e5 补发，本阶段未集成/未接 slash。
+- **剩余**：完整 CHAT-01 与27-ID严格完成率不变；真实消息时序、历史窗口滚动、可访问性依然未验。
+
+### U3z — CHAT-03 Agent slash command 候选
+
+- **基线与 native 投影**：集成分支基于 `20a54049fc5321b9b635dc2d31754b2243440bcb`；精确挑选 native `b9824c1c6210338648336aab3ede9cac14640822`，其 parent `7448da439f1c0afa0092e9b36ad1c8d4cacc36b9` 是基线祖先。Native合同 `nsh-client/ext/codync-native/agent-commands-projection-contract.md` 规定仅白名单 `name/description/hint`、保序、缺失兼容空、非法列表整体省略，并沿用既有投影预算。
+- **实现**：新增 `chat/slash-commands.ts` 严格解析并过滤 `/query`，在在线当前 Bot Composer 展示候选；依官方语义，同一 Bot 的主聊天及线程可用 Agent 命令，群聊、离线、陈旧target和非法数据不消费。支持上下键、Tab、首个 Return 补全；精确命令第二次 Return 才发送；Esc关闭。点选前再次验证当前 Bot/config与候选仍有效。
+- **验证**：`nsh test tests/chat/slash-commands.test.ts --target macos` 4/4；`nsh test tests/chat/AgentCommands.test.tsx --target macos` 4/4（群聊拒绝、所属线程可用）；`nsh check App.tsx` exit 0；`nsh build App.tsx --out .nsh/out/agent-commands-test` exit 0，产物 JS 946.5 KB、bytecode 3.7 MB。构建保留 artifact-view rustdoc warning；macOS host 忽略未支持的 `Tokens` capability。测试是隔离UI fixture，不是实时 Host/ACP、OS键盘或视觉验收；native此前只作静态 diff-check，本阶段未重跑 Rust tests。
+- **状态**：CHAT-03 slash command 本地接线子项完成；27-ID严格完成率仍为 `0/27`。真实 ACP命令变更/Host poll、可见UI/可访问性门槛未验。Remote默认关闭、SSH unsupported；未跟踪 `docs/nsh-tsx-remote/` 未触碰。
