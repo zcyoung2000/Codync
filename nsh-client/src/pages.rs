@@ -258,6 +258,7 @@ pub(crate) struct LocalPrefs {
     pub(crate) bots_by_computer: bool,
     pub(crate) notify_replies: bool,
     pub(crate) collapsed_roster_sections: std::collections::BTreeSet<String>,
+    pub(crate) bot_roster: crate::bot_roster::Preferences,
 }
 
 impl Default for LocalPrefs {
@@ -270,6 +271,7 @@ impl Default for LocalPrefs {
             bots_by_computer: true,
             notify_replies: true,
             collapsed_roster_sections: Default::default(),
+            bot_roster: Default::default(),
         }
     }
 }
@@ -287,6 +289,10 @@ pub(crate) fn load_prefs() -> LocalPrefs {
     let Some(path) = prefs_path() else {
         return LocalPrefs::default();
     };
+    load_prefs_from(&path)
+}
+
+pub(crate) fn load_prefs_from(path: &std::path::Path) -> LocalPrefs {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return LocalPrefs::default();
     };
@@ -320,17 +326,25 @@ pub(crate) fn load_prefs() -> LocalPrefs {
             .filter(|name| !name.is_empty())
             .map(str::to_owned)
             .collect(),
+        bot_roster: crate::bot_roster::Preferences::from_json(&val),
     }
 }
 
 pub(crate) fn save_prefs(prefs: &LocalPrefs) {
-    let Some(path) = prefs_path() else {
-        return;
-    };
+    let _ = try_save_prefs(prefs);
+}
+
+pub(crate) fn try_save_prefs(prefs: &LocalPrefs) -> Result<(), String> {
+    let path = prefs_path().ok_or("缺少本机偏好保存目录；列表显示未改变。")?;
+    save_prefs_to(prefs, &path)
+}
+
+pub(crate) fn save_prefs_to(prefs: &LocalPrefs, path: &std::path::Path) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("无法保存本机显示偏好：{error}"))?;
     }
-    let body = json!({
+    let mut body = json!({
         "textSize": prefs.text_size,
         "appearance": prefs.appearance,
         "language": prefs.language,
@@ -339,9 +353,10 @@ pub(crate) fn save_prefs(prefs: &LocalPrefs) {
         "notifyReplies": prefs.notify_replies,
         "collapsedRosterSections": prefs.collapsed_roster_sections,
     });
-    if let Ok(text) = serde_json::to_string_pretty(&body) {
-        let _ = std::fs::write(path, text);
-    }
+    prefs.bot_roster.write_json(&mut body);
+    let text = serde_json::to_string_pretty(&body).map_err(|error| error.to_string())?;
+    std::fs::write(path, text)
+        .map_err(|error| format!("无法保存本机显示偏好；列表显示未改变：{error}"))
 }
 
 pub(crate) struct SettingsPageProps {
@@ -622,7 +637,6 @@ pub(crate) fn settings_page(props: SettingsPageProps) -> impl IntoElement {
                         "character"
                     };
                     let current_size = current.text_size;
-                    let next_bots_group = !current.bots_by_computer;
                     let next_notify = !current.notify_replies;
                     view()
                         .p_4()
@@ -726,21 +740,12 @@ pub(crate) fn settings_page(props: SettingsPageProps) -> impl IntoElement {
                                 .justify_between()
                                 .child(cloud_status_row(
                                     "按电脑分组 Bots",
-                                    status_text(Some(current.bots_by_computer)),
+                                    "未接通多电脑 Bot 列表".into(),
                                 ))
-                                .child(action_button(
-                                    if current.bots_by_computer {
-                                        "关闭分组"
-                                    } else {
-                                        "开启分组"
-                                    },
-                                    "切换按电脑分组显示",
-                                    move || {
-                                        let mut next = prefs_state.get_untracked();
-                                        next.bots_by_computer = next_bots_group;
-                                        save_prefs(&next);
-                                        prefs_state.set(next);
-                                    },
+                                .child(disabled_action_button(
+                                    "尚不可用",
+                                    "多电脑 Bot 分组尚未接通",
+                                    "当前侧栏只有本机 Host 来源；不会伪造电脑分组。",
                                 )),
                         )
                         .child(
@@ -1616,6 +1621,7 @@ pub(crate) struct DetailsPanelProps {
     pub(crate) on_close: Box<dyn Fn() + 'static>,
     pub(crate) on_open_bot_settings: Box<dyn Fn() + 'static>,
     pub(crate) on_open_thread: Box<dyn Fn(String, String) + 'static>,
+    pub(crate) task_actions: Box<dyn Fn(String, String) -> AnyElement + 'static>,
 }
 
 pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
@@ -1630,6 +1636,7 @@ pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
         on_close,
         on_open_bot_settings,
         on_open_thread,
+        task_actions,
     } = props;
     let active = tab.get();
     let tab_btn = |id: &'static str, title: &'static str, load_key: Option<&'static str>| {
@@ -2021,11 +2028,8 @@ pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
                                         let status = task["status"].as_str().unwrap_or("done").to_owned();
                                         let can_retry = matches!(status.as_str(), "error" | "stopped" | "failed");
                                         let rt_retry = runtime.clone();
-                                        let rt_drop = runtime.clone();
                                         let b_retry = bot_id.clone();
-                                        let b_drop = bot_id.clone();
                                         let t_retry = task_id.clone();
-                                        let t_drop = task_id.clone();
                                         let t_open = task_id.clone();
                                         let th_open = thread_id.clone();
                                         let has_thread = task["thread"].as_str().is_some();
@@ -2070,19 +2074,7 @@ pub(crate) fn details_panel(props: DetailsPanelProps) -> impl IntoElement {
                                                     } else {
                                                         view().into_element()
                                                     })
-                                                    .child(guarded_action_button(
-                                                        "移除",
-                                                        "移除工作任务",
-                                                        host_online,
-                                                        "Host 未连接；连接后可移除任务。",
-                                                        move || {
-                                                            rt_drop.api_action(
-                                                                "dropWork",
-                                                                json!({"botId": b_drop, "taskId": t_drop}),
-                                                                "移除工作任务",
-                                                            );
-                                                        },
-                                                    ))
+                                                    .child(task_actions(bot_id.clone(), task_id.clone()))
                                                     .child(if has_thread {
                                                         text(format!("线程:{t_open}/{th_open}"))
                                                             .text_xs()

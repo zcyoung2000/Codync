@@ -1,7 +1,156 @@
-use codync_nshm::{BotSummary, Runtime};
+use codync_nshm::{BotSummary, Runtime, SendOutcome, Snapshot, UploadFile};
 use nsh_base::{MenuButtonItem, alert_dialog, input, menu_button, theme};
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
+
+pub type PendingSend = (u64, String, Vec<UploadFile>, bool, String);
+pub type ChatDraft = (String, Vec<UploadFile>, Option<Value>);
+pub type SavedDrafts = std::collections::BTreeMap<String, ChatDraft>;
+pub type ReplyState = (Signal<Option<Value>>, Signal<SendDrafts>);
+
+#[derive(Clone, Default, PartialEq)]
+pub struct SendDrafts {
+    revisions: std::collections::BTreeMap<String, u64>,
+    submissions: std::collections::BTreeMap<u64, (String, u64, ChatDraft)>,
+}
+
+impl SendDrafts {
+    pub fn cancel_reply(
+        &mut self,
+        snapshot: &Snapshot,
+        owner: &str,
+        quote: &mut Option<Value>,
+    ) -> bool {
+        if snapshot.selected_bot.as_deref() != Some(owner) {
+            return false;
+        }
+        self.choose_reply(owner, quote, None);
+        true
+    }
+
+    pub fn reply_to(
+        &mut self,
+        snapshot: &Snapshot,
+        target: &codync_nshm::reaction_actions::Target,
+        quote: &mut Option<Value>,
+    ) -> bool {
+        if snapshot.selected_bot.as_deref() != Some(target.bot_id.as_str()) {
+            return false;
+        }
+        let Ok(message) = codync_nshm::reaction_actions::eligible(snapshot, target) else {
+            return false;
+        };
+        self.choose_reply(&target.bot_id, quote, Some(json!({
+            "id":message.id,
+            "author":if message.kind == "user" { "user" } else { message.data["author"].as_str().unwrap_or(&message.bot_id) },
+            "text":message.text.chars().take(500).collect::<String>(),
+        })));
+        true
+    }
+
+    pub fn choose_reply(&mut self, bot: &str, quote: &mut Option<Value>, next: Option<Value>) {
+        self.edited(bot);
+        *quote = next;
+    }
+
+    pub fn settle(
+        &mut self,
+        submitted: &PendingSend,
+        succeeded: bool,
+        selected: Option<&str>,
+        visible: &mut ChatDraft,
+        saved: &mut SavedDrafts,
+    ) {
+        let (request_id, _, _, _, bot) = submitted;
+        let sent = self
+            .submissions
+            .get(request_id)
+            .map(|binding| binding.2.clone());
+        if !self.complete(*request_id, bot) || !succeeded {
+            return;
+        }
+        let target = if selected == Some(bot.as_str()) {
+            Some(visible)
+        } else {
+            saved.get_mut(bot)
+        };
+        if let Some(target) = target
+            && sent.as_ref() == Some(target)
+        {
+            *target = ChatDraft::default();
+        }
+    }
+
+    pub fn edited(&mut self, bot: &str) {
+        let revision = self.revisions.entry(bot.to_owned()).or_default();
+        *revision = revision.wrapping_add(1);
+    }
+
+    pub fn submitted(&mut self, id: u64, bot: &str, contents: ChatDraft) {
+        self.submissions.insert(
+            id,
+            (
+                bot.to_owned(),
+                self.revisions.get(bot).copied().unwrap_or_default(),
+                contents,
+            ),
+        );
+    }
+
+    pub fn complete(&mut self, id: u64, bot: &str) -> bool {
+        self.submissions
+            .remove(&id)
+            .is_some_and(|(owner, revision, _)| {
+                owner == bot && revision == self.revisions.get(bot).copied().unwrap_or_default()
+            })
+    }
+}
+
+#[cfg(test)]
+#[path = "message_drafts_tests.rs"]
+mod message_drafts_tests;
+
+pub fn pending_send_blocks(
+    pending: &[PendingSend],
+    snapshot: &Snapshot,
+    bot_id: Option<&str>,
+    text: &str,
+    files: &[UploadFile],
+) -> bool {
+    pending
+        .iter()
+        .any(|(id, submitted, uploads, is_thread, bot)| {
+            if *is_thread || Some(bot.as_str()) != bot_id {
+                return false;
+            }
+            match snapshot
+                .send_receipts
+                .get(id)
+                .map(|receipt| receipt.outcome)
+            {
+                Some(SendOutcome::Unknown) => submitted.trim() == text.trim() && uploads == files,
+                _ => true,
+            }
+        })
+}
+
+pub fn matches_unconfirmed_text(
+    pending: &[PendingSend],
+    snapshot: &Snapshot,
+    bot_id: &str,
+    text: &str,
+) -> bool {
+    pending.iter().any(|(id, submitted, _, is_thread, bot)| {
+        !is_thread
+            && bot == bot_id
+            && submitted.trim() == text.trim()
+            && snapshot.send_receipts.get(id).is_some_and(|receipt| {
+                receipt.id == *id
+                    && receipt.bot_id == bot_id
+                    && receipt.outcome == SendOutcome::Unknown
+            })
+    })
+}
 
 pub fn native_menu(
     label: impl Into<String>,
@@ -142,18 +291,6 @@ pub fn reconcile_delivery(messages: &mut [codync_nshm::Message], trace: &[codync
     }
 }
 
-pub fn roster_section(bot: &BotSummary) -> String {
-    if bot.config["pinned"] == true {
-        "已固定".into()
-    } else {
-        bot.config["section"]
-            .as_str()
-            .filter(|section| !section.is_empty())
-            .unwrap_or("对话")
-            .to_owned()
-    }
-}
-
 pub fn filtered_bots(bots: &[BotSummary], query: &str, filter: &str) -> Vec<BotSummary> {
     let query = query.trim().to_lowercase();
     let mut result = bots
@@ -168,6 +305,8 @@ pub fn filtered_bots(bots: &[BotSummary], query: &str, filter: &str) -> Vec<BotS
                 _ => !hidden,
             };
             matches
+                && bot.config["deleted"] != true
+                && bot.config["plain"] != true
                 && (query.is_empty()
                     || format!(
                         "{} {} {}",
@@ -180,15 +319,7 @@ pub fn filtered_bots(bots: &[BotSummary], query: &str, filter: &str) -> Vec<BotS
         })
         .cloned()
         .collect::<Vec<_>>();
-    result.sort_by_key(|bot| {
-        (
-            bot.config["pinned"] != true,
-            bot.config["section"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-        )
-    });
+    crate::bot_roster::sort(&mut result, false);
     result
 }
 
@@ -197,6 +328,7 @@ pub fn draft_field(
     draft: Signal<Value>,
     key: &'static str,
     multiline: bool,
+    templates: Signal<crate::bot_template::Selection>,
 ) -> impl IntoElement {
     view()
         .gap_1()
@@ -213,7 +345,10 @@ pub fn draft_field(
                 .value(move || {
                     draft.with(|value| value[key].as_str().unwrap_or_default().to_owned())
                 })
-                .on_change(move |text: &str| draft.update(|value| value[key] = json!(text)))
+                .on_change(move |text: &str| {
+                    templates.update(crate::bot_template::Selection::changed);
+                    draft.update(|value| value[key] = json!(text));
+                })
                 .min_h(px(if multiline { 70.0 } else { 32.0 }))
                 .px_3()
                 .py_2()
@@ -223,49 +358,107 @@ pub fn draft_field(
         )
 }
 
-pub const TEMPLATE_FIELDS: &[&str] = &[
-    "kind",
-    "name",
-    "description",
-    "members",
-    "backend",
-    "model",
-    "modelOptions",
-    "command",
-    "cwd",
-    "permission",
-    "mode",
-    "avatarColor",
-    "avatarShape",
-    "projects",
-    "skills",
-    "connectors",
-    "section",
-    "notify",
-    "computer",
-    "manageTeam",
-    "sharedMemory",
-    "harnessMemory",
-    "fastMode",
-    "maxThreads",
-    "threadWorktrees",
-    "worktreeMode",
-    "slowNearLimit",
-    "compaction",
-    "sharedFolders",
-];
-
 pub fn fresh_bot() -> Value {
     json!({"name":"", "description":"", "backend":"claude", "cwd":"", "permission":"ask", "mode":"auto"})
 }
 
+pub fn discard_bot_form_draft(already_submitting: bool) -> Option<Value> {
+    (!already_submitting).then(fresh_bot)
+}
+
+#[derive(Clone, Copy)]
+pub struct BotFormState {
+    pub draft: Signal<Value>,
+    pub page: Signal<String>,
+    pub saving: Signal<bool>,
+    pub action_id: Signal<Option<u64>>,
+    pub unknown_create: Signal<bool>,
+    pub submitted_draft: Signal<Option<Value>>,
+    pub templates: Signal<crate::bot_template::Selection>,
+}
+
+impl BotFormState {
+    pub fn template_blocked(&self) -> bool {
+        self.saving.get_untracked()
+            || self.action_id.get_untracked().is_some()
+            || self.unknown_create.get_untracked()
+    }
+
+    pub fn change_templates<R>(
+        &self,
+        change: impl FnOnce(&mut crate::bot_template::Selection) -> R,
+    ) -> R {
+        let mut selection = self.templates.get_untracked();
+        let result = change(&mut selection);
+        self.templates.set(selection);
+        result
+    }
+}
+
+fn submit_bot_form(runtime: Runtime, state: BotFormState, notice: Signal<String>, editing: bool) {
+    let BotFormState {
+        draft,
+        saving,
+        action_id,
+        unknown_create,
+        submitted_draft,
+        templates,
+        ..
+    } = state;
+    if saving.get_untracked() || !runtime.snapshot().online {
+        return;
+    }
+    let original_draft = draft.get_untracked();
+    templates.update(crate::bot_template::Selection::cancel);
+    let mut value = original_draft.clone();
+    for key in ["model", "command"] {
+        if value[key]
+            .as_str()
+            .is_some_and(|text| text.trim().is_empty())
+        {
+            value[key] = Value::Null;
+        }
+    }
+    saving.set(true);
+    unknown_create.set(false);
+    submitted_draft.set(Some(original_draft));
+    let id = match runtime.try_tracked_api_action(
+        if editing { "updateBot" } else { "createBot" },
+        value,
+        if editing {
+            "保存群聊"
+        } else {
+            "创建 Bot"
+        },
+    ) {
+        Ok(id) => id,
+        Err(error) => {
+            saving.set(false);
+            submitted_draft.set(None);
+            notice.set(error.message().to_owned());
+            return;
+        }
+    };
+    action_id.set(Some(id));
+    notice.set(String::new());
+}
+
 pub fn bot_form(
-    draft: Signal<Value>,
     runtime: Runtime,
     online: bool,
     bots: Vec<BotSummary>,
     notice: Signal<String>,
+    state: BotFormState,
 ) -> impl IntoElement {
+    let BotFormState {
+        draft,
+        page,
+        saving,
+        action_id,
+        unknown_create,
+        submitted_draft,
+        templates,
+    } = state;
     let group = draft.with_untracked(|value| value["kind"] == "group");
     let editing = draft.with_untracked(|value| value["id"].as_str().is_some());
     let mut form = view()
@@ -277,8 +470,15 @@ pub fn bot_form(
                 .text_size(px(22.0))
                 .font_weight(FontWeight::SEMIBOLD),
         )
-        .child(draft_field("名称", draft, "name", false))
-        .child(draft_field("说明", draft, "description", true));
+        .child(draft_field("名称", draft, "name", false, templates))
+        .child(draft_field("指令", draft, "description", true, templates));
+    if !group && !editing {
+        form = form.child(crate::bot_template_ui::chooser(
+            runtime.clone(),
+            notice,
+            state,
+        ));
+    }
     if group {
         form = form.child(text("成员 · 所有成员依次回复，使用 @名称 指定成员").text_sm());
         for bot in bots.into_iter().filter(|bot| bot.config["kind"] != "group") {
@@ -327,18 +527,34 @@ pub fn bot_form(
                     ["claude", "codex", "pi", "custom"]
                         .map(|id| MenuButtonItem::new(id, id).disabled(!online))
                         .to_vec(),
-                    move |id| draft.update(|value| value["backend"] = json!(id)),
+                    move |id| {
+                        templates.update(crate::bot_template::Selection::changed);
+                        draft.update(|value| value["backend"] = json!(id));
+                    },
                 )
             }))
-            .child(draft_field("模型（留空使用默认）", draft, "model", false))
+            .child(draft_field(
+                "模型（留空使用默认）",
+                draft,
+                "model",
+                false,
+                templates,
+            ))
             .child(draft_field(
                 "工作目录（留空使用独立目录）",
                 draft,
                 "cwd",
                 false,
+                templates,
             ))
-            .child(draft_field("自定义命令", draft, "command", false))
-            .child(draft_field("分组", draft, "section", false))
+            .child(draft_field(
+                "自定义命令",
+                draft,
+                "command",
+                false,
+                templates,
+            ))
+            .child(draft_field("分组", draft, "section", false, templates))
             .child(native_menu(
                 "权限策略 ▾",
                 "选择新 Bot 权限",
@@ -346,12 +562,16 @@ pub fn bot_form(
                     MenuButtonItem::new("ask", "操作前询问").disabled(!online),
                     MenuButtonItem::new("auto", "自动批准").disabled(!online),
                 ],
-                move |id| draft.update(|value| value["permission"] = json!(id)),
+                move |id| {
+                    templates.update(crate::bot_template::Selection::changed);
+                    draft.update(|value| value["permission"] = json!(id));
+                },
             ));
     }
     let save_runtime = runtime.clone();
     form = form.child(dynamic(move || {
         let enabled = online
+            && !saving.get()
             && draft.with(|value| {
                 !value["name"].as_str().unwrap_or_default().trim().is_empty()
                     && (!group
@@ -360,6 +580,11 @@ pub fn bot_form(
                             .is_some_and(|members| !members.is_empty()))
             });
         let runtime = save_runtime.clone();
+        let saving = saving;
+        let action_id = action_id;
+        let unknown_create = unknown_create;
+        let submitted_draft = submitted_draft;
+        let notice = notice;
         view()
             .label("保存 Bot 表单")
             .disabled(!enabled)
@@ -368,30 +593,82 @@ pub fn bot_form(
             .rounded(px(8.0))
             .bg(rgb(0xe2ebe4))
             .on_press(move || {
-                if !enabled {
+                if !enabled || saving.get_untracked() {
                     return;
                 }
-                let mut value = draft.get_untracked();
-                for key in ["model", "command"] {
-                    if value[key]
-                        .as_str()
-                        .is_some_and(|text| text.trim().is_empty())
-                    {
-                        value[key] = Value::Null;
-                    }
+                if unknown_create.get_untracked() && !editing {
+                    let runtime = runtime.clone();
+                    let draft = draft;
+                    let saving = saving;
+                    let action_id = action_id;
+                    let unknown_create = unknown_create;
+                    let submitted_draft = submitted_draft;
+                    let notice = notice;
+                    spawn(async move {
+                        if let Ok(result) = alert_dialog()
+                            .title("请先核对 Bot 列表")
+                            .description("上次创建请求的结果未知。只有确认列表中不存在该 Bot 后，才继续创建，避免重复。")
+                            .cancel("cancel", "返回核对")
+                            .destructive("retry", "确认不存在并重试")
+                            .show()
+                            .await
+                            && result.action.as_deref() == Some("retry")
+                        {
+                            submit_bot_form(
+                                runtime,
+                                BotFormState {
+                                    draft,
+                                    page,
+                                    saving,
+                                    action_id,
+                                    unknown_create,
+                                    submitted_draft,
+                                    templates,
+                                },
+                                notice,
+                                editing,
+                            );
+                        }
+                    });
+                } else {
+                    submit_bot_form(
+                        runtime.clone(),
+                        BotFormState {
+                            draft,
+                            page,
+                            saving,
+                            action_id,
+                            unknown_create,
+                            submitted_draft,
+                            templates,
+                        },
+                        notice,
+                        editing,
+                    );
                 }
-                runtime.api_action(
-                    if editing { "updateBot" } else { "createBot" },
-                    value,
-                    if editing {
-                        "保存群聊"
-                    } else {
-                        "创建 Bot"
-                    },
-                );
-                notice.set(String::new());
             })
             .child(text(if editing { "保存群聊" } else { "创建" }).text_sm())
+    }));
+    form = form.child(dynamic(move || {
+        let submitting = saving.get();
+        view()
+            .label("取消 Bot 表单")
+            .disabled(submitting)
+            .px_3()
+            .py_2()
+            .rounded(px(8.0))
+            .on_press(move || {
+                if let Some(discarded) = discard_bot_form_draft(saving.get_untracked()) {
+                    templates.update(crate::bot_template::Selection::cancel);
+                    draft.set(discarded);
+                    action_id.set(None);
+                    unknown_create.set(false);
+                    submitted_draft.set(None);
+                    notice.set(String::new());
+                    page.set("chat".into());
+                }
+            })
+            .child(text("取消").text_sm())
     }));
     if editing {
         form = form.child(
@@ -551,6 +828,84 @@ pub fn model_controls(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn delayed_delivery_cannot_clear_retyped_draft_or_another_bot() {
+        let mut drafts = super::SendDrafts::default();
+        drafts.edited("a");
+        drafts.submitted(1, "a", super::ChatDraft::default());
+        drafts.edited("a");
+        drafts.edited("a");
+        assert!(!drafts.complete(1, "a"));
+        drafts.submitted(2, "a", super::ChatDraft::default());
+        drafts.edited("b");
+        assert!(drafts.complete(2, "a"));
+        assert!(!drafts.complete(2, "a"));
+        drafts.submitted(3, "b", super::ChatDraft::default());
+        assert!(!drafts.complete(3, "a"));
+    }
+    #[test]
+    fn unknown_delivery_blocks_original_but_preserves_new_input_and_other_bot() {
+        use codync_nshm::{SendOutcome, SendReceipt, Snapshot};
+        let pending = vec![(7, "submitted".to_owned(), vec![], false, "a".to_owned())];
+        let mut snapshot = Snapshot::default();
+        snapshot.send_receipts.insert(
+            7,
+            SendReceipt {
+                id: 7,
+                bot_id: "a".into(),
+                nonce: "one-nonce".into(),
+                entry_id: None,
+                outcome: SendOutcome::Unknown,
+            },
+        );
+        assert!(super::pending_send_blocks(
+            &pending,
+            &snapshot,
+            Some("a"),
+            " submitted ",
+            &[]
+        ));
+        assert!(super::matches_unconfirmed_text(
+            &pending,
+            &snapshot,
+            "a",
+            "submitted"
+        ));
+        assert!(!super::matches_unconfirmed_text(
+            &pending,
+            &snapshot,
+            "a",
+            "new input"
+        ));
+        assert!(!super::matches_unconfirmed_text(
+            &pending,
+            &snapshot,
+            "b",
+            "submitted"
+        ));
+        assert!(!super::pending_send_blocks(
+            &pending,
+            &snapshot,
+            Some("a"),
+            "new input",
+            &[]
+        ));
+        assert!(!super::pending_send_blocks(
+            &pending,
+            &snapshot,
+            Some("b"),
+            "submitted",
+            &[]
+        ));
+        snapshot.send_receipts.get_mut(&7).unwrap().outcome = SendOutcome::Sending;
+        assert!(super::pending_send_blocks(
+            &pending,
+            &snapshot,
+            Some("a"),
+            "new input",
+            &[]
+        ));
+    }
     use super::*;
     fn bot(name: &str, config: Value) -> BotSummary {
         BotSummary {
@@ -574,6 +929,22 @@ mod tests {
             "plain a_b and *italic*"
         );
         assert_eq!(message_preview("\n\n"), "");
+    }
+
+    #[test]
+    fn bot_form_cancel_only_discards_an_idle_local_draft() {
+        assert_eq!(discard_bot_form_draft(true), None);
+        let draft = discard_bot_form_draft(false).unwrap();
+        assert_eq!(draft, fresh_bot());
+        assert!(draft.get("id").is_none());
+    }
+
+    #[test]
+    fn fresh_bot_form_draft_cannot_carry_an_unknown_create_id() {
+        let draft = discard_bot_form_draft(false).unwrap();
+        assert!(draft.get("id").is_none());
+        assert_eq!(draft["permission"], "ask");
+        assert_eq!(draft["mode"], "auto");
     }
 
     #[test]
@@ -620,6 +991,31 @@ mod tests {
         failed.activity = "Couldn't start".into();
         assert!(!bot_working(&failed));
         assert!(filtered_bots(&[failed], "", "working").is_empty());
+    }
+
+    #[test]
+    fn roster_uses_host_position_activity_and_stable_id_order() {
+        let bots = vec![
+            bot("late", json!({"section":"Work", "position":3})),
+            bot("z", json!({"section":"Work", "position":0, "lastAt":9})),
+            bot("a", json!({"section":"Work", "position":0, "lastAt":9})),
+            bot("older", json!({"section":"Work", "position":0, "lastAt":1})),
+            bot(
+                "pin-last",
+                json!({"pinned":true, "section":"A", "position":8}),
+            ),
+            bot(
+                "pin-first",
+                json!({"pinned":true, "section":"Z", "position":0}),
+            ),
+        ];
+        assert_eq!(
+            filtered_bots(&bots, "", "all")
+                .iter()
+                .map(|bot| bot.id.as_str())
+                .collect::<Vec<_>>(),
+            ["pin-first", "pin-last", "a", "z", "older", "late"]
+        );
     }
 
     #[test]
