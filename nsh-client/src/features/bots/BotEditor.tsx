@@ -17,6 +17,7 @@ import { FallbackEditor } from "./FallbackEditor";
 import { advisorLoginChoices, withAdvisor, withAdvisorLogin, withAdvisorModel } from "./advisor";
 import { botCompaction } from "./compaction";
 import { botProjects, withDefaultBotProject, withoutBotProject } from "./projects";
+import { defaultGroupName } from "./group-name";
 import { BOT_AVATAR_COLORS, BOT_AVATAR_SHAPES, newBotAvatar } from "./avatar";
 import { botSupportsTeamManagement, fastModeRefusal, fastModeVisible, fitCompactionSize, parseCompactionSize } from "./capabilities";
 
@@ -104,6 +105,7 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     templatePreview.set(null);
   };
   const group = () => props.group || props.bot?.kind === "group";
+  const groupName = () => defaultGroupName(members(), props.bots);
   const supportsManageTeam = () => botSupportsTeamManagement(props.bots);
   const changeAvatar = (field: "avatarShape" | "avatarColor", value: string | null) => {
     if (group() || mutation.blocked() || capturedId && props.client.botConfig().id !== capturedId || !value) return;
@@ -189,10 +191,12 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     changeModel(next);
   };
   const submit = async () => {
-    if (!string(draft().name).trim() || (group() && members().length < 1)) { notice.set("填写名称；群聊至少选择一个 Bot。"); return; }
+    const name = string(draft().name).trim() || (group() ? groupName() : "");
+    if (!name || (group() && members().length < 1)) { notice.set(group() ? "群聊至少选择一个 Bot，或填写名称。" : "请填写名称。"); return; }
     if (capturedId && props.client.botConfig().id !== capturedId) { notice.set("当前 Bot 已变化，草稿保留，本次未保存。"); return; }
     const payload: JsonObject = {};
     for (const field of editableFields) if (draft()[field] !== undefined) payload[field] = draft()[field];
+    payload.name = name;
     if (capturedId) payload.id = capturedId;
     if (group()) { payload.kind = "group"; payload.members = members(); }
     if (payload.backend !== "custom") payload.command = null;
@@ -208,7 +212,8 @@ export function BotEditor(props: { client: FeatureClient; bot: JsonObject | null
     <Button label="取消" onPress={props.onClose} /><Button label={mutation.pending() ? "正在保存…" : capturedId ? "保存" : "创建"} variant="primary" disabled={mutation.blocked()} onPress={() => void submit()} />
   </>}>
     <Scroll class="max-h-[580px]" contentClass="gap-4">
-      <Field label="名称" value={string(draft().name)} onChange={value => change("name", value)} onSubmit={() => void submit()} />
+      <Field label="名称" value={string(draft().name)} placeholder={group() ? groupName() || "可选；默认使用成员名称" : undefined}
+        onChange={value => change("name", value)} onSubmit={() => void submit()} />
       <Field label="说明" value={string(draft().description)} onChange={value => change("description", value)} multiline />
       <If when={!group()}><Card title="Bot 外观">
         <Select label="头像形状" value={string(draft().avatarShape) || null} disabled={mutation.blocked()}

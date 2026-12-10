@@ -826,3 +826,10 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 - **实现/范围**：仅对当前线程且 entry.botId 与 threadId 相符的条目应用上述呈现；首条可展开/收起，后续 Host brief 作为可选择文本显示。没有改变消息读取、游标、发送或 native contracts。
 - **验证**：`nsh test tests/chat/ThreadBrief.test.tsx` 1/1；`nsh check App.tsx` 与 `nsh build App.tsx` 通过。fixture使用合成 thread rows，不证明真实 Host transcript；未运行受平台限制的 screenshot 用例或完整测试runner。
 - **状态**：U0 inventory 已更新 `CHAT-04`，完整真实 Host/历史门槛保留；不改变27-ID严格率。Remote仍默认关闭、SSH unsupported，`docs/nsh-tsx-remote/` 不变。
+
+### 2026-12-10 BOT-02 群聊默认名称
+
+- **基线/官方对照**：本阶段起始 HEAD/upstream `5c144731d6a5ea7f8eb1156094f6ae101c0cd0c4`。官方 `bots/NewGroupView.tsx` 和 `GroupEditorView.tsx` 均按已选成员顺序以 Bot 名称生成 `defaultName`；空用户输入时提交该值。
+- **实现/范围**：NSH `BotEditor` 为新建与编辑群聊补齐同一 fallback；显式输入优先，成员名称无法从当前 roster 得到时继续拒绝空值。只复用冻结 `createBot/updateBot` 的现有字段，不加 native seam。
+- **验证**：`tests/bot-group/GroupName.test.ts` 2/2；`nsh check App.tsx` 与 `nsh build App.tsx` 通过。仅测试纯逻辑函数，没有真实 BotEditor UI 或 Host mutation 证据。
+- **状态**：BOT-02 U0 矩阵已更新；其余群聊 CRUD、导入冲突、FolderPicker、真实 Host 读回仍未闭合；本阶段不改变27-ID严格完成率。截图/冻结 runner未运行。
