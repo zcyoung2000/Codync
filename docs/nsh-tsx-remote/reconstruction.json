@@ -1,0 +1,229 @@
+{
+  "createdAt": "2026-12-10T06:02:50.868Z",
+  "patch": "remote.patch",
+  "patchSha256": "8291f0bb4d6cbe1d6edb39d249947c8d6f25f240bfdabb0d5920d7d73a4ee9c6",
+  "patchBytes": 170393,
+  "baseHead": "e8d854a557babc74d00760ddf9f336c1b9678c96",
+  "additiveOnly": true,
+  "files": [
+    {
+      "path": "docs/nsh-tsx-remote/.gitignore",
+      "bytes": 18,
+      "sha256": "a802d021c724fc59208ef162cdd47d83b07843780bb090cdbafe27cef99def5e",
+      "reconstructedSha256": "a802d021c724fc59208ef162cdd47d83b07843780bb090cdbafe27cef99def5e",
+      "equal": true
+    },
+    {
+      "path": "docs/nsh-tsx-remote/HANDOFF.md",
+      "bytes": 23202,
+      "sha256": "4263c2c434ffd7cf133ce7fb4b7a1d97c3785235db0b24b8921a5191995551e4",
+      "reconstructedSha256": "4263c2c434ffd7cf133ce7fb4b7a1d97c3785235db0b24b8921a5191995551e4",
+      "equal": true
+    },
+    {
+      "path": "docs/nsh-tsx-remote/input-manifest.json",
+      "bytes": 16246,
+      "sha256": "0ff559c290f02057ecfd0f836d95f1ca2f3c9c943c9f19db5e619f04057bc94b",
+      "reconstructedSha256": "0ff559c290f02057ecfd0f836d95f1ca2f3c9c943c9f19db5e619f04057bc94b",
+      "equal": true
+    },
+    {
+      "path": "docs/nsh-tsx-remote/inputs/nsh-client/src/features/contracts.ts",
+      "bytes": 1101,
+      "sha256": "51c398dbb14dc4255cecaa2427c5a90d29f7e76fa5e220c3572b55e529ccf9f0",
+      "reconstructedSha256": "51c398dbb14dc4255cecaa2427c5a90d29f7e76fa5e220c3572b55e529ccf9f0",
+      "equal": true
+    },
+    {
+      "path": "docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Button.tsx",
+      "bytes": 1430,
+      "sha256": "cacfac561b2827fff6f51a3b9f32c79157cdc0acd26976aa6b640f818bdcbe53",
+      "reconstructedSha256": "cacfac561b2827fff6f51a3b9f32c79157cdc0acd26976aa6b640f818bdcbe53",
+      "equal": true
+    },
+    {
+      "path": "docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Content.tsx",
+      "bytes": 1377,
+      "sha256": "0a403126355b8273e8be668010d451569c2b17df39a29b0d1d43ebc8edf80adb",
+      "reconstructedSha256": "0a403126355b8273e8be668010d451569c2b17df39a29b0d1d43ebc8edf80adb",
+      "equal": true
+    },
+    {
+      "path": "docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Dialog.tsx",
+      "bytes": 780,
+      "sha256": "3be92e8ac13a0528ffe84f145cf860e700af21c537ec9a957f010744c28ef5b2",
+      "reconstructedSha256": "3be92e8ac13a0528ffe84f145cf860e700af21c537ec9a957f010744c28ef5b2",
+      "equal": true
+    },
+    {
+      "path": "docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Field.tsx",
+      "bytes": 1358,
+      "sha256": "d8bfc79117bc9c9e8cd77860a282e9bfb9aa685166321021808c7b7820a480d8",
+      "reconstructedSha256": "d8bfc79117bc9c9e8cd77860a282e9bfb9aa685166321021808c7b7820a480d8",
+      "equal": true
+    },
+    {
+      "path": "docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Icon.tsx",
+      "bytes": 2857,
+      "sha256": "be17ced541cc01625fc8ba00bbe93c5b24da763a1db651bca3263233ea67da34",
+      "reconstructedSha256": "be17ced541cc01625fc8ba00bbe93c5b24da763a1db651bca3263233ea67da34",
+      "equal": true
+    },
+    {
+      "path": "docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Select.tsx",
+      "bytes": 1281,
+      "sha256": "cc8f47967578deaa67bbec55a6e709d453636f7ec5298e6fe8a0aaac35c257e9",
+      "reconstructedSha256": "cc8f47967578deaa67bbec55a6e709d453636f7ec5298e6fe8a0aaac35c257e9",
+      "equal": true
+    },
+    {
+      "path": "docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Switch.tsx",
+      "bytes": 852,
+      "sha256": "86c0ed8b835b381d844a1974fcf0fa15175f1e9d2db4b9f7701f00a0c9a293ac",
+      "reconstructedSha256": "86c0ed8b835b381d844a1974fcf0fa15175f1e9d2db4b9f7701f00a0c9a293ac",
+      "equal": true
+    },
+    {
+      "path": "docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Tabs.tsx",
+      "bytes": 807,
+      "sha256": "b5d8c1181feab252dbc135093648700daab0ed36444a15666b0b7f625971b5ac",
+      "reconstructedSha256": "b5d8c1181feab252dbc135093648700daab0ed36444a15666b0b7f625971b5ac",
+      "equal": true
+    },
+    {
+      "path": "docs/nsh-tsx-remote/inputs/nsh-client/tsconfig.json",
+      "bytes": 132,
+      "sha256": "fef5aeb64a6cbf33965e3b2427d7be8547b95229c13218378ba4f8d0e79df3f2",
+      "reconstructedSha256": "fef5aeb64a6cbf33965e3b2427d7be8547b95229c13218378ba4f8d0e79df3f2",
+      "equal": true
+    },
+    {
+      "path": "docs/nsh-tsx-remote/package.mjs",
+      "bytes": 7748,
+      "sha256": "388d6fc8c4fbb5e986b901bb89305b4c03055ac72b987def11ad2bf670f7a960",
+      "reconstructedSha256": "388d6fc8c4fbb5e986b901bb89305b4c03055ac72b987def11ad2bf670f7a960",
+      "equal": true
+    },
+    {
+      "path": "nsh-client/src/features/remote/AccountPanel.tsx",
+      "bytes": 5994,
+      "sha256": "4e4fced5c99bae9367699c595dd794c772c2b1d22002f920b2661d5aa33a0f7c",
+      "reconstructedSha256": "4e4fced5c99bae9367699c595dd794c772c2b1d22002f920b2661d5aa33a0f7c",
+      "equal": true
+    },
+    {
+      "path": "nsh-client/src/features/remote/CloudPanel.tsx",
+      "bytes": 11606,
+      "sha256": "95ccee060c8cf8c862ba673c616c9a31b6f092730a355827e2b0e924df86add1",
+      "reconstructedSha256": "95ccee060c8cf8c862ba673c616c9a31b6f092730a355827e2b0e924df86add1",
+      "equal": true
+    },
+    {
+      "path": "nsh-client/src/features/remote/ManagedPanel.tsx",
+      "bytes": 15352,
+      "sha256": "2f11855c66f62f72b2700473294f4d5c54f26b5d1da4af9ddd3f21518a6149e6",
+      "reconstructedSha256": "2f11855c66f62f72b2700473294f4d5c54f26b5d1da4af9ddd3f21518a6149e6",
+      "equal": true
+    },
+    {
+      "path": "nsh-client/src/features/remote/RemotePage.tsx",
+      "bytes": 4351,
+      "sha256": "63f8a18bdee88bfd14b2e1d1d156383fd6bc47ba7a4df72e2acb0d4f049a3e12",
+      "reconstructedSha256": "63f8a18bdee88bfd14b2e1d1d156383fd6bc47ba7a4df72e2acb0d4f049a3e12",
+      "equal": true
+    },
+    {
+      "path": "nsh-client/src/features/remote/SSHPanel.tsx",
+      "bytes": 11766,
+      "sha256": "5ee09c1bd484efd3e0c4276d833419458c14c28f78235d2f3ae2156561f46bca",
+      "reconstructedSha256": "5ee09c1bd484efd3e0c4276d833419458c14c28f78235d2f3ae2156561f46bca",
+      "equal": true
+    },
+    {
+      "path": "nsh-client/src/features/remote/contract.ts",
+      "bytes": 6737,
+      "sha256": "5c3e86bbd089ab11b83a8c6f29fdb07dbf0d54b3b50152285f60dcf54470c75a",
+      "reconstructedSha256": "5c3e86bbd089ab11b83a8c6f29fdb07dbf0d54b3b50152285f60dcf54470c75a",
+      "equal": true
+    },
+    {
+      "path": "nsh-client/src/features/remote/controller.ts",
+      "bytes": 10678,
+      "sha256": "19a8ddf2e97a5555bee0ba0c74657585f4711c39817f78de938e39aba679a913",
+      "reconstructedSha256": "19a8ddf2e97a5555bee0ba0c74657585f4711c39817f78de938e39aba679a913",
+      "equal": true
+    },
+    {
+      "path": "nsh-client/src/features/remote/model.ts",
+      "bytes": 3343,
+      "sha256": "5080e088e68d84e6b4e921f1c0fdb58884f9e6abacd1bad5fcb3a6b549ccea7e",
+      "reconstructedSha256": "5080e088e68d84e6b4e921f1c0fdb58884f9e6abacd1bad5fcb3a6b549ccea7e",
+      "equal": true
+    },
+    {
+      "path": "nsh-client/src/features/remote/policy.ts",
+      "bytes": 4921,
+      "sha256": "691f5e02df8cc72f742cd957397bdd362300457d03c2e233d3e02b306e26e41e",
+      "reconstructedSha256": "691f5e02df8cc72f742cd957397bdd362300457d03c2e233d3e02b306e26e41e",
+      "equal": true
+    },
+    {
+      "path": "nsh-client/src/features/remote/system.ts",
+      "bytes": 719,
+      "sha256": "cbe4bfdb3ff30fc42bd18bba4c7a41be3621d2a2056544e071647b439af1fb3f",
+      "reconstructedSha256": "cbe4bfdb3ff30fc42bd18bba4c7a41be3621d2a2056544e071647b439af1fb3f",
+      "equal": true
+    },
+    {
+      "path": "nsh-client/tests/remote/README.md",
+      "bytes": 2224,
+      "sha256": "e4c3b9787b8b99d74aaa141519e4f65de00b81eb582968635340cba378a14d05",
+      "reconstructedSha256": "e4c3b9787b8b99d74aaa141519e4f65de00b81eb582968635340cba378a14d05",
+      "equal": true
+    },
+    {
+      "path": "nsh-client/tests/remote/RemoteFixture.tsx",
+      "bytes": 2333,
+      "sha256": "c2e530b9638dabc04c3b24d9b36ed643e9c9bb2147ea4e265549db3c738ffaa5",
+      "reconstructedSha256": "c2e530b9638dabc04c3b24d9b36ed643e9c9bb2147ea4e265549db3c738ffaa5",
+      "equal": true
+    },
+    {
+      "path": "nsh-client/tests/remote/RemotePage.test.tsx",
+      "bytes": 3667,
+      "sha256": "2ad9691dd42ccbf30787ed6a3b7f118df25722239ff56e0b3f9a15b933289342",
+      "reconstructedSha256": "2ad9691dd42ccbf30787ed6a3b7f118df25722239ff56e0b3f9a15b933289342",
+      "equal": true
+    },
+    {
+      "path": "nsh-client/tests/remote/controller.test.ts",
+      "bytes": 9204,
+      "sha256": "ba85fcd7e1e1e21ff7193e5d18be15b3dc4b66f8c54eadae56c7cc3381d99836",
+      "reconstructedSha256": "ba85fcd7e1e1e21ff7193e5d18be15b3dc4b66f8c54eadae56c7cc3381d99836",
+      "equal": true
+    },
+    {
+      "path": "nsh-client/tests/remote/fixtures.ts",
+      "bytes": 5275,
+      "sha256": "429d8ec4ab0c92afe8f740bb5079acb3d0dcc66a660e7bc97da25609ffe53bec",
+      "reconstructedSha256": "429d8ec4ab0c92afe8f740bb5079acb3d0dcc66a660e7bc97da25609ffe53bec",
+      "equal": true
+    },
+    {
+      "path": "nsh-client/tests/remote/model.test.ts",
+      "bytes": 3799,
+      "sha256": "b185405588f842d326de32a4ff0b98a625550d3d7fa7d13f14401f60d41ed043",
+      "reconstructedSha256": "b185405588f842d326de32a4ff0b98a625550d3d7fa7d13f14401f60d41ed043",
+      "equal": true
+    }
+  ],
+  "reconstructedUnder": "isolated temporary verification directory (not included)",
+  "evidence": "git apply in a fresh temporary directory; every output SHA-256 equals its source file. This is reconstruction evidence, not compilation or a UI test.",
+  "applied": true,
+  "byteIdentical": true,
+  "fileCount": 30,
+  "sharedInputsInstalledAtLivePaths": false,
+  "compileRun": false,
+  "testsRun": false,
+  "screenshotsReviewed": false
+}

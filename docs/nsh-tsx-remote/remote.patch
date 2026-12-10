@@ -1,0 +1,2413 @@
+diff --git a/docs/nsh-tsx-remote/.gitignore b/docs/nsh-tsx-remote/.gitignore
+new file mode 100644
+index 0000000..d877879
+--- /dev/null
++++ b/docs/nsh-tsx-remote/.gitignore
+@@ -0,0 +1 @@
++/.reconstruction/
+diff --git a/docs/nsh-tsx-remote/HANDOFF.md b/docs/nsh-tsx-remote/HANDOFF.md
+new file mode 100644
+index 0000000..6cbb583
+--- /dev/null
++++ b/docs/nsh-tsx-remote/HANDOFF.md
+@@ -0,0 +1,125 @@
++# Remote/account TSX handoff
++
++Task: `e7595e06-f6fe-46a4-94c6-d183b26f0e22`, source branch `codync/nsh-tsx-2`. This directory preserves the additive product/test patch, its input snapshots, and reconstruction evidence; the source branch contains the product files under `nsh-client/src/features/remote/` and `nsh-client/tests/remote/`.
++
++Repository entry points: [RemotePage.tsx](../../nsh-client/src/features/remote/RemotePage.tsx), [contract.ts](../../nsh-client/src/features/remote/contract.ts), [test instructions](../../nsh-client/tests/remote/README.md), [input manifest](input-manifest.json), [patch](remote.patch), [reconstruction evidence](reconstruction.json).
++
++## Deliverable and integration boundary
++
++`RemotePage({client: RemoteClient})` is exported by `nsh-client/src/features/remote/RemotePage.tsx`. It has Account, computer access, SSH and Codync Cloud tabs. The main owner accepted a separate `RemoteClient` rather than extending the Bot-bound `FeatureClient`: the latter requires an online Host and selected Bot even for reads. A signed-out initialized local remote session must have a non-null scope so sign-in does not lock itself out. This module never imports the native extension, Rust UI, Electron, React, DOM or Node APIs.
++
++The integration owner should expose the exact interface in `remote/contract.ts`, add one navigation route, and replace the existing Computers SSH/Cloud explanatory rows with a route to this page. Leave the existing local Host connect action in Computers. Network already implements network creation/join/invites and is intentionally untouched. Do not wire RemoteClient methods through FeatureClient's selected-Bot envelope or generic Host/Cloud dispatch.
++
++At application startup, call `attachRemoteCallbacks(remoteClient)` from `remote/system.ts` once and register its returned disposer with the NSH app lifecycle. It must outlive page navigation. It uses the verified NSH `UrlScheme.on('open', ...)` directly, serializes at most 16 pending callbacks in memory, checks the current account attempt and exact application scheme, and sends only `finishSignIn`. The application manifest must claim its own callback scheme (not the Electron production scheme). The bridge must consume the current attempt/nonce once, never rely on URL shape as authentication. Do not also install a competing native exclusive scheme waiter. Browser opening uses official `openUrl` in TSX. Provider setup/offer links are restricted to HTTPS and OS open failures are displayed.
++
++## Input baseline
++
++- Own Git HEAD and main integration Git HEAD at capture: `e8d854a557babc74d00760ddf9f336c1b9678c96`.
++- Main integration working tree: the separate integration checkout was read-only at capture. Its current TSX files were not represented by Git HEAD.
++- Official NSH: `9a8afffa70042b74600217e0862ae7e364635e61`, tag `v0.8.0`, read from the integration tree's `.nsh/official-nsh-0.8.0`.
++- Official Codync source tree, HEAD `4e24cd9faf3fdf8fffb6799e88dbc61d128b535b`. The manifest records actual working-file hashes, not just HEAD.
++- `inputs/` captures only the minimal public shared TSX dependencies (contracts and eight UI sources) plus the integration TS config. It contains no generated declarations, build artifacts, runtime data, account config, credentials or official source tree. Other consulted inputs are hash-only in `input-manifest.json`.
++
++`remote.patch` is the exact additive product/test/doc delta, with `SHA256SUMS` and a separate reconstruction receipt. It does not modify App, navigation, shared UI/contracts/store, nshm or ext. Reconstruction uses only patch application in this task's dedicated local artifact directory and byte-for-byte output hashing; it is not compilation or a UI test. Review `reconstruction.json` for actual results. The shared TSX inputs are carried as documentation snapshots because this worktree's HEAD predates them; importing these files into their live locations is the integration owner's job.
++
++To regenerate the capture in a compatible additive task worktree, set `NSH_REMOTE_INTEGRATION_ROOT` and `NSH_REMOTE_OFFICIAL_ROOT`; `NSH_REMOTE_OFFICIAL_NSH_ROOT` can override the pinned NSH documentation checkout. Manifest source references are logical `origin:path` values, not machine-local paths.
++
++## Native session contract (adapter-owned, not invented product endpoints)
++
++`RemoteClient.scope()` is a tracked accessor returning an opaque native context epoch or null. A non-null signed-out local session is valid. It changes synchronously when account identity, managed Host identity, trusted signing identity, session lifecycle or selected remote context changes, including round trips back to the same account. Before a destructive identity transition starts, native must invalidate/lock old work. `revision()` is a tracked pulse for actual public projection changes (SSH state, requests, device list, account restore, Cloud inventory); reads must not increment it. Within a scope, `overview.revision` is a monotonic safe integer; a new scope resets comparability. TSX coalesces changes received during an in-flight read into one more read.
++
++Every read input contains `expectedScope`; every output is `{scope,value}`. Every mutation contains `expectedScope` plus only the fields defined in `MutationMap`, and returns `{scope,id,outcome,message,value?,nextScope?}`. Native must reject unknown fields, unsupported actions, missing permissions, target revision drift and scope mismatch before side effects, and check again at the final side-effect boundary. The TSX policy repeats capability, exact target revision, challenge, fingerprint and request expiry checks. This is UI race protection, not the security boundary.
++
++Mutation outcomes: `succeeded` means a verified terminal operation result; `failed` means a verified refusal; `notSent` proves nothing was sent; `unknown` means dispatch may have taken effect. A nonempty durable receipt ID is required except for a proven `notSent`. A thrown/malformed/mismatched response becomes Unknown. No mutation is automatically retried. One pending or Unknown operation locks the current scope; the ledger survives page remount for the same client. A missing receipt ID cannot be unlocked by guessing from a refreshed value. The native durable ledger must also survive client replacement/restart. `receipt` reads only the original operation; it must not resend it or recreate browser/pairing capabilities. Only the exact matching terminal receipt unlocks the UI.
++
++Identity-changing `finishSignIn`, `signOut` and `deleteAccount` replies belong to the original scope. A verified success may identify `nextScope`; this directs a fresh projection read and never installs old user data in the new identity. A failed/Unknown reply cannot imply a successful new identity. Old Unknown receipts remain locked under the old scope; native final checks keep revoked epochs unusable. `beginSignIn` changes phase/attempt and revision, not account identity scope, so its one-time browser result can be consumed before a real login transition.
++
++`overview` contains no browser URL, pairing URL/code, token, private key, raw SSH attachment or arbitrary service JSON. Public user/device/computer names are private account data and should not be logged either. `RemoteResult.message` is not rendered: the controller emits fixed action-specific diagnostics. Bound and sanitize any provider/Host/SSH detail strings before projection. Native is responsible for strict output schema validation.
++
++### Five reads
++
++| Adapter read | Input beyond expectedScope | Result / actual operation | Identity and side effects |
++| --- | --- | --- | --- |
++| `overview` | none | Exact `Overview`: current native session/account, managed cloudStatus/devices/requests, SSH public state, Cloud account and provider/machine inventory | Read-only projection; collection may GET official lists but must not restore credentials, register devices, start SSH, issue pairing codes or mint claims as a side effect of this call. Domain failures are projected separately; uncertain managed rows must become unmanageable, not remain actionable stale rows. |
++| `sshConfig` | none | Exact `SSHConfig` | Read preference only while access is ask/denied. Only after explicit allowed preference may it read local ~/.ssh/config. Never resolve Includes outside a bounded official policy or connect a host. |
++| `joinPreview` | computerId, revision | Opaque Preview token, exact account/computer revision, affected device names, namesKnown, expiry | Official Host `joinWouldRemove {userId}` is read-only (`host/src/api/remote.rs`); no `/v1/claims` call. Bind token to scope, current account, computer signing identity and names set. |
++| `leavePreview` | computerId, revision | Same Preview shape | Official Host `devices {}` read. No unclaim or Cloud DELETE. A general warning may use namesKnown=false on older Hosts. Bind and expire server-side; recheck the exact impacted set before action. |
++| `receipt` | receiptId | Original RemoteResult terminal/Unknown status | Current expectedScope plus original operation ID only. No new attempt, retry, capability recreation or inference from a projected setting. |
++
++### Account and managed computer actions
++
++| Adapter action | Exact official source and operation | Input/identity/permission/effect |
++| --- | --- | --- |
++| `beginSignIn` | `main/account.ts:270`; `nshm/remote/account.rs::begin_sign_in` | provider apple/google/github only, app-owned configured Clerk identity. Creates sign-in and prepares first factor. One-time `{attempt,url}` value only; URL is HTTPS, never logged/persisted in public projection or receipt reads. |
++| `finishSignIn`, `cancelSignIn` | `main/account.ts::browserSignIn/signIn`; existing account runtime FinishSignIn/CancelSignIn | Exact attempt, secret callback only for finish. Verify resource ID, device token and rotating nonce server-side. Cancel invalidates attempt; late callbacks cannot sign in. Incomplete MFA/transfer returns verificationRequired, not signedIn. |
++| `signOut` | `main/account.ts:318`; existing account.rs::sign_out | Exact verified userId. Revoke Clerk session, this installation's account device and private identity according to the reviewed adapter semantics; partial remote effects yield Unknown until reconciled, not fictional rollback. |
++| `deleteAccount` | `main/account.ts:344`, DELETE Clerk `/v1/me` with current session ID | Current userId, explicit destructive UI confirmation. Delete account only after Clerk proof; local computers retain Bots/chats. Existing Rust AccountSession has no delete implementation; this is a native gap. |
++| `setCloud` | Host `setCloud {enabled}`; `renderer/store/cloud.ts::setCloud/useOwnRelay` | Managed exact computerId/revision, online compatible Host. Enable requires account ready when joinsAccountOnEnable; if signed in requires join preview or explicit ownRelay choice. `accountChoice` is policy metadata, never forwarded to Host. |
++| `setRelay` | Host `setCloudUrl {url,token?}`; `RelayFields.tsx` | Managed exact target, cloud enabled. url null restores default; omitted token preserves saved token; a supplied token is write-only and only for private relay. No raw endpoint/credential-bearing URL forwarding. |
++| `setApproval` | Host `setApproval {approval:'code'|'auto'}` | Account-owned managed computer. Auto requires explicit full-control warning. |
++| `setAssistants` | Host `setAssistants {enabled}` | Only where Host reports assistants boolean and an account owner; null hides unsupported control. Enabling warns Cloud can read assistant calls. |
++| `joinAccount` | `renderer/store/cloud.ts::join`; Host cloudStatus/setCloud/claimSign, POST `/v1/claims`, POST `/v1/claims/{claimId}/complete` | Exact previewToken, current userId and managed target. Validate whole preview at final boundary, then execute bounded official claim sequence; partial enable/claim uncertainty is Unknown. No automatic retry. |
++| `leaveAccount` | `renderer/store/cloud.ts::unclaim`; Host `unclaim {}` | Exact previewToken/managed target. Every authorized device loses access, including QR-paired devices. Native revalidates before dispatch. |
++| `removeAccountComputer` | `renderer/store/cloud.ts::removeFromAccount`; DELETE `/v1/computers/{id}` | Exact account and listed revision. Only other, offline, non-cloud computers shown by official desktop; managed/online/cloud entries use their own flows. No invented connect button. |
++| `pairingOffer` | Host `pairing {shortCode:true}`, `host/src/api/remote.rs:155` | Managed target; generates a new one-time code, wakes temporary relay and may register short code with official Cloud. Result `{computerId,pairingUrl,shortCode,expiresAt}` is ephemeral, not in overview. Short-code failure may still yield a valid link as official does. |
++| `clearPairingOffer` | Existing runtime ClearPairingOffer | Clears local display capability, not a claim that the Host code is revoked. Closing/changing computer/unmount removes displayed secret; expiry clears without issuing another code. |
++| `decidePairing` | Host `decidePairing` | Exact requestId/requestRevision/computer revision; compare current code, account, affected names and expiry. decline=>approve:false, approve=>approve:true with join omitted (only canJoin=false), phoneOnly=>approve:true/join:false (only canJoin && phoneOnly), joinAccount=>approve:true/join:true (only canJoin). |
++| `decideAccess` | Host `decideAccessRequest {requestId,approve}` | Exact unexpired request revision; approval requires a nonempty six-digit code and explicit comparison confirmation. Native checks inspected request has not changed. |
++| `revokeDevice` | Host `revokeDevice {key}` | Exact listed public key and managed target; immediately disconnects/revokes device. Any Cloud grant cleanup must have honest partial/terminal outcome. |
++
++No direct/relay connect form was invented for account computers: the official desktop's Other computers list only displays state and offers offline removal. Underlying encrypted channel/Host attachment remains native-owned; SSH attachments must be integrated into the existing session/store without exposing token/baseURL raw objects to this page.
++
++### SSH actions
++
++Source: `shared/ssh.ts`, `preload/ssh.ts`, `main/ssh.ts`, `main/ssh-profile.ts`, `main/ssh-attempt.ts`, `main/ssh-command.ts`, `main/ssh-process.ts`, `main/ssh-config.ts`, renderer `SSHRow.tsx` and `SSHConfigSuggestions.tsx`.
++
++| Adapter action | Exact input beyond expectedScope | Native behavior / effect |
++| --- | --- | --- |
++| `sshSave` | profile(host,name,user,port,identityFile,remotePort), existing=null or {profileId,revision} | Allocate new ID natively. Preserve learned computerId except official reset on changed host/port; no caller-controlled pin. Validate argument-safe host/user/ports and native absolute key path/file. Persist only nonsecret profile metadata, stop old tunnel if editing, connect as official save does. Saving is not proof of authenticated connection. |
++| `sshRemove`, `sshConnect`, `sshDisconnect` | profileId, revision | Exact saved profile and current session. Remove disconnects and forgets profile, not remote files. Connect only from retryable idle/failed/notInstalled state; disconnect cancels attempt/backoff and terminates owned child/tunnel. Never run caller commands. |
++| `sshTrustHostKey` | profileId, revision, challenge, fingerprints[] | Exact native-generated challenge + ordered displayed fingerprints must match pending key lines; write app-owned known_hosts (0600), then connect. Reject changed key/computer identity. No automatic trust. |
++| `sshInstall` | profileId, revision | Explicit user confirmation, current notInstalled state, released host installer and POSIX remote shell only. Runs fixed official installer and Host service install then connects. Development/Windows shell states show manual install instructions; no sudo automation. |
++| `sshConfigAccess` | access allowed/denied | User preference with explicit local config-read consent. Allowed reads config; denied does not. No network connection or key read. |
++
++Known native gap: existing `nshm/src/remote/runtime.rs` does not implement SSH. The bridge owner must port the reviewed official OpenSSH process/shell/host-key/known_hosts/tunnel ownership logic; this page is not a substitute. Password/passphrase entry, arbitrary SSH commands, public ports or agent forwarding are not supported by the official flow and have no input here.
++
++Public NSH FileDialog was not found in the pinned documentation/types searches; this direction stopped without running any system picker. Main explicitly accepted a full absolute-path Field plus ssh-agent default, with native stat validation, and a future owner may use a verified path-dialog API. This UI never reads or uploads key contents. No path-picker completion is claimed.
++
++### Cloud machine/provider actions
++
++Source: `renderer/store/cloud-computer.ts`, `renderer/lib/cloud-computer.ts`, `CodyncCloudSection.tsx`, `CloudKeySheet.tsx`, `NewCloudComputerSheet.tsx`, Cloud routes `cloud-computers.ts` and `cloud-credentials.ts`.
++
++| Adapter action | Fixed official operation | Input/permission/effect |
++| --- | --- | --- |
++| inventory in `overview` | GET `/v1/cloud-computers` | Signed-in current account; fields cloudComputers/available/limit/providers. Source provider IDs/instructions/plan/key status from server; no invented provider/price/region list. |
++| `cloudSaveKey` | PUT `/v1/cloud-credentials/{provider}` `{key}` | Listed provider only. Write-only key, trimmed/cleared immediately before submission. Official Cloud verifies and seals key; return only hint/problem/blocking, no secret echo. |
++| `cloudRemoveKey` | DELETE `/v1/cloud-credentials/{provider}` | Listed provider with saved key and no machines on it. Server 409 retained as refusal. Does not revoke key at provider. |
++| `cloudCreate` | POST `/v1/cloud-computers` `{provider,name}` | Available account, loaded limit, space under quota, listed provider credential not blocking, name trimmed max64 UTF-16 units. Creates paid provider resource; explicit Create in cost-explaining dialog. No retry after uncertainty. |
++| `cloudRename` | PATCH `/v1/cloud-computers/{id}` `{name}` | Exact machine revision/current account, max64 name. |
++| `cloudDeleteSnapshots` | DELETE `/v1/cloud-computers/{id}/snapshots` | Listed machine, snapshots!==false, not preparing (computerId null and state not failed). Explicit irreversible warning; 409 while sleeping remains a refusal. |
++| `cloudDelete` | DELETE `/v1/cloud-computers/{id}` | Exact listed machine revision/current account and destructive confirmation. Deletes machine, Bots/files/sign-ins and snapshots/backups. |
++
++Cloud machine APIs exist upstream but the existing nshm CloudClient only exposes generic request/device/computer/claim helpers. Required typed allowlisted native wrappers are pending. Do not expose generic CloudClient.request through this seam.
++
++### Required bounded native work
++
++These are adapter limits, not claims about existing implementation: max32 admitted jobs plus unacknowledged receipts per session; one mutation at a time per remote scope; no mutation retry; overview collection concurrency max4; connect timeout5s and individual HTTP20s (existing Rust defaults); whole overview≤30s, read response≤4MiB, domain lists≤500 with explicit failure instead of silent truncation; ≤100 SSH profiles and ≤500 config suggestions, config bytes≤1MiB/depth≤8; stdout/stderr tails≤16KiB after credential redaction; provider/Host message fields≤4KiB; callback≤16KiB; pairing/nonce/browser capabilities retained only for their official lifetime; profile/receipt lists bounded with explicit admission refusal. SSH connect≤60s and install≤300s, with cancellation and child/port ownership verified; install/connect are asynchronous operations whose status updates revision. Record explicit operation admission and terminal evidence, not just “queued”, as success. Disconnection/save commands may succeed while subsequent connection fails; their labels/status must preserve this distinction.
++
++Existing runtime MAX_JOBS=32 and MAX_EVENTS=128, account timeout20s and bounded HTTP reads are source evidence. The stronger per-action adapter limits above need bridge implementation/review; they were not executed here. Official automatic SSH retry is transport recovery after a connection, not permission to replay any UI mutation/installation/claim.
++
++## Feature matrix and verification
++
++| Feature | Official source evidence | TSX delivered | Native/bridge status | Verification here |
++| --- | --- | --- | --- | --- |
++| Sign in/cancel/callback/sign out | AccountService + existing AccountSession/runtime | AccountPanel, system callback router, one-time browser opening | Existing Rust primitives; exact RemoteClient wrapper pending | State/UI cases authored; not run |
++| Delete account | AccountService DELETE /v1/me | Explicit confirmation and scoped action | Missing Rust delete action/wrapper | Cases authored; not run |
++| Managed Cloud/relay/membership | ComputersView, Host remote API, cloud store | Scope-aware target selector, relay, impact preview, join/leave | Existing partial local runtime; general managed target/adapters pending | Cases authored; not run |
++| Phone pairing and account approvals | PairingCode/PairingRequestPrompt/ApprovalSheet | Short code/link expiry, exact code/name comparison, request decisions | Existing pairing/local worker; strict revision adapters pending | Cases authored; not run |
++| Authorized devices | AuthorizedDevicesSection / devices/revokeDevice | Device list and revocation confirmation | Existing local calls; target adapter pending | Cases authored; not run |
++| SSH profile/consent/host key/connect/install | shared/ssh + main SSH implementation | Full editor, per-state actions, host fingerprint confirmation, config consent, manual Windows/dev/linger instructions | SSH implementation absent in current nshm | Cases authored; not run |
++| Account computer list/removal | cloud store + ComputersView | Official offline removal, older identity/sleep states | Typed Cloud wrapper pending | Cases authored; not run |
++| Provider credentials/cloud machines | CloudComputerModel + fixed upstream routes | Provider instructions/plan/key errors/quota, key CRUD, create/rename/snapshot delete/machine delete | Typed wrappers absent | Cases authored; not run |
++| QR rendering/path dialog | Electron QRCode/chooseKey | Accepted short-code/link and absolute-path alternatives | No QR renderer/path dialog connected | Explicit remaining gap, not claimed complete |
++| Network | Existing integration NetworkPage | No duplicate implementation | Existing owner's responsibility | Not touched |
++
++No isolated build, check, test, Host, UI, screenshot, picker or clipboard command ran. No real authentication, SSH connection/install, account/production setting change, Keychain or paid-model access ran. No subagent was spawned. UI final acceptance remains with the integration owner: run the authored structured tests and inspect real rendered screenshots with model vision. Neither source inspection nor reconstruction establishes typechecking, functional end-to-end behavior, layout correctness or aesthetics.
+diff --git a/docs/nsh-tsx-remote/input-manifest.json b/docs/nsh-tsx-remote/input-manifest.json
+new file mode 100644
+index 0000000..9157d17
+--- /dev/null
++++ b/docs/nsh-tsx-remote/input-manifest.json
+@@ -0,0 +1,400 @@
++{
++  "capturedAt": "2026-12-07T08:36:29.823Z",
++  "taskId": "e7595e06-f6fe-46a4-94c6-d183b26f0e22",
++  "taskHead": "e8d854a557babc74d00760ddf9f336c1b9678c96",
++  "taskBranch": "codync/nsh-tsx-2",
++  "integrationHead": "e8d854a557babc74d00760ddf9f336c1b9678c96",
++  "officialCodyncHead": "4e24cd9faf3fdf8fffb6799e88dbc61d128b535b",
++  "officialNshCommit": "9a8afffa70042b74600217e0862ae7e364635e61",
++  "note": "Working-file hashes are authoritative; integration TSX is not in Git HEAD. Snapshots are minimal public source only.",
++  "files": [
++    {
++      "origin": "integration",
++      "source": "integration:nsh-client/src/features/contracts.ts",
++      "path": "nsh-client/src/features/contracts.ts",
++      "sha256": "51c398dbb14dc4255cecaa2427c5a90d29f7e76fa5e220c3572b55e529ccf9f0",
++      "bytes": 1101,
++      "snapshot": "inputs/nsh-client/src/features/contracts.ts"
++    },
++    {
++      "origin": "integration",
++      "source": "integration:nsh-client/tsconfig.json",
++      "path": "nsh-client/tsconfig.json",
++      "sha256": "fef5aeb64a6cbf33965e3b2427d7be8547b95229c13218378ba4f8d0e79df3f2",
++      "bytes": 132,
++      "snapshot": "inputs/nsh-client/tsconfig.json"
++    },
++    {
++      "origin": "integration",
++      "source": "integration:nsh-client/src/ui/Button.tsx",
++      "path": "nsh-client/src/ui/Button.tsx",
++      "sha256": "cacfac561b2827fff6f51a3b9f32c79157cdc0acd26976aa6b640f818bdcbe53",
++      "bytes": 1430,
++      "snapshot": "inputs/nsh-client/src/ui/Button.tsx"
++    },
++    {
++      "origin": "integration",
++      "source": "integration:nsh-client/src/ui/Content.tsx",
++      "path": "nsh-client/src/ui/Content.tsx",
++      "sha256": "0a403126355b8273e8be668010d451569c2b17df39a29b0d1d43ebc8edf80adb",
++      "bytes": 1377,
++      "snapshot": "inputs/nsh-client/src/ui/Content.tsx"
++    },
++    {
++      "origin": "integration",
++      "source": "integration:nsh-client/src/ui/Dialog.tsx",
++      "path": "nsh-client/src/ui/Dialog.tsx",
++      "sha256": "3be92e8ac13a0528ffe84f145cf860e700af21c537ec9a957f010744c28ef5b2",
++      "bytes": 780,
++      "snapshot": "inputs/nsh-client/src/ui/Dialog.tsx"
++    },
++    {
++      "origin": "integration",
++      "source": "integration:nsh-client/src/ui/Field.tsx",
++      "path": "nsh-client/src/ui/Field.tsx",
++      "sha256": "d8bfc79117bc9c9e8cd77860a282e9bfb9aa685166321021808c7b7820a480d8",
++      "bytes": 1358,
++      "snapshot": "inputs/nsh-client/src/ui/Field.tsx"
++    },
++    {
++      "origin": "integration",
++      "source": "integration:nsh-client/src/ui/Select.tsx",
++      "path": "nsh-client/src/ui/Select.tsx",
++      "sha256": "cc8f47967578deaa67bbec55a6e709d453636f7ec5298e6fe8a0aaac35c257e9",
++      "bytes": 1281,
++      "snapshot": "inputs/nsh-client/src/ui/Select.tsx"
++    },
++    {
++      "origin": "integration",
++      "source": "integration:nsh-client/src/ui/Switch.tsx",
++      "path": "nsh-client/src/ui/Switch.tsx",
++      "sha256": "86c0ed8b835b381d844a1974fcf0fa15175f1e9d2db4b9f7701f00a0c9a293ac",
++      "bytes": 852,
++      "snapshot": "inputs/nsh-client/src/ui/Switch.tsx"
++    },
++    {
++      "origin": "integration",
++      "source": "integration:nsh-client/src/ui/Tabs.tsx",
++      "path": "nsh-client/src/ui/Tabs.tsx",
++      "sha256": "b5d8c1181feab252dbc135093648700daab0ed36444a15666b0b7f625971b5ac",
++      "bytes": 807,
++      "snapshot": "inputs/nsh-client/src/ui/Tabs.tsx"
++    },
++    {
++      "origin": "integration",
++      "source": "integration:nsh-client/src/ui/Icon.tsx",
++      "path": "nsh-client/src/ui/Icon.tsx",
++      "sha256": "be17ced541cc01625fc8ba00bbe93c5b24da763a1db651bca3263233ea67da34",
++      "bytes": 2857,
++      "snapshot": "inputs/nsh-client/src/ui/Icon.tsx"
++    },
++    {
++      "origin": "integration",
++      "source": "integration:docs/nsh-tsx-architecture.md",
++      "path": "docs/nsh-tsx-architecture.md",
++      "sha256": "fcc302744be0faaedcb08ff65ebdc9eb1c5cdc4e311e23ad83644280046a31dd",
++      "bytes": 4337
++    },
++    {
++      "origin": "integration",
++      "source": "integration:docs/nsh-tsx-feature-contract.md",
++      "path": "docs/nsh-tsx-feature-contract.md",
++      "sha256": "31202f156cb14a808e881a7037722b8d07c02b4a9e3278cb79f5cfcbd4d24fac",
++      "bytes": 2959
++    },
++    {
++      "origin": "integration",
++      "source": "integration:nsh-client/src/app/store.ts",
++      "path": "nsh-client/src/app/store.ts",
++      "sha256": "6ca5fddcde21ac6dadaca8c2903954e58fadeffd69eca4b61376af4e0fd223bd",
++      "bytes": 6506
++    },
++    {
++      "origin": "integration",
++      "source": "integration:nsh-client/src/features/settings/ComputersPage.tsx",
++      "path": "nsh-client/src/features/settings/ComputersPage.tsx",
++      "sha256": "6bbadda2029c6f9e7e6253fb96410b3a8a00e90c7cbc2935887998927ad13b0c",
++      "bytes": 1701
++    },
++    {
++      "origin": "integration",
++      "source": "integration:nsh-client/src/features/settings/NetworkPage.tsx",
++      "path": "nsh-client/src/features/settings/NetworkPage.tsx",
++      "sha256": "f50dcbaac0cef712420c2aae7ec13d8e389a2a402eb432188ed8fccbb12ece97",
++      "bytes": 5807
++    },
++    {
++      "origin": "official-nsh-v0.8.0",
++      "source": "official-nsh-v0.8.0:skills/nsh/references/mixed.md",
++      "path": "skills/nsh/references/mixed.md",
++      "sha256": "94d5d8829e7ced9b9ae704b1124156209c5eab613ce0d3b465a082bf631cd4e7",
++      "bytes": 26351
++    },
++    {
++      "origin": "official-nsh-v0.8.0",
++      "source": "official-nsh-v0.8.0:website/docs/reactivity.md",
++      "path": "website/docs/reactivity.md",
++      "sha256": "4b06d3d71ff9366bea7ab5cf80229c3d79d5bbde74fe7557356f689f4f44a343",
++      "bytes": 21351
++    },
++    {
++      "origin": "official-nsh-v0.8.0",
++      "source": "official-nsh-v0.8.0:website/docs/forms-and-keyboard.md",
++      "path": "website/docs/forms-and-keyboard.md",
++      "sha256": "8ad752daf9b96e599889d46a196cfd8d1bcdd513b4f899c0f0b34c18f603c77c",
++      "bytes": 42300
++    },
++    {
++      "origin": "official-nsh-v0.8.0",
++      "source": "official-nsh-v0.8.0:website/docs/testing-and-trace.md",
++      "path": "website/docs/testing-and-trace.md",
++      "sha256": "205c1aef386fc6796ae3580e8e8eb8ba16a91f09b64c64ac214fea54e8f866aa",
++      "bytes": 79756
++    },
++    {
++      "origin": "official-nsh-v0.8.0",
++      "source": "official-nsh-v0.8.0:website/modules/nsh.md",
++      "path": "website/modules/nsh.md",
++      "sha256": "7a67f8b1e3fbc9fcbbe80bfb3968c04ecf618c5790c26d6030722ed3106b705f",
++      "bytes": 186435
++    },
++    {
++      "origin": "official-nsh-v0.8.0",
++      "source": "official-nsh-v0.8.0:website/elements/list.md",
++      "path": "website/elements/list.md",
++      "sha256": "3b614d67b10a9b5e2647be5fc8337595880edd7fb790a8281b64676e926f3142",
++      "bytes": 15694
++    },
++    {
++      "origin": "official-nsh-v0.8.0",
++      "source": "official-nsh-v0.8.0:website/elements/scroll.md",
++      "path": "website/elements/scroll.md",
++      "sha256": "3983b77b2263bce539b512ba5253ddbab41067b8f065029bf860595b2e984514",
++      "bytes": 11309
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/shared/ssh.ts",
++      "path": "apps/desktop/src/shared/ssh.ts",
++      "sha256": "9d28266c0747109af4efd76b584fbb2dd4aa2362c518182949de4412ed3ff4c9",
++      "bytes": 4708
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/preload/ssh.ts",
++      "path": "apps/desktop/src/preload/ssh.ts",
++      "sha256": "4c49210be816cacf83821089231ac26a5d288ec837ab1fa96c4cf1af1a7d4c4e",
++      "bytes": 1188
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/main/ssh.ts",
++      "path": "apps/desktop/src/main/ssh.ts",
++      "sha256": "2f243e380a00e600e4314d58ed143c6d275059f5c722b049ec0d8f00f1f7d183",
++      "bytes": 20049
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/main/ssh-profile.ts",
++      "path": "apps/desktop/src/main/ssh-profile.ts",
++      "sha256": "156f04630eb01ba96c6aea777df0bbb2a827177f02593752efa30442f81b26d7",
++      "bytes": 1204
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/main/account.ts",
++      "path": "apps/desktop/src/main/account.ts",
++      "sha256": "41a36bc702af2e129107f1be711fe15050a2addef38f7a564c70d5444ecee283",
++      "bytes": 17071
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/main/cloud.ts",
++      "path": "apps/desktop/src/main/cloud.ts",
++      "sha256": "ca5b00eedcb55d994de7182a14636348fc50f51844b53ca5e2c6b44f1e6dbffb",
++      "bytes": 6700
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/store/account.ts",
++      "path": "apps/desktop/src/renderer/store/account.ts",
++      "sha256": "220559d2feddb48b31eb972220e65ef3697df2f4c23130b5c8787b1ebfd511d4",
++      "bytes": 2118
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/store/cloud.ts",
++      "path": "apps/desktop/src/renderer/store/cloud.ts",
++      "sha256": "ac547641ecf56df1a0926e1166f63454b857d2175bc1b047297519377c904780",
++      "bytes": 19875
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/store/cloud-computer.ts",
++      "path": "apps/desktop/src/renderer/store/cloud-computer.ts",
++      "sha256": "2a70d89fc595ed76caeb86a764c53710dd8e17c444cca0500481505094a6b161",
++      "bytes": 10783
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/lib/cloud-computer.ts",
++      "path": "apps/desktop/src/renderer/lib/cloud-computer.ts",
++      "sha256": "a04b34fb40a5aab50cf2847b077e37823af2035e68be08c51c5806c18a39409e",
++      "bytes": 9771
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/lib/account-copy.ts",
++      "path": "apps/desktop/src/renderer/lib/account-copy.ts",
++      "sha256": "426fcff7b1c207e77e9042304848f579052f9a9145ca93eb428b38a31ef16f09",
++      "bytes": 3551
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/views/settings/ComputersView.tsx",
++      "path": "apps/desktop/src/renderer/views/settings/ComputersView.tsx",
++      "sha256": "1d600b50d33d43e756bae33110b07e4cdc07bae18fa1c8eaea0c47f07e2a4b37",
++      "bytes": 25394
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/views/settings/SSHRow.tsx",
++      "path": "apps/desktop/src/renderer/views/settings/SSHRow.tsx",
++      "sha256": "4e082f5ac1a74cf8c7e7ea178a5da6ecbefce6d68851e9573e59d59611debcba",
++      "bytes": 5065
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/views/settings/SSHConfigSuggestions.tsx",
++      "path": "apps/desktop/src/renderer/views/settings/SSHConfigSuggestions.tsx",
++      "sha256": "1cbf0e894dd299b794cbe009adb272f092a43b4722d6c86bfe1a1a54e43892bb",
++      "bytes": 2654
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/views/settings/CodyncCloudSection.tsx",
++      "path": "apps/desktop/src/renderer/views/settings/CodyncCloudSection.tsx",
++      "sha256": "555c019237e6e130b359ea2160d4ed8dc79a5b3fd07efbddbee08f0ced3c4d98",
++      "bytes": 7466
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/views/settings/CloudKeySheet.tsx",
++      "path": "apps/desktop/src/renderer/views/settings/CloudKeySheet.tsx",
++      "sha256": "c349575b0719229233cc660c3cd5df897b92b0960a847994684713324f6975e1",
++      "bytes": 8497
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/views/settings/NewCloudComputerSheet.tsx",
++      "path": "apps/desktop/src/renderer/views/settings/NewCloudComputerSheet.tsx",
++      "sha256": "b3559031649dbb3807ed3fde493ffd20b411b9b6c02986c0195abb82f45d7602",
++      "bytes": 7881
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/views/settings/AuthorizedDevicesSection.tsx",
++      "path": "apps/desktop/src/renderer/views/settings/AuthorizedDevicesSection.tsx",
++      "sha256": "5a3783c5a4f88d8b1082f19e93f10f9806df1b8fc6221fa754c92de1e5c0d940",
++      "bytes": 4144
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/views/settings/RelayFields.tsx",
++      "path": "apps/desktop/src/renderer/views/settings/RelayFields.tsx",
++      "sha256": "da5008061ee9645389b971b6caa7207e84023459f662c69d9f869440e80fb479",
++      "bytes": 1035
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/views/settings/ApprovalSheet.tsx",
++      "path": "apps/desktop/src/renderer/views/settings/ApprovalSheet.tsx",
++      "sha256": "b22b407e75c717a86e700c4f9b972ae7154c26460808d35323e07b4e2c2af933",
++      "bytes": 3501
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/views/PairingCode.tsx",
++      "path": "apps/desktop/src/renderer/views/PairingCode.tsx",
++      "sha256": "6cbd8138345dc78ce405ae81d5e352c28789429ea2a43e7785a17fd28c6d1a85",
++      "bytes": 4449
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/views/PairingRequestPrompt.tsx",
++      "path": "apps/desktop/src/renderer/views/PairingRequestPrompt.tsx",
++      "sha256": "f92acda8862d0bf5a0a8a434a03a989782796452f7d1288d6b05f8ac55d40de4",
++      "bytes": 1542
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:apps/desktop/src/renderer/views/DeleteAccountPrompt.tsx",
++      "path": "apps/desktop/src/renderer/views/DeleteAccountPrompt.tsx",
++      "sha256": "711caaa3bebf6f8718f0d0e2a3b241d0c92f620c2ae56466e8181fe632e5cea1",
++      "bytes": 1025
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:host/src/api/remote.rs",
++      "path": "host/src/api/remote.rs",
++      "sha256": "8a0202a1ce325db8dfe7c718066bba56a6ed16fe267f24cdd0a06299b4456abc",
++      "bytes": 10792
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:host/src/remote/short_code.rs",
++      "path": "host/src/remote/short_code.rs",
++      "sha256": "248a9909d2ba3b97a00ac7c0242aa13f9149d4f62e61f36228edb48a4a91b485",
++      "bytes": 949
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:cloud/src/routes/cloud-computers.ts",
++      "path": "cloud/src/routes/cloud-computers.ts",
++      "sha256": "0e704e7180e55ade01b5accd990af540e15fb0ec1b167c450b28ff09efba76cc",
++      "bytes": 10229
++    },
++    {
++      "origin": "official-codync",
++      "source": "official-codync:cloud/src/routes/cloud-credentials.ts",
++      "path": "cloud/src/routes/cloud-credentials.ts",
++      "sha256": "617319e5aaac000ab70a50a2390d86fc51d909d0c44894525a46c7a2adb1b2f0",
++      "bytes": 4354
++    },
++    {
++      "origin": "task-git-baseline",
++      "source": "task-git-baseline:nshm/src/remote/account.rs",
++      "path": "nshm/src/remote/account.rs",
++      "sha256": "ff624dd32018358ea13c8b8a9212a262f2eccd27c7698642e2a3aa8553f6b3ee",
++      "bytes": 17709
++    },
++    {
++      "origin": "task-git-baseline",
++      "source": "task-git-baseline:nshm/src/remote/runtime.rs",
++      "path": "nshm/src/remote/runtime.rs",
++      "sha256": "f3bb39c285b02b154780c9ad2718ed4bea74afe5e8cb0693b140bb50863c4537",
++      "bytes": 31606
++    },
++    {
++      "origin": "task-git-baseline",
++      "source": "task-git-baseline:nshm/src/remote/host.rs",
++      "path": "nshm/src/remote/host.rs",
++      "sha256": "4280785eb0f915c4e3cf1d627be312bd47222df122c7cec200b4dc44c414480e",
++      "bytes": 6916
++    },
++    {
++      "origin": "task-git-baseline",
++      "source": "task-git-baseline:nshm/src/remote/cloud.rs",
++      "path": "nshm/src/remote/cloud.rs",
++      "sha256": "eb54f03d5ba34e318b301a6b389487eb8f3954e1cb1b1623286a16cd1dd64f9d",
++      "bytes": 7508
++    },
++    {
++      "origin": "task-git-baseline",
++      "source": "task-git-baseline:nshm/src/remote/lifecycle.rs",
++      "path": "nshm/src/remote/lifecycle.rs",
++      "sha256": "585a67b08b1e4f2fc11dc365f33138e0be311ea92f26de18e6a8f5883095c2d7",
++      "bytes": 1195
++    }
++  ]
++}
+diff --git a/docs/nsh-tsx-remote/inputs/nsh-client/src/features/contracts.ts b/docs/nsh-tsx-remote/inputs/nsh-client/src/features/contracts.ts
+new file mode 100644
+index 0000000..e436df4
+--- /dev/null
++++ b/docs/nsh-tsx-remote/inputs/nsh-client/src/features/contracts.ts
+@@ -0,0 +1,34 @@
++export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
++export type JsonObject = { [key: string]: Json };
++
++export type MutationResult = {
++  id: string;
++  outcome: "succeeded" | "failed" | "notSent" | "unknown";
++  message: string;
++  value?: Json;
++};
++
++export interface FeatureClient {
++  online(): boolean;
++  botId(): string | null;
++  botConfig(): JsonObject;
++  read(method: string, body: JsonObject): Promise<Json>;
++  mutate(method: string, body: JsonObject, label: string): Promise<MutationResult>;
++  notify(message: string): void;
++}
++
++export function object(value: unknown): JsonObject {
++  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as JsonObject : {};
++}
++
++export function array(value: unknown): Json[] {
++  return Array.isArray(value) ? value as Json[] : [];
++}
++
++export function string(value: unknown, fallback = ""): string {
++  return typeof value === "string" ? value : fallback;
++}
++
++export function number(value: unknown, fallback = 0): number {
++  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
++}
+diff --git a/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Button.tsx b/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Button.tsx
+new file mode 100644
+index 0000000..c05f910
+--- /dev/null
++++ b/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Button.tsx
+@@ -0,0 +1,33 @@
++import type { JSX } from "nsh";
++import { Text } from "nsh";
++import { Button as BaseButton } from "nsh/base";
++
++export function Button(props: {
++  children?: JSX.Element;
++  label?: string;
++  variant?: "primary" | "secondary" | "ghost" | "danger";
++  selected?: boolean;
++  disabled?: boolean;
++  busy?: boolean;
++  onPress?: () => void;
++  testID?: string;
++  iconOnly?: boolean;
++}) {
++  return <BaseButton
++    testID={props.testID}
++    accessibilityLabel={props.label}
++    selected={props.selected}
++    disabled={props.disabled}
++    busy={props.busy}
++    onPress={props.onPress}
++    class={`min-h-8 flex-row items-center justify-center gap-2 rounded-md px-3 py-1.5 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 motion-reduce:transition-none transition-colors duration-100 ${
++      props.variant === "primary" ? "bg-primary hover:bg-primary/90 active:bg-primary/80" :
++      props.variant === "danger" ? "bg-destructive hover:bg-destructive/90 active:bg-destructive/80" :
++      props.variant === "ghost" ? "hover:bg-muted active:bg-accent selected:bg-accent" :
++      "bg-secondary hover:bg-accent active:bg-accent selected:bg-accent"
++    }`}
++  >
++    <If when={props.label && !props.iconOnly}><Text class={`text-sm ${props.variant === "primary" ? "text-primary-foreground" : props.variant === "danger" ? "text-destructive-foreground" : "text-foreground"}`}>{props.label}</Text></If>
++    {props.children}
++  </BaseButton>;
++}
+diff --git a/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Content.tsx b/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Content.tsx
+new file mode 100644
+index 0000000..767832c
+--- /dev/null
++++ b/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Content.tsx
+@@ -0,0 +1,28 @@
++import type { JSX } from "nsh";
++import { openUrl, Text, View } from "nsh";
++import { TextView } from "nsh/base";
++
++export function Empty(props: { title: string; description?: string; children?: JSX.Element }) {
++  return <View class="flex-1 items-center justify-center gap-3 p-8">
++    <Text class="text-base font-semibold text-foreground">{props.title}</Text>
++    <If when={props.description}><Text class="max-w-md text-center text-sm text-muted-foreground">{props.description}</Text></If>
++    {props.children}
++  </View>;
++}
++
++export function Card(props: { title?: string; children?: JSX.Element }) {
++  return <View class="gap-3 rounded-lg border border-border bg-card p-4">
++    <If when={props.title}><Text role="header" class="text-sm font-semibold text-card-foreground">{props.title}</Text></If>
++    {props.children}
++  </View>;
++}
++
++export function Badge(props: { text: string }) {
++  return <View class="self-start rounded-sm bg-secondary px-2 py-0.5"><Text class="text-xs text-secondary-foreground">{props.text}</Text></View>;
++}
++
++export function Markdown(props: { text: string }) {
++  return <TextView markdown={props.text} selectable class="text-sm text-foreground"
++    classes={{ paragraph: "text-sm", code: "rounded-md border border-border bg-muted p-3 text-xs", link: "text-primary" }}
++    onLinkPress={({ url }) => { if (/^https?:\/\//i.test(url)) void openUrl(url); }} />;
++}
+diff --git a/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Dialog.tsx b/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Dialog.tsx
+new file mode 100644
+index 0000000..aaa442b
+--- /dev/null
++++ b/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Dialog.tsx
+@@ -0,0 +1,19 @@
++import type { JSX } from "nsh";
++import { Text, View } from "nsh";
++import { Dialog as BaseDialog } from "nsh/base";
++
++export function Dialog(props: {
++  title: string;
++  open: boolean;
++  onOpenChange: (open: boolean) => void;
++  children?: JSX.Element;
++  footer?: JSX.Element;
++}) {
++  return <BaseDialog open={props.open} onOpenChange={({ open }) => props.onOpenChange(open)}
++    accessibilityLabel={props.title} animation="fade" backdropClass="bg-transparent"
++    class="m-auto w-[520px] max-w-full max-h-[90%] gap-4 rounded-lg border border-border bg-popover p-5 shadow-lg">
++    <Text role="header" class="text-base font-semibold text-popover-foreground">{props.title}</Text>
++    {props.children}
++    <View class="flex-row justify-end gap-2">{props.footer}</View>
++  </BaseDialog>;
++}
+diff --git a/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Field.tsx b/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Field.tsx
+new file mode 100644
+index 0000000..b2c538f
+--- /dev/null
++++ b/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Field.tsx
+@@ -0,0 +1,29 @@
++import { Text, View } from "nsh";
++import { Input as BaseInput } from "nsh/base";
++
++export function Field(props: {
++  label: string;
++  value: string;
++  onChange: (value: string) => void;
++  placeholder?: string;
++  description?: string;
++  error?: string;
++  disabled?: boolean;
++  readonly?: boolean;
++  multiline?: boolean;
++  masked?: boolean;
++  onSubmit?: () => void;
++  testID?: string;
++}) {
++  return <View class="gap-1.5">
++    <Text class="text-sm font-medium text-foreground">{props.label}</Text>
++    <BaseInput accessibilityLabel={props.label} testID={props.testID} value={props.value}
++      onChange={({ value }) => props.onChange(value)} placeholder={props.placeholder}
++      disabled={props.disabled} readonly={props.readonly} multiline={props.multiline} masked={props.masked}
++      autoCorrect={false} onSubmit={props.onSubmit} submitBehavior={props.multiline ? "newline" : "submit"}
++      class={`min-h-8 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${props.multiline ? "min-h-24" : ""}`}
++    />
++    <If when={props.description}><Text class="text-xs text-muted-foreground">{props.description}</Text></If>
++    <If when={props.error}><Text role="alert" class="text-xs text-destructive">{props.error}</Text></If>
++  </View>;
++}
+diff --git a/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Icon.tsx b/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Icon.tsx
+new file mode 100644
+index 0000000..20f7ca5
+--- /dev/null
++++ b/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Icon.tsx
+@@ -0,0 +1,41 @@
++import { Image } from "nsh";
++
++const paths = {
++  chat: '<path d="M21 15a4 4 0 0 1-4 4H7l-4 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/>',
++  threads: '<path d="M6 3v12a3 3 0 0 0 3 3h9M6 7h12"/><circle cx="6" cy="3" r="2"/><circle cx="20" cy="7" r="2"/><circle cx="20" cy="18" r="2"/>',
++  workflow: '<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><path d="M6 9v9h9M9 6h9v9"/>',
++  computer: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/>',
++  network: '<rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/>',
++  extension: '<path d="M8 3h3a3 3 0 1 1 6 0h3v6a3 3 0 1 0 0 6v6h-6a3 3 0 1 0-6 0H3v-6a3 3 0 1 0 0-6V3z"/>',
++  usage: '<path d="M4 20V10m8 10V4m8 16v-7"/>',
++  settings: '<path d="m9 3 1 3h4l1-3 3 2-1 3 2 3 3 1v3l-3 1-2 3 1 3-3 1-1-3h-4l-1 3-3-2 1-3-2-3-3-1v-3l3-1 2-3-1-3z"/><circle cx="12" cy="13" r="3"/>',
++  memory: '<path d="M12 4a4 4 0 0 0-7 3 4 4 0 0 0-2 7 4 4 0 0 0 5 6 4 4 0 0 0 4-2V4zm0 0a4 4 0 0 1 7 3 4 4 0 0 1 2 7 4 4 0 0 1-5 6 4 4 0 0 1-4-2"/>',
++  library: '<path d="M4 3v18m5-18v18m5-18 5 18"/>',
++  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
++  search: '<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>',
++  plus: '<path d="M12 5v14M5 12h14"/>',
++  send: '<path d="m22 2-7 20-4-9-9-4 20-7zM22 2 11 13"/>',
++  stop: '<rect x="6" y="6" width="12" height="12" rx="1"/>',
++  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
++  sidebar: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>',
++  attach: '<path d="m21 11-9 9a6 6 0 0 1-8-8L14 2a4 4 0 0 1 6 6L10 18a2 2 0 0 1-3-3l9-9"/>',
++  user: '<circle cx="12" cy="8" r="4"/><path d="M4 22v-3a8 8 0 0 1 16 0v3"/>',
++  refresh: '<path d="M21 7v5h-5M3 17v-5h5M5 6a8 8 0 0 1 14 0l2 6M3 12l2 6a8 8 0 0 0 14 0"/>',
++  close: '<path d="m6 6 12 12M6 18 18 6"/>',
++  down: '<path d="m6 9 6 6 6-6"/>',
++  edit: '<path d="m16 3 5 5-13 13H3v-5zM14 5l5 5"/>',
++  folder: '<path d="M3 7V4h7l2 3h9v13H3z"/>',
++  copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V3H3v13h5"/>',
++  reply: '<path d="m9 4-7 7 7 7v-5h4a7 7 0 0 1 8 7v-6a7 7 0 0 0-8-7H9z"/>',
++  check: '<path d="m5 12 4 4L19 6"/>',
++} as const;
++
++export type IconName = keyof typeof paths;
++
++export function Icon(props: { name: IconName; size?: "sm" | "md" }) {
++  return <Image
++    src={`data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths[props.name]}</svg>`)}`}
++    class={`${props.size === "md" ? "size-5" : "size-4"} tint-foreground`}
++    accessibilityElementsHidden
++  />;
++}
+diff --git a/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Select.tsx b/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Select.tsx
+new file mode 100644
+index 0000000..cabaec1
+--- /dev/null
++++ b/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Select.tsx
+@@ -0,0 +1,24 @@
++import { Text, View } from "nsh";
++import { Select as BaseSelect } from "nsh/base";
++import { Icon } from "./Icon";
++
++export function Select(props: {
++  label: string;
++  value: string | null;
++  items: { value: string; title: string; disabled?: boolean; group?: string }[];
++  disabled?: boolean;
++  onChange: (value: string | null) => void;
++}) {
++  return <View class="gap-1.5">
++    <Text class="text-sm font-medium text-foreground">{props.label}</Text>
++    <BaseSelect items={props.items} value={props.value} disabled={props.disabled}
++      accessibilityLabel={props.label} onChange={({ value }) => props.onChange(value)} offset={4}
++      popupClass="rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md"
++      itemClass="rounded-md px-3 py-2 text-sm text-popover-foreground focus:bg-accent hover:bg-accent disabled:opacity-40"
++      trigger={<View class="min-h-8 flex-row items-center justify-between gap-3 rounded-md border border-input px-3 py-1.5 hover:bg-muted active:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40">
++        <Text class="text-sm text-foreground">{props.items.find(item => item.value === props.value)?.title ?? props.value ?? "选择…"}</Text>
++        <Icon name="down" />
++      </View>}
++    />
++  </View>;
++}
+diff --git a/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Switch.tsx b/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Switch.tsx
+new file mode 100644
+index 0000000..d3321e4
+--- /dev/null
++++ b/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Switch.tsx
+@@ -0,0 +1,12 @@
++import { Text } from "nsh";
++import { Switch as BaseSwitch } from "nsh/base";
++
++export function Switch(props: { label: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
++  return <BaseSwitch checked={props.checked} disabled={props.disabled} accessibilityLabel={props.label}
++    onChange={({ checked }) => props.onChange(checked)}
++    class="min-h-8 flex-row items-center gap-3 rounded-md focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
++    trackClass="w-9 rounded-full bg-secondary p-0.5 checked:bg-primary transition-colors duration-100 motion-reduce:transition-none"
++    thumbClass="size-4 rounded-full bg-background shadow-sm checked:translate-x-4 transition-transform duration-150 motion-reduce:transition-none">
++    <Text class="text-sm text-foreground">{props.label}</Text>
++  </BaseSwitch>;
++}
+diff --git a/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Tabs.tsx b/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Tabs.tsx
+new file mode 100644
+index 0000000..9740cd5
+--- /dev/null
++++ b/docs/nsh-tsx-remote/inputs/nsh-client/src/ui/Tabs.tsx
+@@ -0,0 +1,12 @@
++import { Text } from "nsh";
++import { Tab, Tabs as BaseTabs } from "nsh/base";
++
++export function Tabs(props: { label: string; value: string; items: { id: string; title: string }[]; onChange: (id: string) => void }) {
++  return <BaseTabs accessibilityLabel={props.label} orientation="horizontal"
++    class="flex-row gap-1 border-b border-border px-3" indicatorClass="bottom-0 h-0.5 bg-primary">
++    <Each of={props.items}>{item => <Tab selected={props.value === item().id} onPress={() => props.onChange(item().id)}
++      class="group min-h-9 items-center justify-center rounded-t-md px-3 py-2 hover:bg-muted active:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
++      <Text class="text-sm text-muted-foreground group-selected:text-foreground">{item().title}</Text>
++    </Tab>}</Each>
++  </BaseTabs>;
++}
+diff --git a/docs/nsh-tsx-remote/inputs/nsh-client/tsconfig.json b/docs/nsh-tsx-remote/inputs/nsh-client/tsconfig.json
+new file mode 100644
+index 0000000..4ca6c7b
+--- /dev/null
++++ b/docs/nsh-tsx-remote/inputs/nsh-client/tsconfig.json
+@@ -0,0 +1,4 @@
++{
++  "extends": "./.nsh/tsconfig.json",
++  "include": ["App.tsx", "src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts", "tests/**/*.tsx"]
++}
+diff --git a/docs/nsh-tsx-remote/package.mjs b/docs/nsh-tsx-remote/package.mjs
+new file mode 100644
+index 0000000..d762d39
+--- /dev/null
++++ b/docs/nsh-tsx-remote/package.mjs
+@@ -0,0 +1,107 @@
++import { createHash } from "node:crypto";
++import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
++import { dirname, join, relative, resolve } from "node:path";
++import { spawnSync } from "node:child_process";
++
++const root = resolve(import.meta.dirname, "../..");
++const handoff = join(root, "docs/nsh-tsx-remote");
++const requiredRoot = name => {
++  const value = process.env[name];
++  if (!value) throw new Error(`Set ${name} to the corresponding source checkout`);
++  return resolve(value);
++};
++const integration = requiredRoot("NSH_REMOTE_INTEGRATION_ROOT");
++const official = requiredRoot("NSH_REMOTE_OFFICIAL_ROOT");
++const nsh = process.env.NSH_REMOTE_OFFICIAL_NSH_ROOT
++  ? resolve(process.env.NSH_REMOTE_OFFICIAL_NSH_ROOT)
++  : join(integration, ".nsh/official-nsh-0.8.0");
++const digest = bytes => createHash("sha256").update(bytes).digest("hex");
++const run = (args, cwd = root) => {
++  const result = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
++  if (result.status !== 0) throw new Error(`Packaging git operation failed: ${args[0]} (${result.status}) ${result.stderr}`);
++  return result.stdout.trim();
++};
++const shared = ["nsh-client/src/features/contracts.ts", "nsh-client/tsconfig.json",
++  ...["Button", "Content", "Dialog", "Field", "Select", "Switch", "Tabs", "Icon"].map(name => `nsh-client/src/ui/${name}.tsx`)];
++const references = [
++  ...shared.map(path => ({ origin: "integration", root: integration, path, snapshot: `inputs/${path}` })),
++  ...["docs/nsh-tsx-architecture.md", "docs/nsh-tsx-feature-contract.md", "nsh-client/src/app/store.ts",
++    "nsh-client/src/features/settings/ComputersPage.tsx", "nsh-client/src/features/settings/NetworkPage.tsx"].map(path => ({ origin: "integration", root: integration, path })),
++  ...["skills/nsh/references/mixed.md", "website/docs/reactivity.md", "website/docs/forms-and-keyboard.md", "website/docs/testing-and-trace.md",
++    "website/modules/nsh.md", "website/elements/list.md", "website/elements/scroll.md"].map(path => ({ origin: "official-nsh-v0.8.0", root: nsh, path })),
++  ...["apps/desktop/src/shared/ssh.ts", "apps/desktop/src/preload/ssh.ts", "apps/desktop/src/main/ssh.ts", "apps/desktop/src/main/ssh-profile.ts",
++    "apps/desktop/src/main/account.ts", "apps/desktop/src/main/cloud.ts", "apps/desktop/src/renderer/store/account.ts", "apps/desktop/src/renderer/store/cloud.ts",
++    "apps/desktop/src/renderer/store/cloud-computer.ts", "apps/desktop/src/renderer/lib/cloud-computer.ts", "apps/desktop/src/renderer/lib/account-copy.ts",
++    "apps/desktop/src/renderer/views/settings/ComputersView.tsx", "apps/desktop/src/renderer/views/settings/SSHRow.tsx", "apps/desktop/src/renderer/views/settings/SSHConfigSuggestions.tsx",
++    "apps/desktop/src/renderer/views/settings/CodyncCloudSection.tsx", "apps/desktop/src/renderer/views/settings/CloudKeySheet.tsx", "apps/desktop/src/renderer/views/settings/NewCloudComputerSheet.tsx",
++    "apps/desktop/src/renderer/views/settings/AuthorizedDevicesSection.tsx", "apps/desktop/src/renderer/views/settings/RelayFields.tsx", "apps/desktop/src/renderer/views/settings/ApprovalSheet.tsx",
++    "apps/desktop/src/renderer/views/PairingCode.tsx", "apps/desktop/src/renderer/views/PairingRequestPrompt.tsx", "apps/desktop/src/renderer/views/DeleteAccountPrompt.tsx",
++    "host/src/api/remote.rs", "host/src/remote/short_code.rs", "cloud/src/routes/cloud-computers.ts", "cloud/src/routes/cloud-credentials.ts"].map(path => ({ origin: "official-codync", root: official, path })),
++  ...["nshm/src/remote/account.rs", "nshm/src/remote/runtime.rs", "nshm/src/remote/host.rs", "nshm/src/remote/cloud.rs", "nshm/src/remote/lifecycle.rs"].map(path => ({ origin: "task-git-baseline", root, path })),
++];
++const inputs = references.map(reference => {
++  const source = join(reference.root, reference.path);
++  const bytes = readFileSync(source);
++  if (reference.snapshot) {
++    const destination = join(handoff, reference.snapshot);
++    mkdirSync(dirname(destination), { recursive: true });
++    writeFileSync(destination, bytes);
++  }
++  return { origin: reference.origin, source: `${reference.origin}:${reference.path}`, path: reference.path, sha256: digest(bytes), bytes: bytes.length,
++    ...(reference.snapshot ? { snapshot: reference.snapshot } : {}) };
++});
++const manifest = {
++  capturedAt: new Date().toISOString(),
++  taskId: "e7595e06-f6fe-46a4-94c6-d183b26f0e22",
++  taskHead: run(["rev-parse", "HEAD"]),
++  taskBranch: run(["branch", "--show-current"]),
++  integrationHead: run(["rev-parse", "HEAD"], integration),
++  officialCodyncHead: run(["rev-parse", "HEAD"], official),
++  officialNshCommit: "9a8afffa70042b74600217e0862ae7e364635e61",
++  note: "Working-file hashes are authoritative; integration TSX is not in Git HEAD. Snapshots are minimal public source only.",
++  files: inputs,
++};
++writeFileSync(join(handoff, "input-manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
++
++const walk = directory => readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
++  const path = join(directory, entry.name);
++  return entry.isDirectory() ? walk(path) : [relative(root, path)];
++});
++const files = [
++  ...walk(join(root, "nsh-client/src/features/remote")),
++  ...walk(join(root, "nsh-client/tests/remote")),
++  ...walk(join(handoff, "inputs")),
++  "docs/nsh-tsx-remote/.gitignore", "docs/nsh-tsx-remote/HANDOFF.md", "docs/nsh-tsx-remote/package.mjs", "docs/nsh-tsx-remote/input-manifest.json",
++].sort();
++const chunks = files.map(path => {
++  if (run(["ls-files", "--", path])) throw new Error(`Refusing to package a tracked modification as an additive file: ${path}`);
++  const result = spawnSync("git", ["diff", "--no-index", "--", "/dev/null", path], { cwd: root, maxBuffer: 16 * 1024 * 1024 });
++  if (result.status !== 1 || !result.stdout.length) throw new Error(`Could not generate additive diff for ${path}`);
++  return result.stdout;
++});
++const patch = Buffer.concat(chunks);
++const patchHash = digest(patch);
++const patchPath = join(handoff, "remote.patch");
++writeFileSync(patchPath, patch);
++const rebuiltRelative = `docs/nsh-tsx-remote/.reconstruction/${patchHash.slice(0, 16)}`;
++const rebuilt = join(root, rebuiltRelative);
++if (!existsSync(rebuilt)) run(["apply", `--directory=${rebuiltRelative}`, patchPath]);
++const outputs = files.map(path => {
++  const original = readFileSync(join(root, path));
++  const reconstructed = readFileSync(join(rebuilt, path));
++  const expected = digest(original);
++  const actual = digest(reconstructed);
++  if (expected !== actual) throw new Error(`Offline reconstruction mismatch: ${path}`);
++  return { path, bytes: original.length, sha256: expected, reconstructedSha256: actual, equal: true };
++});
++const receipt = {
++  createdAt: new Date().toISOString(), patch: "remote.patch", patchSha256: patchHash, patchBytes: patch.length,
++  baseHead: manifest.taskHead, additiveOnly: true, files: outputs,
++  reconstructedUnder: rebuilt,
++  evidence: "git apply without --index in a task-owned artifact directory; every output SHA-256 equals the source file. No build/check/test/UI/Host execution.",
++  applied: true, byteIdentical: true, fileCount: outputs.length,
++  sharedInputsInstalledAtLivePaths: false, compileRun: false, testsRun: false, screenshotsReviewed: false,
++};
++writeFileSync(join(handoff, "reconstruction.json"), `${JSON.stringify(receipt, null, 2)}\n`);
++writeFileSync(join(handoff, "SHA256SUMS"), ["remote.patch", "input-manifest.json", "reconstruction.json"].map(name => `${digest(readFileSync(join(handoff, name)))}  ${name}`).join("\n") + "\n");
++console.log(JSON.stringify({ patchSha256: patchHash, patchBytes: patch.length, files: outputs.length, inputFiles: inputs.length, reconstruction: "byte-identical", branch: manifest.taskBranch }, null, 2));
+diff --git a/nsh-client/src/features/remote/AccountPanel.tsx b/nsh-client/src/features/remote/AccountPanel.tsx
+new file mode 100644
+index 0000000..085645b
+--- /dev/null
++++ b/nsh-client/src/features/remote/AccountPanel.tsx
+@@ -0,0 +1,63 @@
++import { List, Scroll, signal, Text, View } from "nsh";
++import { Button } from "../../ui/Button";
++import { Card, Empty } from "../../ui/Content";
++import { Dialog } from "../../ui/Dialog";
++import type { Intent } from "./controller";
++import type { PanelProps } from "./RemotePage";
++
++export function AccountPanel(props: PanelProps) {
++  const confirmation = signal<{ intent: Intent; title: string; message: string } | null>(null);
++  const account = () => props.state().view!.account;
++  const ask = (kind: "signOut" | "deleteAccount") => {
++    const user = account().user;
++    if (!user) return;
++    const title = kind === "signOut" ? "退出此账户" : "删除账户";
++    const intent = props.state().intent(kind, { userId: user.userId }, title);
++    if (intent) confirmation.set({ intent, title, message: kind === "signOut"
++      ? "此安装的账户设备身份将撤销。再次登录后，电脑仍需批准访问。"
++      : "永久删除当前账户、电脑列表及所有通过账户授权的设备访问。电脑仍保留 Bot 和对话。这项操作无法撤销。" });
++  };
++  return <View class="flex-1 min-w-0">
++    <Scroll class="max-h-80" contentClass="gap-5 p-5">
++      <Card title="Codync 账户">
++        <Text class="text-sm text-muted-foreground">登录后可以看到同一账户的电脑；每台电脑仍单独批准设备访问。</Text>
++        <If when={!props.state().view!.capabilities.account || !account().configured}>
++          <Text role="alert" class="text-sm text-destructive">账户服务未配置。需要在安装配置中提供此 NSH 应用自己的登录身份与回调 scheme。</Text>
++        </If>
++        <If when={!account().ready}><Text class="text-sm text-muted-foreground">正在恢复账户会话…</Text></If>
++        <If when={account().error || props.state().view!.errors.account}><Text role="alert" class="text-sm text-destructive">{account().error || props.state().view!.errors.account}</Text></If>
++        <If when={account().phase === "signedIn"}>
++          <Text class="text-base font-semibold text-foreground">{account().user?.email || account().user?.userId}</Text>
++          <View class="flex-row flex-wrap gap-2"><Button label="退出账户…" disabled={props.state().blocked()} onPress={() => ask("signOut")} /><Button label="删除账户…" variant="danger" disabled={props.state().blocked()} onPress={() => ask("deleteAccount")} /></View>
++        </If>
++        <If when={account().configured && account().ready && ["signedOut", "verificationRequired"].includes(account().phase)}>
++          <If when={account().phase === "verificationRequired"}><Text role="alert" class="text-sm text-destructive">登录需要进一步验证，请重新选择登录方式完成验证。</Text></If>
++          <View class="flex-row flex-wrap gap-2">
++            <Each of={[{ id: "apple", title: "Apple" }, { id: "google", title: "Google" }, { id: "github", title: "GitHub" }] as const}>{provider => <Button label={`使用 ${provider().title} 登录`} disabled={props.state().blocked()} onPress={() => void props.state().submit(props.state().intent("beginSignIn", { provider: provider().id }, "开始登录"))} />}</Each>
++          </View>
++        </If>
++        <If when={account().phase === "waitingForBrowser"}>
++          <Text class="text-sm text-foreground">请在浏览器完成登录。取消后，旧回调不会完成本次登录。</Text>
++          <Button label="取消登录" disabled={props.state().blocked() || !account().attempt} onPress={() => void props.state().submit(props.state().intent("cancelSignIn", { attempt: account().attempt! }, "取消登录"))} />
++        </If>
++      </Card>
++    </Scroll>
++    <Text role="header" class="px-5 py-3 text-sm font-semibold text-foreground">账户中的其他电脑</Text>
++    <If when={props.state().view!.errors.computers}><Text role="alert" class="px-5 text-sm text-destructive">{props.state().view!.errors.computers}</Text></If>
++    <List each={props.state().view!.computers.filter(item => !props.state().view!.managed.some(managed => managed.id === item.computerId))} keyExtractor={item => item.computerId} estimatedItemSize={100} class="flex-1" contentClass="gap-3 px-5 pb-5"
++      empty={<Empty title={account().phase === "signedIn" ? "账户中没有其他电脑" : "登录后查看电脑"} />}>
++      {computer => <Card title={computer().name}>
++        <Text class="text-sm text-muted-foreground">{computer().cloud ? `${computer().cloud!.providerName} · ${computer().cloud!.region} · ${computer().cloud!.state === "stopped" || computer().cloud!.state === "stopping" ? "休眠中，发消息时唤醒" : computer().cloud!.state}` : computer().online ? "在线" : computer().olderCopy ? "较早的身份，已无法连接" : "离线"}</Text>
++        <If when={!computer().online && !computer().cloud}>
++          <Button label={`从账户移除 ${computer().name}…`} disabled={props.state().blocked()} onPress={() => {
++            const intent = props.state().intent("removeAccountComputer", { computerId: computer().computerId, revision: computer().revision, userId: account().user!.userId }, "从账户移除电脑");
++            if (intent) confirmation.set({ intent, title: `移除 ${computer().name}？`, message: "此电脑会离开账户，其账户设备将失去访问权。需要在该电脑上重新加入账户才能恢复；休眠电脑也可能显示离线。" });
++          }} />
++        </If>
++      </Card>}
++    </List>
++    <Dialog title={confirmation()?.title ?? "确认操作"} open={confirmation() !== null} onOpenChange={open => { if (!open) confirmation.set(null); }} footer={<><Button label="取消" onPress={() => confirmation.set(null)} /><Button label="确认操作" variant="danger" disabled={props.state().blocked()} onPress={() => { const intent = confirmation()?.intent ?? null; confirmation.set(null); void props.state().submit(intent); }} /></>}>
++      <Text class="text-sm text-foreground">{confirmation()?.message}</Text>
++    </Dialog>
++  </View>;
++}
+diff --git a/nsh-client/src/features/remote/CloudPanel.tsx b/nsh-client/src/features/remote/CloudPanel.tsx
+new file mode 100644
+index 0000000..215efc3
+--- /dev/null
++++ b/nsh-client/src/features/remote/CloudPanel.tsx
+@@ -0,0 +1,99 @@
++import { cleanup, List, openUrl, Scroll, signal, Text, View } from "nsh";
++import { Button } from "../../ui/Button";
++import { Card, Empty } from "../../ui/Content";
++import { Dialog } from "../../ui/Dialog";
++import { Field } from "../../ui/Field";
++import { Select } from "../../ui/Select";
++import type { CloudMachine } from "./contract";
++import type { Intent } from "./controller";
++import { canCreate, canDeleteSnapshots, machineStatus, safeWebUrl } from "./model";
++import type { PanelProps } from "./RemotePage";
++
++export function CloudPanel(props: PanelProps) {
++  const providerId = signal<string | null>(null);
++  const keyFor = signal<string | null>(null);
++  const key = signal("");
++  const name = signal("");
++  const rename = signal<CloudMachine | null>(null);
++  const renameText = signal("");
++  const creating = signal(false);
++  const confirmation = signal<{ intent: Intent; message: string } | null>(null);
++  const webError = signal("");
++  const view = () => props.state().view!;
++  const provider = () => view().cloud.providers.find(item => item.provider === providerId());
++  const keyProvider = () => view().cloud.providers.find(item => item.provider === keyFor());
++  const closeKey = () => { key.set(""); keyFor.set(null); };
++  cleanup(() => key.set(""));
++  const openWeb = (url: string) => {
++    webError.set("");
++    if (!safeWebUrl(url)) { webError.set("此提供商链接不是有效 HTTPS 地址。"); return; }
++    void openUrl(url).then(result => { if (!result.opened) webError.set("系统未能打开提供商页面。"); }).catch(() => webError.set("无法打开提供商页面。"));
++  };
++  const saveKey = async () => {
++    const provider = keyFor(); const secret = key().trim();
++    key.set("");
++    if (!provider || !secret) return;
++    const result = await props.state().submit(props.state().intent("cloudSaveKey", { provider, key: secret }, "保存提供商密钥"));
++    if (result?.outcome === "succeeded") closeKey();
++  };
++  return <View class="flex-1 min-w-0">
++    <View class="gap-3 p-5">
++      <Text class="text-sm text-muted-foreground">云电脑运行在你自己的提供商账户上，唤醒期间由提供商计费。空闲后休眠，发消息时自动唤醒。</Text>
++      <If when={view().account.phase !== "signedIn"}><Text class="text-sm text-foreground">请先登录账户，再管理云电脑。</Text></If>
++      <If when={!view().capabilities.cloud}><Text role="alert" class="text-sm text-destructive">此原生会话尚未提供云电脑管理能力。</Text></If>
++      <If when={view().cloud.error || webError()}><Text role="alert" class="text-sm text-destructive">{view().cloud.error || webError()}</Text></If>
++      <If when={view().account.phase === "signedIn" && view().capabilities.cloud && view().cloud.loaded}>
++        <Text class="text-sm text-foreground">{view().cloud.available ? `${view().cloud.machines.length} / ${view().cloud.limit} 台云电脑` : "此账户当前不能创建云电脑，仍可管理已有电脑和密钥。"}</Text>
++        <View class="flex-row gap-2"><If when={view().cloud.available}><Button label="新建云电脑…" disabled={props.state().blocked()} onPress={() => { creating.set(true); name.set(""); providerId.set(view().cloud.providers[0]?.provider ?? null); }} /></If><Button label="管理提供商密钥…" disabled={props.state().blocked() || !view().cloud.providers.length} onPress={() => { key.set(""); keyFor.set(view().cloud.providers[0]?.provider ?? null); }} /></View>
++      </If>
++    </View>
++    <List each={view().cloud.machines} keyExtractor={item => item.cloudComputerId} estimatedItemSize={175} class="flex-1" contentClass="gap-4 px-5 pb-5" empty={<Empty title={view().cloud.loaded ? "尚无云电脑" : "云电脑状态尚未读取"} description="刷新状态以获取账户允许的提供商与额度。" />}>
++      {machine => <Card title={machine().name}>
++        <Text class="text-sm text-muted-foreground">{machine().providerName} · {machine().region}</Text>
++        <Text class="text-sm text-foreground">{machineStatus(machine(), view().cloud.providers.find(item => item.provider === machine().provider))}</Text>
++        <If when={machine().backupAt}><Text class="text-sm text-muted-foreground">备份时间：{new Date(machine().backupAt!).toLocaleString()}</Text></If>
++        <View class="flex-row flex-wrap gap-2">
++          <Button label={`重命名 ${machine().name}…`} disabled={props.state().blocked()} onPress={() => { rename.set(machine()); renameText.set(machine().name); }} />
++          <Button label={`${machine().providerName} API key…`} disabled={props.state().blocked()} onPress={() => { key.set(""); keyFor.set(machine().provider); }} />
++          <If when={machine().snapshots !== false}><Button label={`删除 ${machine().name} 的快照…`} disabled={props.state().blocked() || !canDeleteSnapshots(machine())} onPress={() => { const intent = props.state().intent("cloudDeleteSnapshots", { cloudComputerId: machine().cloudComputerId, revision: machine().revision }, "删除云电脑快照"); if (intent) confirmation.set({ intent, message: "永久删除此前保存的状态及备份。电脑和当前文件保留；电脑休眠时服务可能拒绝此操作。" }); }} /></If>
++          <Button label={`删除云电脑 ${machine().name}…`} variant="danger" disabled={props.state().blocked()} onPress={() => { const intent = props.state().intent("cloudDelete", { cloudComputerId: machine().cloudComputerId, revision: machine().revision }, "删除云电脑"); if (intent) confirmation.set({ intent, message: `将永久删除 ${machine().name} 上的 Bot、对话、文件和登录状态，以及快照与备份。无法撤销。` }); }} />
++        </View>
++      </Card>}
++    </List>
++    <Dialog title="新建云电脑" open={creating() && keyFor() === null} onOpenChange={creating.set} footer={<><Button label="取消" onPress={() => creating.set(false)} /><Button label="创建云电脑" variant="primary" disabled={props.state().blocked() || !canCreate(view(), provider()) || !name().trim()} onPress={() => {
++      const chosen = provider(); if (!chosen) return;
++      void props.state().submit(props.state().intent("cloudCreate", { provider: chosen.provider, name: name().trim().slice(0, 64) }, "创建云电脑")).then(result => { if (result?.outcome === "succeeded") creating.set(false); });
++    }} /></>}>
++      <Select label="云提供商" value={providerId()} items={view().cloud.providers.map(item => ({ value: item.provider, title: `${item.name} · ${item.region}` }))} onChange={providerId.set} disabled={props.state().blocked()} />
++      <If when={provider()}>
++        <Text class="text-sm text-foreground">{provider()?.plan || "费用由提供商收取。"}</Text>
++        <Text class="text-sm text-muted-foreground">{provider()?.credential?.problem || provider()?.credential?.hint || "请先添加该提供商的 API key。"}</Text>
++        <Button label="设置此提供商的 API key…" disabled={props.state().blocked()} onPress={() => { key.set(""); keyFor.set(providerId()); }} />
++      </If>
++      <Field label="云电脑名称" value={name()} onChange={value => name.set(value.slice(0, 64))} disabled={props.state().blocked()} />
++      <If when={view().cloud.machines.length >= view().cloud.limit}><Text role="alert" class="text-sm text-destructive">已达到 {view().cloud.limit} 台额度，请先删除一台再创建。</Text></If>
++    </Dialog>
++    <Dialog title="提供商 API key" open={keyFor() !== null && confirmation() === null} onOpenChange={open => { if (!open) closeKey(); }} footer={<><Button label="关闭" onPress={closeKey} /><Button label="保存 API key" variant="primary" disabled={props.state().blocked() || !key().trim() || !keyProvider()} onPress={() => void saveKey()} /></>}>
++      <Scroll class="max-h-96" contentClass="gap-3">
++        <Select label="管理密钥的提供商" value={keyFor()} items={view().cloud.providers.map(item => ({ value: item.provider, title: item.name }))} onChange={value => { key.set(""); keyFor.set(value); }} disabled={props.state().blocked()} />
++        <If when={keyProvider()}>
++          <Text class="text-sm text-foreground">{keyProvider()?.credential?.hint || "尚未保存密钥"}</Text>
++          <If when={keyProvider()?.credential?.problem}><Text role="alert" class="text-sm text-destructive">{keyProvider()?.credential?.problem}</Text></If>
++          <Text class="text-sm text-muted-foreground">提供商会验证密钥，云服务加密保存它，以便唤醒和休眠电脑。这里不会显示已保存的密钥。</Text>
++          <Text class="text-sm text-muted-foreground">{keyProvider()?.setup.steps?.join("\n")}</Text>
++          <If when={keyProvider()?.setup.commands}><Text selectable class="text-sm text-foreground">{keyProvider()?.setup.commands}</Text></If>
++          <If when={keyProvider()?.setup.page}><Button label="打开提供商密钥设置" onPress={() => openWeb(keyProvider()!.setup.page)} /></If>
++          <If when={keyProvider()?.offer}><Text class="text-sm text-muted-foreground">{keyProvider()?.offer?.detail}</Text><Button label={keyProvider()?.offer?.label || "查看提供商方案"} onPress={() => openWeb(keyProvider()!.offer!.url)} /></If>
++          <Field label="新的 API key" value={key()} onChange={key.set} masked placeholder={keyProvider()?.keyPrompt} disabled={props.state().blocked()} />
++          <If when={keyProvider()?.credential}>
++            <Button label="删除此提供商的密钥…" disabled={props.state().blocked() || view().cloud.machines.some(item => item.provider === keyFor())} onPress={() => { const intent = props.state().intent("cloudRemoveKey", { provider: keyFor()! }, "删除提供商密钥"); if (intent) confirmation.set({ intent, message: "从 Codync 云端删除保存的密钥。不会在提供商账户撤销此 key；该提供商上仍有云电脑时不可删除。" }); }} />
++            <If when={view().cloud.machines.some(item => item.provider === keyFor())}><Text class="text-sm text-muted-foreground">此提供商仍有云电脑，云服务需要该密钥管理它们，暂时不能删除。</Text></If>
++          </If>
++          <If when={webError()}><Text role="alert" class="text-sm text-destructive">{webError()}</Text></If>
++        </If>
++      </Scroll>
++    </Dialog>
++    <Dialog title="重命名云电脑" open={rename() !== null} onOpenChange={open => { if (!open) rename.set(null); }} footer={<><Button label="取消" onPress={() => rename.set(null)} /><Button label="保存名称" variant="primary" disabled={props.state().blocked() || !renameText().trim()} onPress={() => { const machine = rename(); if (!machine) return; void props.state().submit(props.state().intent("cloudRename", { cloudComputerId: machine.cloudComputerId, revision: machine.revision, name: renameText().trim().slice(0, 64) }, "重命名云电脑")).then(result => { if (result?.outcome === "succeeded") rename.set(null); }); }} /></>}><Field label="新的云电脑名称" value={renameText()} onChange={value => renameText.set(value.slice(0, 64))} /></Dialog>
++    <Dialog title={confirmation()?.intent.label ?? "确认云电脑操作"} open={confirmation() !== null} onOpenChange={open => { if (!open) confirmation.set(null); }} footer={<><Button label="取消" onPress={() => confirmation.set(null)} /><Button label="确认云电脑操作" variant="danger" disabled={props.state().blocked()} onPress={() => { const intent = confirmation()?.intent ?? null; confirmation.set(null); void props.state().submit(intent); }} /></>}><Text class="text-sm text-foreground">{confirmation()?.message}</Text></Dialog>
++  </View>;
++}
+diff --git a/nsh-client/src/features/remote/ManagedPanel.tsx b/nsh-client/src/features/remote/ManagedPanel.tsx
+new file mode 100644
+index 0000000..aba490a
+--- /dev/null
++++ b/nsh-client/src/features/remote/ManagedPanel.tsx
+@@ -0,0 +1,125 @@
++import { cleanup, List, Scroll, signal, Text, View } from "nsh";
++import { Button } from "../../ui/Button";
++import { Card, Empty } from "../../ui/Content";
++import { Dialog } from "../../ui/Dialog";
++import { Field } from "../../ui/Field";
++import { Select } from "../../ui/Select";
++import { Switch } from "../../ui/Switch";
++import type { MutationMap } from "./contract";
++import type { Intent } from "./controller";
++import type { PanelProps } from "./RemotePage";
++
++export function ManagedPanel(props: PanelProps & { now: () => number }) {
++  const selected = signal<string | null>(null);
++  const confirmation = signal<{ intent: Intent; title: string; message: string } | null>(null);
++  const membership = signal<"join" | "leave" | "reach" | null>(null);
++  const relay = signal("");
++  const relayToken = signal("");
++  const computer = () => props.state().view!.managed.find(item => item.id === selected()) ?? props.state().view!.managed[0];
++  const target = () => ({ computerId: computer().id, revision: computer().revision });
++  const blocked = () => props.state().blocked() || !computer()?.online || !computer()?.manageable;
++  const ask = <Action extends keyof MutationMap>(action: Action, body: MutationMap[Action], title: string, message: string) => {
++    const intent = props.state().intent(action, body, title);
++    if (intent) confirmation.set({ intent, title, message });
++  };
++  const preview = async (mode: "join" | "leave" | "reach") => {
++    membership.set(mode);
++    await props.state().readDetail(mode === "leave" ? "leavePreview" : "joinPreview", target());
++  };
++  const closeMembership = () => { membership.set(null); props.state().closeDetail(); };
++  const join = () => {
++    const inspected = props.state().preview;
++    const user = props.state().view!.account.user;
++    if (!inspected || inspected.expiresAt <= props.now()) return;
++    if (membership() !== "leave" && !user) return;
++    const intent = membership() === "leave"
++      ? props.state().intent("leaveAccount", { ...target(), previewToken: inspected.token }, "移出账户")
++      : props.state().intent("joinAccount", { ...target(), previewToken: inspected.token, userId: user!.userId }, "加入账户");
++    closeMembership();
++    void props.state().submit(intent);
++  };
++  const hideOffer = () => {
++    const offer = props.state().offer;
++    props.state().hideOffer();
++    if (offer) void props.state().submit(props.state().intent("clearPairingOffer", { computerId: offer.computerId }, "清除本机配对显示"));
++  };
++  cleanup(() => { relayToken.set(""); props.state().hideOffer(); });
++  return <Scroll class="flex-1 min-w-0" contentClass="gap-5 p-5">
++    <If when={props.state().view!.errors.managed}><Text role="alert" class="text-sm text-destructive">{props.state().view!.errors.managed}</Text></If>
++    <If when={props.state().view!.managed.length > 0} else={<Empty title="没有可管理的电脑" description="连接本机 Host 或添加 SSH 电脑后，可在这里管理远程访问。" />}>
++      <Select label="管理的电脑" value={computer()?.id ?? null} items={props.state().view!.managed.map(item => ({ value: item.id, title: `${item.name} · ${item.transport === "ssh" ? "SSH" : "本机"}` }))} onChange={value => { selected.set(value); relay.set(""); relayToken.set(""); membership.set(null); confirmation.set(null); props.state().closeDetail(); hideOffer(); }} />
++      <Card title={computer()?.name}>
++        <Text class="text-sm text-foreground">{computer()?.online ? computer()?.manageable ? "已连接，可管理" : "Host 版本或权限不支持管理" : "电脑未连接"}</Text>
++        <If when={computer()?.cloud}>
++          <Switch label="从任何地方访问" checked={computer().cloud!.enabled} disabled={blocked()} onChange={enabled => {
++            if (enabled && computer().cloud!.joinsAccountOnEnable && props.state().view!.account.user) void preview("reach");
++            else void props.state().submit(props.state().intent("setCloud", { ...target(), enabled, accountChoice: "none" }, "更新远程访问"));
++          }} />
++          <Text class="text-sm text-muted-foreground">{computer().cloud!.lastError || (computer().cloud!.connected ? "加密中继已连接" : computer().cloud!.enabled ? "正在等待中继连接" : "中继已关闭，手机只能通过同一网络访问")}</Text>
++          <If when={computer().cloud!.enabled}>
++            <Text class="text-sm text-muted-foreground">当前中继：{computer().cloud!.url || "默认 Codync 中继"}</Text>
++            <Field label="新的中继地址" value={relay()} onChange={relay.set} placeholder="https://，留空恢复默认" disabled={blocked()} />
++            <Button label="保存中继地址" disabled={blocked()} onPress={() => { const url = relay().trim(); relay.set(""); void props.state().submit(props.state().intent("setRelay", { ...target(), url: url || null }, "更新中继地址")); }} />
++            <If when={computer().cloud!.relay === "private"}>
++              <Field label="私有中继注册令牌" value={relayToken()} onChange={relayToken.set} masked disabled={blocked()} placeholder={computer().cloud!.tokenSet ? "已有令牌，输入新值替换" : "输入中继提供的令牌"} />
++              <Button label="替换中继令牌" disabled={blocked() || !relayToken().trim()} onPress={() => { const token = relayToken().trim(); relayToken.set(""); void props.state().submit(props.state().intent("setRelay", { ...target(), url: computer().cloud!.url, token }, "替换中继令牌")); }} />
++            </If>
++          </If>
++          <If when={computer().cloud!.relay !== "private"}>
++            <Text class="text-sm text-foreground">{computer().cloud!.owner ? `所属账户：${computer().cloud!.owner!.email || computer().cloud!.owner!.userId}` : "未加入账户"}</Text>
++            <If when={computer().cloud!.owner} else={<If when={props.state().view!.account.user && computer().cloud!.canJoinAccount}><Button label="加入当前账户…" disabled={blocked()} onPress={() => void preview("join")} /></If>}>
++              <Button label="从账户移除此电脑…" disabled={blocked()} onPress={() => void preview("leave")} />
++              <Switch label="跳过六位代码检查" checked={computer().cloud!.approval === "auto"} disabled={blocked()} onChange={enabled => {
++                if (enabled) ask("setApproval", { ...target(), approval: "auto" }, "允许账户设备免代码进入", "此账户的设备将无需本机确认即可完全控制此电脑的文件、终端和 Bot。若账户或云服务被入侵，将失去代码检查的保护。");
++                else void props.state().submit(props.state().intent("setApproval", { ...target(), approval: "code" }, "恢复代码检查"));
++              }} />
++              <If when={computer().cloud!.assistants !== null}><Switch label="允许 Cloud assistants" checked={computer().cloud!.assistants === true} disabled={blocked()} onChange={enabled => ask("setAssistants", { ...target(), enabled }, enabled ? "允许 Cloud assistants" : "关闭 Cloud assistants", enabled ? "你账户中的 ChatGPT 或 Claude 可以向此电脑的 Bot 发消息；Codync 云服务可以读取这些调用。" : "Cloud assistants 将不能再向此电脑的 Bot 发消息。")}/></If>
++            </If>
++          </If>
++        </If>
++        <Button label="生成手机配对码" disabled={blocked()} onPress={() => { props.state().hideOffer(); void props.state().submit(props.state().intent("pairingOffer", { ...target(), shortCode: true }, "生成配对码")); }} />
++        <If when={props.state().offer?.computerId === computer()?.id && (props.state().offer?.expiresAt ?? 0) > props.now()}>
++          <Text class="text-base font-semibold text-foreground" selectable>{props.state().offer?.shortCode || "使用下方一次性配对链接"}</Text>
++          <Text class="text-sm text-foreground" selectable>{props.state().offer?.pairingUrl}</Text>
++          <Text class="text-sm text-muted-foreground">仅可使用一次，失效时间：{new Date(props.state().offer?.expiresAt ?? 0).toLocaleTimeString()}。请在手机 Codync 中使用配对码或配对链接。</Text>
++          <Button label="隐藏配对码" onPress={hideOffer} />
++        </If>
++      </Card>
++      <Card title="账户访问请求">
++        <List each={computer()?.accessRequests ?? []} keyExtractor={item => item.id} estimatedItemSize={160} class="h-60" contentClass="gap-4" empty={<Text class="text-sm text-muted-foreground">没有等待审批的账户设备。</Text>}>
++          {request => <View class="gap-2 border-b border-border pb-3">
++            <Text class="text-sm font-semibold text-foreground">{request().deviceName} · {request().platform}</Text><Text class="text-sm text-muted-foreground">{request().email}</Text>
++            <Text selectable class="text-base font-semibold text-foreground">{request().code || "等待设备显示代码…"}</Text>
++            <Text class="text-sm text-muted-foreground">只批准在另一设备上显示完全相同代码的请求。</Text>
++            <View class="flex-row gap-2"><Button label={`拒绝 ${request().deviceName}`} disabled={blocked() || request().expiresAt <= props.now()} onPress={() => void props.state().submit(props.state().intent("decideAccess", { ...target(), requestId: request().id, requestRevision: request().revision, approve: false }, "拒绝访问"))} /><Button label={`批准 ${request().deviceName}`} disabled={blocked() || !request().code || request().expiresAt <= props.now()} onPress={() => ask("decideAccess", { ...target(), requestId: request().id, requestRevision: request().revision, approve: true }, "批准访问", `确认 ${request().deviceName} 上的代码也是 ${request().code}。此设备将获得此电脑的访问权。`)} /></View>
++          </View>}
++        </List>
++      </Card>
++      <Card title="手机配对请求">
++        <List each={computer()?.pairingRequests ?? []} keyExtractor={item => item.id} estimatedItemSize={190} class="h-60" contentClass="gap-4" empty={<Text class="text-sm text-muted-foreground">没有等待确认的手机。</Text>}>
++          {request => <View class="gap-2 border-b border-border pb-3">
++            <Text class="text-sm font-semibold text-foreground">{request().deviceName} · {request().email || request().platform}</Text><Text selectable class="text-base font-semibold text-foreground">{request().code}</Text>
++            <Text class="text-sm text-muted-foreground">{request().removes.length ? `加入该手机的账户将移除：${request().removes.join("、")}` : "请比较手机上的代码，再选择授权范围。"}</Text>
++            <View class="flex-row flex-wrap gap-2">
++              <Button label={`拒绝配对 ${request().deviceName}`} disabled={blocked() || request().expiresAt <= props.now()} onPress={() => void props.state().submit(props.state().intent("decidePairing", { ...target(), requestId: request().id, requestRevision: request().revision, decision: "decline" }, "拒绝配对"))} />
++              <If when={!request().canJoin}><Button label="允许此手机" disabled={blocked() || !request().code || request().expiresAt <= props.now()} onPress={() => ask("decidePairing", { ...target(), requestId: request().id, requestRevision: request().revision, decision: "approve" }, "配对此手机", `确认手机代码为 ${request().code}，批准此手机访问。`)} /></If>
++              <If when={request().canJoin && request().phoneOnly}><Button label="仅配对此手机" disabled={blocked() || !request().code || request().expiresAt <= props.now()} onPress={() => ask("decidePairing", { ...target(), requestId: request().id, requestRevision: request().revision, decision: "phoneOnly" }, "配对此手机", `确认手机代码为 ${request().code}，仅批准此手机访问。`)} /></If>
++              <If when={request().canJoin}><Button label="配对并加入手机账户…" disabled={blocked() || !request().code || request().expiresAt <= props.now()} onPress={() => ask("decidePairing", { ...target(), requestId: request().id, requestRevision: request().revision, decision: "joinAccount" }, "配对并加入账户", `确认手机代码为 ${request().code}。加入 ${request().email || "该手机的账户"}，移除设备：${request().removes.join("、") || "无"}。`)} /></If>
++            </View>
++          </View>}
++        </List>
++      </Card>
++      <Card title="已授权设备">
++        <List each={computer()?.devices ?? []} keyExtractor={item => item.key} estimatedItemSize={100} class="h-60" contentClass="gap-3" empty={<Text class="text-sm text-muted-foreground">尚无已授权设备。</Text>}>
++          {device => <View class="gap-2 border-b border-border pb-3"><Text class="text-sm font-semibold text-foreground">{device().name}</Text><Text class="text-sm text-muted-foreground">{device().source === "account" ? "通过账户批准" : "通过配对链接授权"} · {device().connected ? "已连接" : device().lastSeenAt ? new Date(device().lastSeenAt!).toLocaleString() : "未连接"}</Text><Button label={`撤销 ${device().name}…`} disabled={blocked()} onPress={() => ask("revokeDevice", { ...target(), key: device().key }, "撤销设备访问", `${device().name} 将立即断开，需要重新配对或申请访问。`)} /></View>}
++        </List>
++      </Card>
++    </If>
++    <Dialog title={membership() === "leave" ? "移出账户" : "加入当前账户"} open={membership() !== null} onOpenChange={open => { if (!open) closeMembership(); }} footer={<><Button label="取消" onPress={closeMembership} /><If when={membership() === "reach"}><Button label="使用自己的中继" disabled={blocked()} onPress={() => { const intent = props.state().intent("setCloud", { ...target(), enabled: true, accountChoice: "ownRelay" }, "开启远程访问"); closeMembership(); void props.state().submit(intent); }} /></If><Button label={membership() === "leave" ? "确认移出账户" : "确认加入账户"} variant="danger" disabled={blocked() || props.state().detailLoading || !props.state().preview || (props.state().preview?.expiresAt ?? 0) <= props.now()} onPress={join} /></>}>
++      <Text class="text-sm text-foreground">{membership() === "leave" ? "离开账户将撤销此电脑已授权设备的访问，二维码配对的设备也包括在内。" : "加入账户也会开启远程访问，并撤销不再符合此账户的设备授权。"}</Text>
++      <Text class="text-sm text-foreground">{props.state().detailLoading ? "正在读取受影响设备…" : props.state().preview?.namesKnown ? `受影响设备：${props.state().preview?.names.join("、") || "无"}` : "此 Host 无法列出名称；仍会移除受影响设备。"}</Text>
++      <If when={props.state().detailError}><Text role="alert" class="text-sm text-destructive">{props.state().detailError}</Text></If>
++    </Dialog>
++    <Dialog title={confirmation()?.title ?? "确认授权"} open={confirmation() !== null} onOpenChange={open => { if (!open) confirmation.set(null); }} footer={<><Button label="取消" onPress={() => confirmation.set(null)} /><Button label="确认授权操作" variant="danger" disabled={blocked()} onPress={() => { const intent = confirmation()?.intent ?? null; confirmation.set(null); void props.state().submit(intent); }} /></>}><Text class="text-sm text-foreground">{confirmation()?.message}</Text></Dialog>
++  </Scroll>;
++}
+diff --git a/nsh-client/src/features/remote/RemotePage.tsx b/nsh-client/src/features/remote/RemotePage.tsx
+new file mode 100644
+index 0000000..c9395ae
+--- /dev/null
++++ b/nsh-client/src/features/remote/RemotePage.tsx
+@@ -0,0 +1,71 @@
++import { cleanup, effect, openUrl, signal, Text, untracked, View } from "nsh";
++import { Button } from "../../ui/Button";
++import { Empty } from "../../ui/Content";
++import { Tabs } from "../../ui/Tabs";
++import type { RemoteClient } from "./contract";
++import { RemoteController } from "./controller";
++import { AccountPanel } from "./AccountPanel";
++import { ManagedPanel } from "./ManagedPanel";
++import { SSHPanel } from "./SSHPanel";
++import { CloudPanel } from "./CloudPanel";
++import { safeWebUrl } from "./model";
++
++export type PanelProps = { state: () => RemoteController };
++
++export function RemotePage(props: { client: RemoteClient }) {
++  return <View class="flex-1 min-w-0">
++    <If when={props.client.scope() === null}><Empty title="正在初始化远程会话…" description="本机远程会话建立后即可登录；无需选择 Bot。" /></If>
++    <Each of={props.client.scope() === null ? [] : [props.client.scope()!]}>{scope => <RemoteWorkspace client={props.client} scope={scope()} />}</Each>
++  </View>;
++}
++
++function RemoteWorkspace(props: { client: RemoteClient; scope: string }) {
++  const revision = signal(0);
++  const model = new RemoteController(props.client, () => revision.update(value => value + 1));
++  const state = () => { revision(); return model; };
++  const tab = signal("account");
++  const now = signal(Date.now());
++  const timer = setInterval(() => { now.set(Date.now()); model.expire(Date.now()); }, 1000);
++  cleanup(() => { clearInterval(timer); model.dispose(); });
++  effect(() => {
++    props.client.scope();
++    props.client.revision();
++    untracked(() => { model.observe(); if (model.scope === props.scope) void model.refresh(); });
++  });
++  effect(() => {
++    revision();
++    untracked(() => {
++      const browser = model.takeBrowser();
++      if (!browser) return;
++      if (!safeWebUrl(browser.url)) { model.notice = "登录地址无效，未打开浏览器。请取消登录后重试。"; revision.update(value => value + 1); return; }
++      void openUrl(browser.url).then(result => {
++        if (model.scope === props.client.scope() && !result.opened) { model.notice = "系统未能打开登录页面，请取消登录后重试。"; revision.update(value => value + 1); }
++      }).catch(() => {
++        if (model.scope === props.client.scope()) { model.notice = "无法打开登录页面，请取消登录后重试。"; revision.update(value => value + 1); }
++      });
++    });
++  });
++  return <View class="flex-1 min-w-0">
++    <View desktop={{ windowDrag: true }} class="h-14 flex-row items-center gap-3 border-b border-border px-5">
++      <Text role="header" class="flex-1 text-base font-semibold text-foreground">远程连接与账户</Text>
++      <Button label="刷新远程状态" testID="remote-refresh" disabled={state().loading} onPress={() => void model.refresh()} />
++    </View>
++    <Tabs label="远程连接页面" value={tab()} onChange={tab.set} items={[{ id: "account", title: "账户" }, { id: "managed", title: "电脑访问" }, { id: "ssh", title: "SSH" }, { id: "cloud", title: "Codync Cloud" }]} />
++    <If when={state().error}><Text role="alert" class="px-5 py-3 text-sm text-destructive">{state().error}</Text></If>
++    <If when={state().notice}><Text class="px-5 py-2 text-sm text-foreground">{state().notice}</Text></If>
++    <If when={state().lock()?.unknown}>
++      <View class="gap-2 border-b border-border px-5 py-3">
++        <Text role="alert" class="text-sm text-destructive">上次操作结果未知，没有自动重发。</Text>
++        <If when={state().lock()?.receiptId} else={<Text class="text-sm text-muted-foreground">未获得可靠回执编号；请由会话服务核对原操作，防重锁继续保留。</Text>}>
++          <Button label="核对原操作回执" disabled={state().detailLoading} onPress={() => void model.reconcile()} />
++        </If>
++      </View>
++    </If>
++    <If when={state().view} else={<Empty title={state().loading ? "正在读取远程状态…" : "远程状态不可用"} description="刷新会重新读取状态，不会重发操作。" />}>
++      <If when={tab() === "account"}><AccountPanel state={state} /></If>
++      <If when={tab() === "managed"}><ManagedPanel state={state} now={now} /></If>
++      <If when={tab() === "ssh"}><SSHPanel state={state} /></If>
++      <If when={tab() === "cloud"}><CloudPanel state={state} /></If>
++    </If>
++  </View>;
++}
+diff --git a/nsh-client/src/features/remote/SSHPanel.tsx b/nsh-client/src/features/remote/SSHPanel.tsx
+new file mode 100644
+index 0000000..87bb6c6
+--- /dev/null
++++ b/nsh-client/src/features/remote/SSHPanel.tsx
+@@ -0,0 +1,91 @@
++import { List, signal, Text, View } from "nsh";
++import { Button } from "../../ui/Button";
++import { Card, Empty } from "../../ui/Content";
++import { Dialog } from "../../ui/Dialog";
++import { Field } from "../../ui/Field";
++import type { SSHProfile } from "./contract";
++import type { Intent } from "./controller";
++import { profileInput, sshDraft, type SSHDraft } from "./model";
++import type { PanelProps } from "./RemotePage";
++
++export function SSHPanel(props: PanelProps) {
++  const editing = signal<{ profile: SSHProfile | null; draft: SSHDraft } | null>(null);
++  const problem = signal("");
++  const confirmation = signal<{ intent: Intent; message: string } | null>(null);
++  const view = () => props.state().view!;
++  const edit = (profile: SSHProfile | null, host = "") => {
++    const draft = sshDraft(profile, view().ssh.defaultRemotePort);
++    if (host) draft.host = host;
++    editing.set({ profile, draft }); problem.set("");
++  };
++  const change = (field: keyof SSHDraft, value: string) => editing.update(current => current ? { ...current, draft: { ...current.draft, [field]: value } } : null);
++  const save = async () => {
++    const current = editing(); if (!current) return;
++    const checked = profileInput(current.draft); problem.set(checked.error);
++    if (!checked.profile) return;
++    const existing = current.profile ? { profileId: current.profile.id, revision: current.profile.revision } : null;
++    const result = await props.state().submit(props.state().intent("sshSave", { profile: checked.profile, existing }, "保存 SSH 电脑"));
++    if (result?.outcome === "succeeded") editing.set(null);
++    else if (result) problem.set(result.outcome === "unknown" ? "保存结果未知，请先核对回执。" : "未能保存，请核对配置路径与当前权限。");
++  };
++  return <View class="flex-1 min-w-0">
++    <View class="gap-3 p-5">
++      <Text class="text-sm text-muted-foreground">通过 SSH 隧道访问另一台电脑的 codync-host。使用本机 SSH 配置与 ssh-agent，关闭 agent forwarding；不接受密码或私钥内容。</Text>
++      <If when={!view().capabilities.ssh}><Text role="alert" class="text-sm text-destructive">此原生会话尚未提供 SSH 管理能力。</Text></If>
++      <If when={view().errors.ssh}><Text role="alert" class="text-sm text-destructive">{view().errors.ssh}</Text></If>
++      <View class="flex-row flex-wrap gap-2"><Button label="添加 SSH 电脑…" disabled={props.state().blocked() || !view().capabilities.ssh} onPress={() => edit(null)} /><Button label="查看 SSH 配置中的电脑" disabled={props.state().blocked() || !view().capabilities.ssh || props.state().detailLoading} onPress={() => void props.state().readDetail("sshConfig", {})} /></View>
++      <If when={props.state().config?.access === "ask" || props.state().config?.access === "denied"}>
++        <Text class="text-sm text-foreground">允许读取本机 ~/.ssh/config 中的主机别名？不会上传或连接这些主机。</Text>
++        <View class="flex-row gap-2"><Button label="允许读取 SSH 配置" disabled={props.state().blocked()} onPress={() => void props.state().submit(props.state().intent("sshConfigAccess", { access: "allowed" }, "允许读取 SSH 配置")).then(result => { if (result?.outcome === "succeeded") void props.state().readDetail("sshConfig", {}); })} /><Button label="暂不读取" disabled={props.state().blocked()} onPress={() => void props.state().submit(props.state().intent("sshConfigAccess", { access: "denied" }, "拒绝读取 SSH 配置")).then(result => { if (result?.outcome === "succeeded") void props.state().readDetail("sshConfig", {}); })} /></View>
++      </If>
++      <If when={props.state().detailError}><Text role="alert" class="text-sm text-destructive">{props.state().detailError}</Text></If>
++      <If when={props.state().config?.access === "allowed"}>
++        <List each={props.state().config?.hosts.filter(host => !view().ssh.profiles.some(profile => profile.host === host.alias)) ?? []} keyExtractor={item => item.alias} estimatedItemSize={70} class="h-36" contentClass="gap-2" empty={<Text class="text-sm text-muted-foreground">没有尚未添加的 SSH 别名。</Text>}>
++          {host => <View class="flex-row items-center gap-3"><Text class="flex-1 text-sm text-foreground">{host().alias} · {host().user ? `${host().user}@` : ""}{host().hostname || "SSH config"}</Text><Button label={`添加 ${host().alias}`} disabled={props.state().blocked()} onPress={() => edit(null, host().alias)} /></View>}
++        </List>
++      </If>
++    </View>
++    <List each={view().ssh.profiles} keyExtractor={item => item.id} estimatedItemSize={235} class="flex-1" contentClass="gap-4 px-5 pb-5" empty={<Empty title="尚未添加 SSH 电脑" description="先让 Terminal 中的 ssh 无需密码提示即可连接，再添加电脑。" />}>
++      {profile => <Card title={profile().name || profile().host}>
++        <Text class="text-sm text-muted-foreground">{profile().user ? `${profile().user}@` : ""}{profile().host}{profile().port ? `:${profile().port}` : ""} · Codync {profile().remotePort}</Text>
++        <Text role={view().ssh.status[profile().id]?.kind === "failed" ? "alert" : undefined} class="text-sm text-foreground">{view().ssh.status[profile().id]?.message || view().ssh.status[profile().id]?.step || ({ idle: "未连接", connecting: "正在连接", confirmHostKey: "等待确认主机密钥", connected: "隧道已连接", retrying: "正在等待重连", failed: "连接失败", notInstalled: "远端未安装 codync-host", installing: "正在安装 codync-host" }[view().ssh.status[profile().id]?.kind ?? "idle"])}</Text>
++        <If when={view().ssh.status[profile().id]?.detail}><Text selectable class="text-sm text-muted-foreground">{view().ssh.status[profile().id]?.detail}</Text></If>
++        <View class="flex-row flex-wrap gap-2">
++          <If when={["connecting", "connected", "retrying", "installing", "confirmHostKey"].includes(view().ssh.status[profile().id]?.kind ?? "idle")} else={<Button label={`连接 ${profile().name || profile().host}`} disabled={props.state().blocked()} onPress={() => void props.state().submit(props.state().intent("sshConnect", { profileId: profile().id, revision: profile().revision }, "连接 SSH"))} />}>
++            <Button label={`断开 ${profile().name || profile().host}`} disabled={props.state().blocked()} onPress={() => void props.state().submit(props.state().intent("sshDisconnect", { profileId: profile().id, revision: profile().revision }, "断开 SSH"))} />
++          </If>
++          <Button label={`编辑 ${profile().name || profile().host}…`} disabled={props.state().blocked()} onPress={() => edit(profile())} />
++          <Button label={`移除 ${profile().name || profile().host}…`} disabled={props.state().blocked()} onPress={() => { const intent = props.state().intent("sshRemove", { profileId: profile().id, revision: profile().revision }, "移除 SSH 电脑"); if (intent) confirmation.set({ intent, message: "移除此本机 SSH 配置并断开隧道；不会删除远端文件、Bot 或 Host。" }); }} />
++        </View>
++        <If when={view().ssh.status[profile().id]?.kind === "confirmHostKey"}>
++          <Text class="text-sm text-foreground">首次连接，请与电脑所有者核对以下主机密钥指纹：</Text>
++          <Text selectable class="text-sm text-foreground">{view().ssh.status[profile().id]?.fingerprints?.join("\n")}</Text>
++          <Text selectable class="text-sm text-muted-foreground">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</Text>
++          <Button label={`信任 ${profile().host} 并连接…`} disabled={props.state().blocked() || !view().ssh.status[profile().id]?.challenge || !view().ssh.status[profile().id]?.fingerprints?.length} onPress={() => {
++            const status = view().ssh.status[profile().id];
++            const intent = props.state().intent("sshTrustHostKey", { profileId: profile().id, revision: profile().revision, challenge: status.challenge!, fingerprints: status.fingerprints! }, "信任主机密钥");
++            if (intent) confirmation.set({ intent, message: `仅当所有者看到的指纹与此处完全相同才继续：\n${status.fingerprints!.join("\n")}` });
++          }} />
++        </If>
++        <If when={view().ssh.status[profile().id]?.kind === "notInstalled"}>
++          <If when={view().ssh.status[profile().id]?.installFailure}><Text selectable class="text-sm text-destructive">{view().ssh.status[profile().id]?.installFailure}</Text></If>
++          <If when={view().capabilities.sshInstall && !["cmd", "powershell"].includes(view().ssh.status[profile().id]?.shell ?? "posix")} else={<Text class="text-sm text-muted-foreground">请在此电脑安装相应 Codync 应用并打开一次；此平台或开发发行版不能通过 SSH 自动安装 Host。</Text>}>
++            <Button label={`在 ${profile().host} 安装 Host…`} disabled={props.state().blocked()} onPress={() => { const intent = props.state().intent("sshInstall", { profileId: profile().id, revision: profile().revision }, "安装远端 Host"); if (intent) confirmation.set({ intent, message: "将在远端运行官方安装器和 codync-host install，然后连接。安装会写入远端文件并设置 Host 服务。" }); }} />
++          </If>
++        </If>
++        <If when={view().ssh.needsLinger.includes(profile().id)}><Text class="text-sm text-muted-foreground">需要在远端手动运行以下命令，才能在退出登录后保持 Host 运行：</Text><Text selectable class="text-sm text-foreground">{'sudo loginctl enable-linger "$USER"'}</Text></If>
++      </Card>}
++    </List>
++    <Dialog title={editing()?.profile ? "编辑 SSH 电脑" : "添加 SSH 电脑"} open={editing() !== null} onOpenChange={open => { if (!open) editing.set(null); }} footer={<><Button label="取消" onPress={() => editing.set(null)} /><Button label="保存并连接 SSH" variant="primary" disabled={props.state().blocked()} onPress={() => void save()} /></>}>
++      <Field label="电脑名称" value={editing()?.draft.name ?? ""} onChange={value => change("name", value)} />
++      <Field label="SSH 主机" value={editing()?.draft.host ?? ""} onChange={value => change("host", value)} placeholder="SSH 别名或主机名" testID="remote-ssh-host" />
++      <Field label="SSH 用户" value={editing()?.draft.user ?? ""} onChange={value => change("user", value)} placeholder="使用 SSH config" />
++      <Field label="SSH 端口" value={editing()?.draft.port ?? ""} onChange={value => change("port", value)} placeholder="使用 SSH config" />
++      <Field label="密钥文件绝对路径" value={editing()?.draft.identityFile ?? ""} onChange={value => change("identityFile", value)} placeholder="留空使用 ssh-agent / SSH config" description="只传路径，由本机校验文件；不读取或上传私钥内容。" />
++      <Field label="Codync 端口" value={editing()?.draft.remotePort ?? ""} onChange={value => change("remotePort", value)} />
++      <Text class="text-sm text-muted-foreground">保存后会连接。编辑已有电脑时，先断开旧隧道再使用新配置连接。</Text>
++      <If when={problem()}><Text role="alert" class="text-sm text-destructive">{problem()}</Text></If>
++    </Dialog>
++    <Dialog title={confirmation()?.intent.label ?? "确认 SSH 操作"} open={confirmation() !== null} onOpenChange={open => { if (!open) confirmation.set(null); }} footer={<><Button label="取消" onPress={() => confirmation.set(null)} /><Button label="确认 SSH 操作" variant="danger" disabled={props.state().blocked()} onPress={() => { const intent = confirmation()?.intent ?? null; confirmation.set(null); void props.state().submit(intent); }} /></>}><Text class="text-sm text-foreground">{confirmation()?.message}</Text></Dialog>
++  </View>;
++}
+diff --git a/nsh-client/src/features/remote/contract.ts b/nsh-client/src/features/remote/contract.ts
+new file mode 100644
+index 0000000..d8053c7
+--- /dev/null
++++ b/nsh-client/src/features/remote/contract.ts
+@@ -0,0 +1,199 @@
++import type { Json, MutationResult } from "../contracts";
++
++export type Account = {
++  configured: boolean;
++  ready: boolean;
++  phase: "unconfigured" | "signedOut" | "waitingForBrowser" | "verificationRequired" | "signedIn";
++  user: { userId: string; email: string | null } | null;
++  attempt: string | null;
++  callbackScheme: string | null;
++  error: string | null;
++};
++
++export type Device = {
++  key: string;
++  name: string;
++  platform: string;
++  source: "account" | "qr";
++  connected: boolean;
++  lastSeenAt: number | null;
++};
++
++export type AccessRequest = {
++  id: string;
++  revision: string;
++  deviceName: string;
++  platform: string;
++  email: string | null;
++  code: string | null;
++  expiresAt: number;
++};
++
++export type PairingRequest = AccessRequest & { canJoin: boolean; phoneOnly: boolean; removes: string[] };
++
++export type ManagedComputer = {
++  id: string;
++  revision: string;
++  name: string;
++  online: boolean;
++  manageable: boolean;
++  transport: "local" | "ssh";
++  cloud: null | {
++    enabled: boolean;
++    url: string | null;
++    tokenSet: boolean;
++    connected: boolean;
++    lastError: string | null;
++    relay: "codync" | "private";
++    approval: "auto" | "code";
++    assistants: boolean | null;
++    owner: { userId: string; email: string | null } | null;
++    canJoinAccount: boolean;
++    joinsAccountOnEnable: boolean;
++  };
++  devices: Device[];
++  accessRequests: AccessRequest[];
++  pairingRequests: PairingRequest[];
++};
++
++export type SSHProfile = {
++  id: string;
++  revision: string;
++  host: string;
++  port: number | null;
++  user: string | null;
++  identityFile: string | null;
++  remotePort: number;
++  computerId: string | null;
++  name: string;
++};
++
++export type SSHStatus = {
++  kind: "idle" | "connecting" | "confirmHostKey" | "connected" | "retrying" | "failed" | "notInstalled" | "installing";
++  step?: string;
++  message?: string;
++  detail?: string;
++  challenge?: string;
++  name?: string;
++  fingerprints?: string[];
++  shell?: "posix" | "cmd" | "powershell";
++  installFailure?: string;
++};
++
++export type Provider = {
++  provider: string;
++  name: string;
++  region: string;
++  plan?: string;
++  keyPrompt: string;
++  setup: { page: string; steps?: string[]; commands: string };
++  offer?: { label: string; detail: string; url: string };
++  credential: { hint: string; problem: string | null; blocking?: boolean } | null;
++};
++
++export type CloudMachine = {
++  cloudComputerId: string;
++  revision: string;
++  provider: string;
++  providerName: string;
++  region: string;
++  name: string;
++  computerId: string | null;
++  state: "starting" | "running" | "stopping" | "stopped" | "failed";
++  snapshots?: boolean;
++  backupAt: number | null;
++};
++
++export type AccountComputer = {
++  computerId: string;
++  revision: string;
++  name: string;
++  online: boolean;
++  olderCopy: boolean;
++  cloud: { providerName: string; region: string; state: CloudMachine["state"] } | null;
++};
++
++export type Overview = {
++  revision: number;
++  account: Account;
++  capabilities: { account: boolean; ssh: boolean; sshInstall: boolean; cloud: boolean };
++  managed: ManagedComputer[];
++  ssh: { profiles: SSHProfile[]; status: Record<string, SSHStatus>; needsLinger: string[]; defaultRemotePort: number };
++  computers: AccountComputer[];
++  cloud: { loaded: boolean; available: boolean; limit: number; providers: Provider[]; machines: CloudMachine[]; error: string | null };
++  errors: { account: string | null; managed: string | null; ssh: string | null; computers: string | null };
++};
++
++export type Preview = {
++  token: string;
++  computerId: string;
++  computerRevision: string;
++  userId: string | null;
++  names: string[];
++  namesKnown: boolean;
++  expiresAt: number;
++};
++
++export type SSHConfig = {
++  access: "ask" | "allowed" | "denied";
++  hosts: { alias: string; hostname: string | null; user: string | null }[];
++};
++
++export type PairingOffer = { computerId: string; pairingUrl: string; shortCode: string | null; expiresAt: number };
++export type RemoteResult = MutationResult & { scope: string; nextScope?: string };
++type Scoped = { expectedScope: string };
++type Target = { computerId: string; revision: string };
++type ProfileTarget = { profileId: string; revision: string };
++type MachineTarget = { cloudComputerId: string; revision: string };
++
++export type ReadMap = {
++  overview: { input: Scoped; output: Overview };
++  sshConfig: { input: Scoped; output: SSHConfig };
++  joinPreview: { input: Scoped & Target; output: Preview };
++  leavePreview: { input: Scoped & Target; output: Preview };
++  receipt: { input: Scoped & { receiptId: string }; output: RemoteResult };
++};
++
++export type MutationMap = {
++  beginSignIn: { provider: "apple" | "google" | "github" };
++  finishSignIn: { attempt: string; callback: string };
++  cancelSignIn: { attempt: string };
++  signOut: { userId: string };
++  deleteAccount: { userId: string };
++  setCloud: Target & { enabled: boolean; accountChoice?: "none" | "ownRelay" };
++  setRelay: Target & { url: string | null; token?: string };
++  setApproval: Target & { approval: "auto" | "code" };
++  setAssistants: Target & { enabled: boolean };
++  joinAccount: Target & { previewToken: string; userId: string };
++  leaveAccount: Target & { previewToken: string };
++  removeAccountComputer: { computerId: string; revision: string; userId: string };
++  pairingOffer: Target & { shortCode: true };
++  clearPairingOffer: { computerId: string };
++  decidePairing: Target & { requestId: string; requestRevision: string; decision: "decline" | "approve" | "phoneOnly" | "joinAccount" };
++  decideAccess: Target & { requestId: string; requestRevision: string; approve: boolean };
++  revokeDevice: Target & { key: string };
++  sshSave: { profile: Omit<SSHProfile, "id" | "revision" | "computerId">; existing: ProfileTarget | null };
++  sshRemove: ProfileTarget;
++  sshConnect: ProfileTarget;
++  sshDisconnect: ProfileTarget;
++  sshTrustHostKey: ProfileTarget & { challenge: string; fingerprints: string[] };
++  sshInstall: ProfileTarget;
++  sshConfigAccess: { access: "allowed" | "denied" };
++  cloudSaveKey: { provider: string; key: string };
++  cloudRemoveKey: { provider: string };
++  cloudCreate: { provider: string; name: string };
++  cloudRename: MachineTarget & { name: string };
++  cloudDeleteSnapshots: MachineTarget;
++  cloudDelete: MachineTarget;
++};
++
++export interface RemoteClient {
++  scope(): string | null;
++  revision(): number;
++  readRemote<Method extends keyof ReadMap>(method: Method, body: ReadMap[Method]["input"]): Promise<{ scope: string; value: ReadMap[Method]["output"] }>;
++  mutateRemote<Action extends keyof MutationMap>(action: Action, body: MutationMap[Action] & Scoped, label: string): Promise<RemoteResult>;
++}
++
++export function valueObject(value: Json | undefined): Record<string, Json> {
++  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
++}
+diff --git a/nsh-client/src/features/remote/controller.ts b/nsh-client/src/features/remote/controller.ts
+new file mode 100644
+index 0000000..bfc0a2d
+--- /dev/null
++++ b/nsh-client/src/features/remote/controller.ts
+@@ -0,0 +1,215 @@
++import type { MutationMap, Overview, PairingOffer, Preview, ReadMap, RemoteClient, RemoteResult, SSHConfig } from "./contract";
++import { valueObject } from "./contract";
++import { validCallback } from "./model";
++import { permitted } from "./policy";
++
++export type Intent<Action extends keyof MutationMap = keyof MutationMap> = {
++  scope: string;
++  action: Action;
++  body: MutationMap[Action];
++  label: string;
++};
++type Lock = { action: keyof MutationMap; label: string; receiptId: string | null; unknown: boolean };
++type Ledger = { locks: Map<string, Lock>; listeners: Set<() => void> };
++const ledgers = new WeakMap<RemoteClient, Ledger>();
++
++export class RemoteController {
++  scope: string | null = null;
++  view: Overview | null = null;
++  config: SSHConfig | null = null;
++  preview: Preview | null = null;
++  offer: PairingOffer | null = null;
++  browser: { attempt: string; url: string } | null = null;
++  loading = false;
++  detailLoading = false;
++  error = "";
++  detailError = "";
++  notice = "";
++  private alive = true;
++  private request = 0;
++  private detailRequest = 0;
++  private revision = -1;
++  private refreshQueued = false;
++  private displayGeneration = 0;
++  private ledger: Ledger;
++  private listener: () => void;
++
++  constructor(readonly client: RemoteClient, private changed: () => void = () => {}) {
++    let ledger = ledgers.get(client);
++    if (!ledger) { ledger = { locks: new Map(), listeners: new Set() }; ledgers.set(client, ledger); }
++    this.ledger = ledger;
++    this.listener = () => { if (this.alive) this.changed(); };
++    this.ledger.listeners.add(this.listener);
++    this.observe();
++  }
++
++  observe(): boolean {
++    const next = this.client.scope();
++    if (!this.alive || next === this.scope) return false;
++    this.scope = next;
++    this.displayGeneration += 1;
++    this.request += 1;
++    this.detailRequest += 1;
++    this.revision = -1;
++    this.loading = false;
++    this.refreshQueued = false;
++    this.detailLoading = false;
++    this.view = null;
++    this.config = null;
++    this.preview = null;
++    this.offer = null;
++    this.browser = null;
++    this.error = "";
++    this.detailError = "";
++    this.notice = "";
++    this.changed();
++    return true;
++  }
++
++  blocked(): boolean { return this.scope === null || this.loading || this.ledger.locks.has(this.scope); }
++  lock(): Lock | undefined { return this.scope ? this.ledger.locks.get(this.scope) : undefined; }
++
++  private current(scope: string, request?: number): boolean {
++    this.observe();
++    return this.alive && scope === this.scope && (request === undefined || request === this.request);
++  }
++
++  async refresh(): Promise<void> {
++    this.observe();
++    const scope = this.scope;
++    if (!this.alive || !scope) return;
++    if (this.loading) { this.refreshQueued = true; return; }
++    const request = ++this.request;
++    this.loading = true;
++    this.error = "";
++    this.changed();
++    try {
++      const result = await this.client.readRemote("overview", { expectedScope: scope });
++      if (!this.current(scope, request)) return;
++      if (result.scope !== scope || !Number.isSafeInteger(result.value.revision) || result.value.revision < this.revision) throw new Error();
++      this.revision = result.value.revision;
++      this.view = result.value;
++      if (this.browser && this.browser.attempt !== result.value.account.attempt) this.browser = null;
++      if (this.offer && !result.value.managed.some(item => item.id === this.offer?.computerId && item.online)) this.offer = null;
++    } catch {
++      if (this.current(scope, request)) { this.view = null; this.offer = null; this.browser = null; this.preview = null; this.error = "无法读取远程连接状态，请刷新后重试。"; }
++    } finally {
++      if (this.current(scope, request)) {
++        this.loading = false; this.changed();
++        if (this.refreshQueued) { this.refreshQueued = false; void this.refresh(); }
++      }
++    }
++  }
++
++  async readDetail<Method extends "sshConfig" | "joinPreview" | "leavePreview">(method: Method, body: Omit<ReadMap[Method]["input"], "expectedScope">): Promise<void> {
++    this.observe();
++    const scope = this.scope;
++    if (!this.alive || !scope || this.blocked()) return;
++    const request = ++this.detailRequest;
++    this.detailLoading = true;
++    this.detailError = "";
++    this.preview = null;
++    this.changed();
++    try {
++      const result = await this.client.readRemote(method, { ...body, expectedScope: scope } as ReadMap[Method]["input"]);
++      if (!this.current(scope) || request !== this.detailRequest) return;
++      if (result.scope !== scope) throw new Error();
++      if (method === "sshConfig") this.config = result.value as SSHConfig;
++      else {
++        const preview = result.value as Preview;
++        const target = body as { computerId: string; revision: string };
++        if (preview.computerId !== target.computerId || preview.computerRevision !== target.revision
++          || preview.userId !== this.view?.account.user?.userId && !(method === "leavePreview" && preview.userId === null)
++          || preview.expiresAt <= Date.now() || !preview.token) throw new Error();
++        this.preview = preview;
++      }
++    } catch {
++      if (this.current(scope) && request === this.detailRequest) this.detailError = "无法读取操作预览，请关闭后重新打开。";
++    } finally {
++      if (this.current(scope) && request === this.detailRequest) { this.detailLoading = false; this.changed(); }
++    }
++  }
++
++  closeDetail(): void { this.detailRequest += 1; this.preview = null; this.detailError = ""; this.detailLoading = false; this.changed(); }
++
++  intent<Action extends keyof MutationMap>(action: Action, body: MutationMap[Action], label: string): Intent<Action> | null {
++    this.observe();
++    return this.alive && this.scope && this.view && !this.blocked() && permitted(this.view, action, body) ? { scope: this.scope, action, body, label } : null;
++  }
++
++  async submit<Action extends keyof MutationMap>(intent: Intent<Action> | null): Promise<RemoteResult | null> {
++    this.observe();
++    if (!intent || !this.alive || !this.current(intent.scope) || this.blocked() || !this.view || !permitted(this.view, intent.action, intent.body)) return null;
++    const lock: Lock = { action: intent.action, label: intent.label, receiptId: null, unknown: false };
++    const displayGeneration = this.displayGeneration;
++    this.ledger.locks.set(intent.scope, lock);
++    this.emit();
++    let result: RemoteResult;
++    try { result = await this.client.mutateRemote(intent.action, { ...intent.body, expectedScope: intent.scope }, intent.label); }
++    catch { result = { scope: intent.scope, id: "", outcome: "unknown", message: "" }; }
++    if (!result || result.scope !== intent.scope || typeof result.id !== "string" || !["succeeded", "failed", "notSent", "unknown"].includes(result.outcome)
++      || result.outcome !== "notSent" && !result.id) result = { scope: intent.scope, id: "", outcome: "unknown", message: "" };
++    if (result.outcome === "unknown") { lock.unknown = true; lock.receiptId = result.id || null; }
++    else this.ledger.locks.delete(intent.scope);
++    this.emit();
++    if (!this.current(intent.scope)) {
++      if (this.alive && result.outcome === "succeeded" && result.nextScope === this.scope) await this.refresh();
++      return result;
++    }
++    this.notice = result.outcome === "succeeded" ? `${intent.label}已确认。`
++      : result.outcome === "failed" ? `${intent.label}被拒绝，请核对当前状态。`
++      : result.outcome === "notSent" ? `${intent.label}未发送。`
++      : `${intent.label}结果未知；已保留防重锁，请核对回执。`;
++    if (result.outcome === "succeeded") {
++      const value = valueObject(result.value);
++      if (intent.action === "beginSignIn" && typeof value.attempt === "string" && typeof value.url === "string") this.browser = { attempt: value.attempt, url: value.url };
++      if (intent.action === "pairingOffer" && displayGeneration === this.displayGeneration) {
++        const target = intent.body as MutationMap["pairingOffer"];
++        if (value.computerId === target.computerId && typeof value.pairingUrl === "string" && typeof value.expiresAt === "number") {
++          this.offer = { computerId: target.computerId, pairingUrl: value.pairingUrl, shortCode: typeof value.shortCode === "string" ? value.shortCode : null, expiresAt: value.expiresAt };
++        }
++      }
++      if (intent.action === "cancelSignIn" || intent.action === "finishSignIn") this.browser = null;
++      await this.refresh();
++    }
++    this.changed();
++    return result;
++  }
++
++  takeBrowser(): { attempt: string; url: string } | null { const browser = this.browser; this.browser = null; return browser; }
++
++  async receiveCallback(callback: string): Promise<void> {
++    this.observe();
++    const account = this.view?.account;
++    if (!account?.attempt || !account.callbackScheme || account.phase !== "waitingForBrowser" || !validCallback(callback, account.callbackScheme)) return;
++    await this.submit(this.intent("finishSignIn", { attempt: account.attempt, callback }, "完成登录"));
++  }
++
++  async reconcile(): Promise<void> {
++    this.observe();
++    const scope = this.scope;
++    const lock = this.lock();
++    if (!scope || !lock?.unknown || !lock.receiptId || this.detailLoading) return;
++    this.detailLoading = true;
++    this.changed();
++    try {
++      const answer = await this.client.readRemote("receipt", { expectedScope: scope, receiptId: lock.receiptId });
++      if (!this.current(scope) || this.ledger.locks.get(scope) !== lock) return;
++      const result = answer.value;
++      if (answer.scope !== scope || result.scope !== scope || result.id !== lock.receiptId || !["succeeded", "failed", "notSent"].includes(result.outcome)) {
++        this.notice = "回执仍未确定，防重锁保留。";
++      } else {
++        this.ledger.locks.delete(scope);
++        this.notice = result.outcome === "succeeded" ? `${lock.label}已由回执确认。` : `${lock.label}未成功，回执已核对。`;
++        this.emit();
++        await this.refresh();
++      }
++    } catch { if (this.current(scope)) this.notice = "无法核对回执，防重锁保留。"; }
++    finally { if (this.current(scope)) { this.detailLoading = false; this.changed(); } }
++  }
++
++  expire(now: number): void { if (this.offer && this.offer.expiresAt <= now) { this.offer = null; this.changed(); } }
++  hideOffer(): void { this.displayGeneration += 1; this.offer = null; this.changed(); }
++  private emit(): void { for (const listener of this.ledger.listeners) listener(); }
++  dispose(): void { this.alive = false; this.request += 1; this.detailRequest += 1; this.offer = null; this.browser = null; this.preview = null; this.ledger.listeners.delete(this.listener); }
++}
+diff --git a/nsh-client/src/features/remote/model.ts b/nsh-client/src/features/remote/model.ts
+new file mode 100644
+index 0000000..55acb61
+--- /dev/null
++++ b/nsh-client/src/features/remote/model.ts
+@@ -0,0 +1,50 @@
++import type { CloudMachine, Overview, Provider, SSHProfile } from "./contract";
++
++export type SSHDraft = { host: string; name: string; user: string; port: string; remotePort: string; identityFile: string };
++
++export function sshDraft(profile: SSHProfile | null, remotePort: number): SSHDraft {
++  return { host: profile?.host ?? "", name: profile?.name ?? "", user: profile?.user ?? "",
++    port: profile?.port?.toString() ?? "", remotePort: String(profile?.remotePort ?? remotePort), identityFile: profile?.identityFile ?? "" };
++}
++
++export function profileInput(draft: SSHDraft): { profile: Omit<SSHProfile, "id" | "revision" | "computerId"> | null; error: string } {
++  const host = draft.host.trim();
++  const user = draft.user.trim();
++  const port = draft.port.trim();
++  const remotePort = draft.remotePort.trim();
++  const inRange = (text: string) => /^\d+$/.test(text) && Number(text) >= 1 && Number(text) <= 65535;
++  if (host.startsWith("-") || !/^[A-Za-z0-9._-]+$/.test(host)) return { profile: null, error: "请使用 SSH 别名或主机名，只能含字母、数字、点、短横线和下划线。" };
++  if (user && !/^[A-Za-z_][A-Za-z0-9._-]*$/.test(user)) return { profile: null, error: "SSH 用户名无效。" };
++  if (port && !inRange(port)) return { profile: null, error: "SSH 端口必须为 1 到 65535 的整数。" };
++  if (!inRange(remotePort)) return { profile: null, error: "Codync 端口必须为 1 到 65535 的整数。" };
++  const identityFile = draft.identityFile.trim();
++  if (identityFile && !/^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(identityFile)) return { profile: null, error: "密钥文件必须使用完整绝对路径。" };
++  return { profile: { host, user: user || null, port: port ? Number(port) : null, remotePort: Number(remotePort), identityFile: identityFile || null, name: draft.name.trim() }, error: "" };
++}
++
++export function canCreate(view: Overview, provider: Provider | undefined): boolean {
++  return view.account.phase === "signedIn" && view.capabilities.cloud && view.cloud.loaded && view.cloud.available
++    && view.cloud.machines.length < view.cloud.limit && !!provider?.credential && provider.credential.blocking !== true;
++}
++
++export function canDeleteSnapshots(machine: CloudMachine): boolean {
++  return machine.snapshots !== false && !(machine.computerId === null && machine.state !== "failed");
++}
++
++export function machineStatus(machine: CloudMachine, provider?: Provider): string {
++  if (provider?.credential?.problem) return provider.credential.problem;
++  if (!machine.computerId && machine.state !== "failed") return "正在准备云电脑…";
++  return { starting: "正在启动", running: "运行中", stopping: "正在休眠", stopped: "休眠中，发消息时唤醒", failed: "启动失败" }[machine.state];
++}
++
++export function safeWebUrl(raw: string): boolean {
++  return /^https:\/\/[^\s/@?#]+(?:[/?#][^\s]*)?$/i.test(raw) && !raw.includes("\\");
++}
++
++export function validCallback(raw: string, scheme: string): boolean {
++  if (raw.length > 16384 || !/^[a-z][a-z0-9+.-]*$/i.test(scheme)) return false;
++  const prefix = `${scheme.toLowerCase()}://callback`;
++  const lower = raw.toLowerCase();
++  return lower.startsWith(prefix) && /^[/?]?$/.test(raw.slice(prefix.length).split("?")[0]) && !raw.includes("#")
++    && (raw.match(/(?:\?|&)rotating_token_nonce=/g)?.length ?? 0) <= 1;
++}
+diff --git a/nsh-client/src/features/remote/policy.ts b/nsh-client/src/features/remote/policy.ts
+new file mode 100644
+index 0000000..0bb6572
+--- /dev/null
++++ b/nsh-client/src/features/remote/policy.ts
+@@ -0,0 +1,56 @@
++import type { MutationMap, Overview } from "./contract";
++import { canCreate, canDeleteSnapshots } from "./model";
++
++export function permitted<Action extends keyof MutationMap>(view: Overview, action: Action, input: MutationMap[Action], now = Date.now()): boolean {
++  const body = input as Record<string, unknown>;
++  const user = view.account.user;
++  const managed = view.managed.find(item => item.id === body.computerId && item.revision === body.revision);
++  const profile = view.ssh.profiles.find(item => item.id === body.profileId && item.revision === body.revision);
++  const status = profile ? view.ssh.status[profile.id] : null;
++  const machine = view.cloud.machines.find(item => item.cloudComputerId === body.cloudComputerId && item.revision === body.revision);
++  const provider = view.cloud.providers.find(item => item.provider === body.provider);
++  const signedIn = !!user && view.account.phase === "signedIn";
++  if (action === "beginSignIn") return view.capabilities.account && view.account.configured && view.account.ready && ["signedOut", "verificationRequired"].includes(view.account.phase);
++  if (action === "finishSignIn" || action === "cancelSignIn") return view.account.phase === "waitingForBrowser" && view.account.attempt === body.attempt;
++  if (action === "signOut" || action === "deleteAccount") return signedIn && user?.userId === body.userId;
++  if (action === "removeAccountComputer") return signedIn && user?.userId === body.userId && view.computers.some(item => item.computerId === body.computerId && item.revision === body.revision && !item.online && !item.cloud)
++    && !view.managed.some(item => item.id === body.computerId);
++  if (action === "clearPairingOffer") return view.managed.some(item => item.id === body.computerId);
++  if (action.startsWith("ssh")) {
++    if (!view.capabilities.ssh) return false;
++    if (action === "sshConfigAccess") return true;
++    if (action === "sshSave") {
++      const existing = body.existing as { profileId: string; revision: string } | null;
++      return existing === null || view.ssh.profiles.some(item => item.id === existing.profileId && item.revision === existing.revision);
++    }
++    if (!profile || !status) return false;
++    if (action === "sshTrustHostKey") return status.kind === "confirmHostKey" && !!status.challenge && status.challenge === body.challenge
++      && JSON.stringify(status.fingerprints) === JSON.stringify(body.fingerprints);
++    if (action === "sshInstall") return view.capabilities.sshInstall && status.kind === "notInstalled" && status.shell !== "cmd" && status.shell !== "powershell";
++    if (action === "sshConnect") return ["idle", "failed", "notInstalled"].includes(status.kind);
++    if (action === "sshDisconnect") return ["connecting", "connected", "retrying", "installing", "confirmHostKey"].includes(status.kind);
++    return action === "sshRemove";
++  }
++  if (action.startsWith("cloud")) {
++    if (!signedIn || !view.capabilities.cloud || !view.cloud.loaded) return false;
++    if (action === "cloudCreate") return canCreate(view, provider);
++    if (action === "cloudSaveKey") return !!provider;
++    if (action === "cloudRemoveKey") return !!provider?.credential && !view.cloud.machines.some(item => item.provider === body.provider);
++    if (!machine) return false;
++    return action !== "cloudDeleteSnapshots" || canDeleteSnapshots(machine);
++  }
++  if (!managed?.online || !managed.manageable) return false;
++  if (action === "pairingOffer") return true;
++  if (action === "revokeDevice") return managed.devices.some(device => device.key === body.key);
++  if (action === "decideAccess") return managed.accessRequests.some(request => request.id === body.requestId && request.revision === body.requestRevision && request.expiresAt > now && (body.approve !== true || !!request.code));
++  if (action === "decidePairing") return managed.pairingRequests.some(request => request.id === body.requestId && request.revision === body.requestRevision && request.expiresAt > now && (
++    body.decision === "decline" || !!request.code && (body.decision === "joinAccount" ? request.canJoin : body.decision === "approve" ? !request.canJoin : body.decision === "phoneOnly" && request.canJoin && request.phoneOnly)));
++  if (!managed.cloud) return false;
++  if (action === "joinAccount") return signedIn && user?.userId === body.userId && managed.cloud.canJoinAccount && managed.cloud.relay !== "private";
++  if (action === "leaveAccount") return !!managed.cloud.owner;
++  if (action === "setApproval") return !!managed.cloud.owner;
++  if (action === "setAssistants") return !!managed.cloud.owner && managed.cloud.assistants !== null;
++  if (action === "setCloud") return !(body.enabled === true && managed.cloud.joinsAccountOnEnable && (!view.account.ready || signedIn && body.accountChoice !== "ownRelay"));
++  if (action === "setRelay") return managed.cloud.enabled && (body.token === undefined || managed.cloud.relay === "private");
++  return false;
++}
+diff --git a/nsh-client/src/features/remote/system.ts b/nsh-client/src/features/remote/system.ts
+new file mode 100644
+index 0000000..8752731
+--- /dev/null
++++ b/nsh-client/src/features/remote/system.ts
+@@ -0,0 +1,20 @@
++import { UrlScheme } from "nsh";
++import type { RemoteClient } from "./contract";
++import { RemoteController } from "./controller";
++
++export function attachRemoteCallbacks(client: RemoteClient): () => void {
++  let active = true;
++  let queued = 0;
++  let tail = Promise.resolve();
++  const controller = new RemoteController(client);
++  const stop = UrlScheme.on("open", ({ url }) => {
++    if (!active || queued >= 16) return;
++    queued += 1;
++    tail = tail.then(async () => {
++      if (!active) return;
++      await controller.refresh();
++      if (active) await controller.receiveCallback(url);
++    }).catch(() => {}).finally(() => { queued -= 1; });
++  });
++  return () => { active = false; stop(); controller.dispose(); };
++}
+diff --git a/nsh-client/tests/remote/README.md b/nsh-client/tests/remote/README.md
+new file mode 100644
+index 0000000..0ad3c87
+--- /dev/null
++++ b/nsh-client/tests/remote/README.md
+@@ -0,0 +1,12 @@
++# Remote validation handoff
++
++These tests and the fixture are authored, not executed in this task. The task forbids isolated build/check/test/Host/UI runs. Run them once through the integration owner's unified TSX verification, after installing the exact shared inputs recorded in the handoff manifest and implementing the RemoteClient adapter. The fixture uses synthetic data only and never imports native modules or attaches system callbacks.
++
++- `model.test.ts`: official SSH argument limits, provider quota/key restrictions, approval modes and system URL boundaries.
++- `controller.test.ts`: scope invalidation, old read rejection, target/challenge/expiry revalidation, mutation receipts, pending/Unknown across remount, sign-out scope transition, read-only previews and callback cancellation.
++- `RemotePage.test.tsx`: structured interaction tests using stable IDs, text and roles; each test has a 60 second budget and waits have 30 second budgets.
++- `RemoteFixture.tsx`: local synthetic rendering input for screenshot review. Four tabs, provider and SSH dialogs, Unknown/reconciliation, offline Host, account sign-out, quota, read failure and a 200 row SSH list are available without any system picker, clipboard, real account or Host.
++
++Acceptance requires both structured assertions and real rendered screenshots inspected by a model. Capture account, computer access and requests (including scrolled device list), SSH fingerprints/editor and long list, Cloud quota/create/key/delete dialogs, Unknown and error states. At minimum review the desktop opening viewport and scrolled content at 1100×900 and a narrower desktop layout at 820×720; include long names and provider messages to expose clipping. This is a native desktop feature; no browser or mobile support is claimed. Fix fixture state if a screenshot is unreadable. Do not substitute text/geometry assertions for this visual review. No screenshots were produced or reviewed here.
++
++On two failures of the same UI action, stop and inspect accessible labels/test IDs before changing the approach. On three similar tool failures, stop that direction and record verified facts, remaining hypotheses and two alternatives. Inherited frozen directions remain frozen.
+diff --git a/nsh-client/tests/remote/RemoteFixture.tsx b/nsh-client/tests/remote/RemoteFixture.tsx
+new file mode 100644
+index 0000000..9514b87
+--- /dev/null
++++ b/nsh-client/tests/remote/RemoteFixture.tsx
+@@ -0,0 +1,36 @@
++import { mount, signal, Text, View } from "nsh";
++import { Window } from "nsh/desktop";
++import { RemotePage } from "../../src/features/remote/RemotePage";
++import { Button } from "../../src/ui/Button";
++import { FixtureClient } from "./fixtures";
++
++function RemoteFixture() {
++  const client = new FixtureClient();
++  const scope = signal<string | null>("scope-1");
++  const revision = signal(1);
++  const mutations = signal(0);
++  client.onMutation = () => mutations.update(value => value + 1);
++  client.scope = scope;
++  client.revision = revision;
++  const bump = () => { client.value.revision += 1; revision.set(client.value.revision); };
++  return <View class="flex-1 bg-background">
++    <View class="flex-row flex-wrap gap-2 p-2">
++      <Text class="text-sm text-muted-foreground">Remote 离线 fixture</Text>
++      <Text class="text-sm text-muted-foreground">Fixture mutations: {mutations()}</Text>
++      <Button label="Fixture: Unknown" onPress={() => { client.outcome = "unknown"; }} />
++      <Button label="Fixture: signed out" onPress={() => { client.value.account.phase = "signedOut"; client.value.account.user = null; client.value.computers = []; scope.set("signed-out-scope"); bump(); }} />
++      <Button label="Fixture: Host offline" onPress={() => { client.value.managed[0].online = false; bump(); }} />
++      <Button label="Fixture: quota" onPress={() => { client.value.cloud.limit = 1; bump(); }} />
++      <Button label="Fixture: read error" onPress={() => { client.reader = async () => { throw new Error("fixture"); }; bump(); }} />
++      <Button label="Fixture: settled receipt" onPress={() => { client.receipt = { scope: scope()!, id: "receipt-1", outcome: "succeeded", message: "fixture" }; }} />
++      <Button label="Fixture: long list" onPress={() => {
++        const first = client.value.ssh.profiles[0];
++        client.value.ssh.profiles = Array.from({ length: 200 }, (_, index) => ({ ...first, id: `fixture-${index}`, revision: `revision-${index}`, host: `fixture-${index}`, name: `Fixture SSH ${index}` }));
++        client.value.ssh.status = Object.fromEntries(client.value.ssh.profiles.map(profile => [profile.id, { kind: "idle" as const }])); bump();
++      }} />
++    </View>
++    <RemotePage client={client} />
++  </View>;
++}
++
++mount(() => <Window id="remote-fixture" title="Remote fixture"><RemoteFixture /></Window>);
+diff --git a/nsh-client/tests/remote/RemotePage.test.tsx b/nsh-client/tests/remote/RemotePage.test.tsx
+new file mode 100644
+index 0000000..7c08fec
+--- /dev/null
++++ b/nsh-client/tests/remote/RemotePage.test.tsx
+@@ -0,0 +1,60 @@
++import { expect, open, test } from "nsh/test";
++
++test("account screen renders identity and cancellation leaves deletion unsubmitted", async () => {
++  const app = await open("./RemoteFixture.tsx", { platform: "macos", width: 1100, height: 900 });
++  await app.waitFor("text:fixture@example.invalid", { timeout: 30_000 });
++  await app.press("text:删除账户…");
++  await app.waitFor("text:永久删除当前账户、电脑列表及所有通过账户授权的设备访问。电脑仍保留 Bot 和对话。这项操作无法撤销。", { timeout: 30_000 });
++  await app.press("text:取消");
++  expect(app.texts().join("\n")).toContain("fixture@example.invalid");
++  expect(app.texts().join("\n")).toContain("Fixture mutations: 0");
++  await app.press("text:Fixture: signed out");
++  await app.waitFor("text:使用 GitHub 登录", { timeout: 30_000 });
++  expect(app.enabled("text:使用 GitHub 登录")).toBe(true);
++}, 60_000);
++
++test("SSH editor validates host before saving and host-key trust requires explicit confirmation", async () => {
++  const app = await open("./RemoteFixture.tsx", { platform: "macos", width: 1100, height: 900 });
++  await app.waitFor("text:fixture@example.invalid", { timeout: 30_000 });
++  await app.press("role:tab[SSH]");
++  await app.waitFor("text:SHA256:fixture-fingerprint", { timeout: 30_000 });
++  await app.press("text:信任 fixture-linux 并连接…");
++  await app.waitFor("text:确认 SSH 操作", { timeout: 30_000 });
++  await app.press("text:取消");
++  await app.press("text:添加 SSH 电脑…");
++  await app.type("id:remote-ssh-host", "-unsafe");
++  await app.press("text:保存并连接 SSH");
++  await app.waitFor("text:请使用 SSH 别名或主机名，只能含字母、数字、点、短横线和下划线。", { timeout: 30_000 });
++  await app.press("text:取消");
++  expect(app.texts().join("\n")).toContain("SHA256:fixture-fingerprint");
++}, 60_000);
++
++test("Unknown blocks destructive repeats and receipt reconciliation never resends", async () => {
++  const app = await open("./RemoteFixture.tsx", { platform: "macos", width: 1100, height: 900 });
++  await app.waitFor("text:fixture@example.invalid", { timeout: 30_000 });
++  await app.press("text:Fixture: Unknown");
++  await app.press("role:tab[Codync Cloud]");
++  await app.waitFor("text:Fixture Cloud", { timeout: 30_000 });
++  await app.press("text:删除云电脑 Fixture Cloud…");
++  await app.press("text:确认云电脑操作");
++  await app.waitFor("text:上次操作结果未知，没有自动重发。", { timeout: 30_000 });
++  expect(app.enabled("text:删除云电脑 Fixture Cloud…")).toBe(false);
++  await app.press("text:Fixture: settled receipt");
++  await app.press("text:核对原操作回执");
++  await app.waitFor("text:删除云电脑已由回执确认。", { timeout: 30_000 });
++  expect(app.enabled("text:删除云电脑 Fixture Cloud…")).toBe(true);
++}, 60_000);
++
++test("provider quota and host offline gate only their own operations", async () => {
++  const app = await open("./RemoteFixture.tsx", { platform: "macos", width: 1100, height: 900 });
++  await app.waitFor("text:fixture@example.invalid", { timeout: 30_000 });
++  await app.press("text:Fixture: Host offline");
++  await app.press("role:tab[电脑访问]");
++  await app.waitFor("text:电脑未连接", { timeout: 30_000 });
++  expect(app.enabled("text:生成手机配对码")).toBe(false);
++  await app.press("text:Fixture: quota");
++  await app.press("role:tab[Codync Cloud]");
++  await app.press("text:新建云电脑…");
++  await app.waitFor("text:已达到 1 台额度，请先删除一台再创建。", { timeout: 30_000 });
++  expect(app.enabled("text:创建云电脑")).toBe(false);
++}, 60_000);
+diff --git a/nsh-client/tests/remote/controller.test.ts b/nsh-client/tests/remote/controller.test.ts
+new file mode 100644
+index 0000000..229a04d
+--- /dev/null
++++ b/nsh-client/tests/remote/controller.test.ts
+@@ -0,0 +1,152 @@
++import { expect, test } from "nsh/test";
++import { RemoteController } from "../../src/features/remote/controller";
++import type { RemoteResult } from "../../src/features/remote/contract";
++import { deferred, FixtureClient, overview } from "./fixtures";
++
++async function ready() {
++  const client = new FixtureClient();
++  const model = new RemoteController(client);
++  await model.refresh();
++  return { client, model };
++}
++
++test("signed-out local scope can begin authentication without a Bot or online Host", async () => {
++  const { client, model } = await ready();
++  client.value.account.phase = "signedOut"; client.value.account.user = null; client.value.managed[0].online = false;
++  await model.refresh();
++  await model.submit(model.intent("beginSignIn", { provider: "github" }, "登录"));
++  expect(client.mutations).toEqual([{ action: "beginSignIn", body: { provider: "github", expectedScope: "scope-1" } }]);
++  client.scopeValue = null; model.observe();
++  expect(model.intent("beginSignIn", { provider: "google" }, "登录")).toBe(null);
++  model.dispose();
++});
++
++test("scope invalidation clears previews and display capabilities immediately and rejects a late read", async () => {
++  const { client, model } = await ready();
++  const answer = deferred<unknown>(); client.reader = () => answer.promise;
++  const pending = model.refresh();
++  model.offer = { computerId: "fixture-mac", pairingUrl: "fixture://one-use", shortCode: "fixture-code", expiresAt: 4102444800000 };
++  client.scopeValue = "scope-2"; model.observe();
++  expect(model.view).toBe(null); expect(model.offer).toBe(null); expect(model.preview).toBe(null);
++  answer.resolve({ scope: "scope-1", value: overview() }); await pending;
++  expect(model.view).toBe(null);
++  model.dispose();
++});
++
++test("wrong envelope scope and regressed projection cannot replace the current overview", async () => {
++  const { client, model } = await ready();
++  client.value.revision = 5; await model.refresh();
++  client.reader = async () => ({ scope: "scope-1", value: overview() });
++  await model.refresh(); expect(model.view).toBe(null); expect(model.error).toContain("无法读取");
++  client.reader = async () => ({ scope: "another-scope", value: { ...overview(), revision: 6 } });
++  await model.refresh(); expect(model.view).toBe(null);
++  model.dispose();
++});
++
++test("confirmation rechecks target revision, capability, fingerprint challenge and request expiry", async () => {
++  const { client, model } = await ready();
++  const trusted = model.intent("sshTrustHostKey", { profileId: "ssh-1", revision: "ssh-r1", challenge: "challenge-1", fingerprints: ["SHA256:fixture-fingerprint"] }, "信任");
++  client.value.ssh.status["ssh-1"].challenge = "challenge-2";
++  await model.submit(trusted);
++  const expired = model.intent("decideAccess", { computerId: "fixture-mac", revision: "mac-1", requestId: "access-1", requestRevision: "access-r1", approve: true }, "批准");
++  client.value.managed[0].accessRequests[0].expiresAt = 0;
++  await model.submit(expired);
++  const destructive = model.intent("cloudDelete", { cloudComputerId: "machine-1", revision: "machine-r1" }, "删除");
++  client.value.cloud.machines[0].revision = "machine-r2";
++  await model.submit(destructive);
++  expect(client.mutations.length).toBe(0);
++  model.dispose();
++});
++
++test("pending and Unknown block duplicates across remount; only matching terminal receipt unlocks", async () => {
++  const { client, model } = await ready();
++  const answer = deferred<RemoteResult>(); client.mutator = () => answer.promise;
++  const intent = model.intent("cloudSaveKey", { provider: "fixture-provider", key: "synthetic-secret" }, "保存密钥");
++  const pending = model.submit(intent);
++  await model.submit(intent); expect(client.mutations.length).toBe(1);
++  answer.resolve({ scope: "scope-1", id: "receipt-1", outcome: "unknown", message: "" }); await pending;
++  expect(JSON.stringify(model.lock())).toContain("cloudSaveKey");
++  expect(JSON.stringify(model.lock()).includes("synthetic-secret")).toBe(false);
++  model.dispose();
++  const reopened = new RemoteController(client); await reopened.refresh();
++  expect(reopened.blocked()).toBe(true);
++  await reopened.reconcile(); expect(reopened.blocked()).toBe(true);
++  client.receipt = { scope: "scope-1", id: "wrong-id", outcome: "succeeded", message: "" };
++  await reopened.reconcile(); expect(reopened.blocked()).toBe(true);
++  client.receipt = { scope: "scope-1", id: "receipt-1", outcome: "failed", message: "" };
++  await reopened.reconcile(); expect(reopened.blocked()).toBe(false);
++  expect(client.mutations.length).toBe(1);
++  reopened.dispose();
++});
++
++test("thrown or malformed mutation replies remain Unknown; notSent is distinguishable without a receipt", async () => {
++  const { client, model } = await ready();
++  client.mutator = async () => { throw new Error("untrusted service body with synthetic secret"); };
++  await model.submit(model.intent("sshConnect", { profileId: "ssh-1", revision: "ssh-r1" }, "连接"));
++  expect(client.mutations.length).toBe(0);
++  client.value.ssh.status["ssh-1"] = { kind: "idle" };
++  await model.submit(model.intent("sshConnect", { profileId: "ssh-1", revision: "ssh-r1" }, "连接"));
++  expect(model.lock()?.unknown).toBe(true);
++  expect(model.notice.includes("synthetic secret")).toBe(false);
++  model.dispose();
++  const second = new FixtureClient(); const other = new RemoteController(second); await other.refresh();
++  second.mutator = async () => ({ scope: "scope-1", id: "", outcome: "notSent", message: "" });
++  await other.submit(other.intent("cloudRename", { cloudComputerId: "machine-1", revision: "machine-r1", name: "New" }, "改名"));
++  expect(other.blocked()).toBe(false); expect(other.notice).toContain("未发送");
++  other.dispose();
++});
++
++test("identity-changing successful receipt belongs to old scope and refreshes only its declared next scope", async () => {
++  const { client, model } = await ready();
++  const answer = deferred<RemoteResult>(); client.mutator = () => answer.promise;
++  const pending = model.submit(model.intent("signOut", { userId: "fixture-user" }, "退出"));
++  client.scopeValue = "signed-out-scope"; client.value = overview();
++  client.value.account.phase = "signedOut"; client.value.account.user = null; model.observe();
++  answer.resolve({ scope: "scope-1", nextScope: "signed-out-scope", id: "receipt-1", outcome: "succeeded", message: "old account" });
++  const result = await pending;
++  expect(result?.scope).toBe("scope-1"); expect(model.scope).toBe("signed-out-scope");
++  expect(model.view?.account.user).toBe(null); expect(model.notice).toBe("");
++  model.dispose();
++});
++
++test("preview reads never mutate and expired or mismatched preview is not displayed", async () => {
++  const { client, model } = await ready();
++  await model.readDetail("leavePreview", { computerId: "fixture-mac", revision: "mac-1" });
++  expect(model.preview?.names).toEqual(["Fixture Phone"]); expect(client.mutations.length).toBe(0);
++  client.reader = async () => ({ scope: "scope-1", value: { token: "expired", computerId: "fixture-mac", computerRevision: "mac-1", userId: "fixture-user", names: [], namesKnown: true, expiresAt: 0 } });
++  await model.readDetail("leavePreview", { computerId: "fixture-mac", revision: "mac-1" });
++  expect(model.preview).toBe(null); expect(model.detailError).toContain("预览");
++  model.dispose();
++});
++
++test("callbacks require current attempt and exact application scheme; cancel defeats a late callback", async () => {
++  const { client, model } = await ready();
++  client.value.account.phase = "waitingForBrowser"; client.value.account.attempt = "attempt-1";
++  await model.receiveCallback("codync-nsh-fixture://elsewhere?rotating_token_nonce=fixture");
++  expect(client.mutations.length).toBe(0);
++  await model.receiveCallback("codync-nsh-fixture://callback?rotating_token_nonce=fixture");
++  expect(client.mutations[0].action).toBe("finishSignIn");
++  client.value.account.attempt = null; client.value.account.phase = "signedOut";
++  await model.receiveCallback("codync-nsh-fixture://callback?rotating_token_nonce=fixture");
++  expect(client.mutations.length).toBe(1);
++  model.dispose();
++});
++
++test("expired pairing capability disappears without issuing a replacement or persisting the link", async () => {
++  const { client, model } = await ready();
++  model.offer = { computerId: "fixture-mac", pairingUrl: "fixture://one-use", shortCode: "fixture-code", expiresAt: 10 };
++  model.expire(10);
++  expect(model.offer).toBe(null); expect(client.mutations.length).toBe(0);
++  model.dispose();
++});
++
++test("a pairing result arriving after hiding or changing the display target never reopens the secret", async () => {
++  const { client, model } = await ready();
++  const answer = deferred<RemoteResult>(); client.mutator = () => answer.promise;
++  const pending = model.submit(model.intent("pairingOffer", { computerId: "fixture-mac", revision: "mac-1", shortCode: true }, "配对"));
++  model.hideOffer();
++  answer.resolve({ scope: "scope-1", id: "receipt-1", outcome: "succeeded", message: "", value: { computerId: "fixture-mac", pairingUrl: "fixture://one-use", shortCode: "fixture-code", expiresAt: 4102444800000 } });
++  await pending;
++  expect(model.offer).toBe(null);
++  model.dispose();
++});
+diff --git a/nsh-client/tests/remote/fixtures.ts b/nsh-client/tests/remote/fixtures.ts
+new file mode 100644
+index 0000000..b0364c4
+--- /dev/null
++++ b/nsh-client/tests/remote/fixtures.ts
+@@ -0,0 +1,68 @@
++import type { MutationMap, Overview, ReadMap, RemoteClient, RemoteResult } from "../../src/features/remote/contract";
++
++export function overview(): Overview {
++  return {
++    revision: 1,
++    account: { configured: true, ready: true, phase: "signedIn", user: { userId: "fixture-user", email: "fixture@example.invalid" }, attempt: null, callbackScheme: "codync-nsh-fixture", error: null },
++    capabilities: { account: true, ssh: true, sshInstall: true, cloud: true },
++    managed: [{ id: "fixture-mac", revision: "mac-1", name: "Fixture Mac", online: true, manageable: true, transport: "local",
++      cloud: { enabled: true, url: "https://relay.example.invalid", tokenSet: false, connected: true, lastError: null, relay: "codync", approval: "code", assistants: false, owner: { userId: "fixture-user", email: "fixture@example.invalid" }, canJoinAccount: false, joinsAccountOnEnable: false },
++      devices: [{ key: "fixture-device-public-key", name: "Fixture Phone", platform: "ios", source: "account", connected: true, lastSeenAt: null }],
++      accessRequests: [{ id: "access-1", revision: "access-r1", deviceName: "Asking Phone", platform: "ios", email: "fixture@example.invalid", code: "123456", expiresAt: 4102444800000 }],
++      pairingRequests: [{ id: "pair-1", revision: "pair-r1", deviceName: "Pairing Phone", platform: "ios", email: "fixture@example.invalid", code: "654321", expiresAt: 4102444800000, canJoin: true, phoneOnly: true, removes: ["Previous Phone"] }] }],
++    ssh: { profiles: [{ id: "ssh-1", revision: "ssh-r1", host: "fixture-linux", port: null, user: null, identityFile: null, remotePort: 19222, computerId: null, name: "Fixture Linux" }],
++      status: { "ssh-1": { kind: "confirmHostKey", challenge: "challenge-1", fingerprints: ["SHA256:fixture-fingerprint"], name: "fixture-linux" } }, needsLinger: [], defaultRemotePort: 19222 },
++    computers: [{ computerId: "older-mac", revision: "older-r1", name: "Earlier Mac", online: false, olderCopy: true, cloud: null }],
++    cloud: { loaded: true, available: true, limit: 2, error: null,
++      providers: [{ provider: "fixture-provider", name: "Fixture Provider", region: "Fixture Region", keyPrompt: "fixture_…", plan: "Fixture pricing only", setup: { page: "https://provider.example.invalid/keys", steps: ["Create a provider key"], commands: "" }, credential: { hint: "fixture_…1234", problem: null } }],
++      machines: [{ cloudComputerId: "machine-1", revision: "machine-r1", provider: "fixture-provider", providerName: "Fixture Provider", region: "Fixture Region", name: "Fixture Cloud", computerId: "cloud-host-1", state: "stopped", snapshots: true, backupAt: null }] },
++    errors: { account: null, managed: null, ssh: null, computers: null },
++  };
++}
++
++export function deferred<Value>() {
++  let resolve!: (value: Value) => void;
++  const promise = new Promise<Value>(accept => { resolve = accept; });
++  return { promise, resolve };
++}
++
++export class FixtureClient implements RemoteClient {
++  scopeValue: string | null = "scope-1";
++  value = overview();
++  reads: { method: string; body: unknown }[] = [];
++  mutations: { action: string; body: unknown }[] = [];
++  reader: ((method: keyof ReadMap, body: unknown) => Promise<unknown>) | null = null;
++  mutator: ((action: keyof MutationMap, body: unknown) => Promise<RemoteResult>) | null = null;
++  outcome: RemoteResult["outcome"] = "succeeded";
++  onMutation: () => void = () => {};
++  receipt: RemoteResult = { id: "receipt-1", scope: "scope-1", outcome: "unknown", message: "fixture" };
++  scope() { return this.scopeValue; }
++  revision() { return this.value.revision; }
++
++  async readRemote<Method extends keyof ReadMap>(method: Method, body: ReadMap[Method]["input"]): Promise<{ scope: string; value: ReadMap[Method]["output"] }> {
++    this.reads.push({ method, body });
++    if (this.reader) return await this.reader(method, body) as { scope: string; value: ReadMap[Method]["output"] };
++    let value: unknown = this.value;
++    if (method === "sshConfig") value = { access: "ask", hosts: [] };
++    if (method === "receipt") value = this.receipt;
++    if (method === "joinPreview" || method === "leavePreview") {
++      const target = body as ReadMap["joinPreview"]["input"];
++      value = { token: "fixture-preview", computerId: target.computerId, computerRevision: target.revision,
++        userId: this.value.account.user?.userId ?? null, names: ["Fixture Phone"], namesKnown: true, expiresAt: 4102444800000 };
++    }
++    return { scope: body.expectedScope, value } as { scope: string; value: ReadMap[Method]["output"] };
++  }
++
++  async mutateRemote<Action extends keyof MutationMap>(action: Action, body: MutationMap[Action] & { expectedScope: string }, _label: string): Promise<RemoteResult> {
++    this.mutations.push({ action, body });
++    this.onMutation();
++    if (this.mutator) return this.mutator(action, body);
++    if (this.outcome === "succeeded" && action === "sshSave") {
++      const saved = body as MutationMap["sshSave"];
++      this.value.ssh.profiles.push({ ...saved.profile, id: "ssh-new", revision: "ssh-new-r1", computerId: null });
++      this.value.ssh.status["ssh-new"] = { kind: "idle" };
++      this.value.revision += 1;
++    }
++    return { scope: body.expectedScope, id: "receipt-1", outcome: this.outcome, message: "fixture" };
++  }
++}
+diff --git a/nsh-client/tests/remote/model.test.ts b/nsh-client/tests/remote/model.test.ts
+new file mode 100644
+index 0000000..2fe6647
+--- /dev/null
++++ b/nsh-client/tests/remote/model.test.ts
+@@ -0,0 +1,47 @@
++import { expect, test } from "nsh/test";
++import { canCreate, canDeleteSnapshots, profileInput, safeWebUrl, sshDraft, validCallback } from "../../src/features/remote/model";
++import { permitted } from "../../src/features/remote/policy";
++import { overview } from "./fixtures";
++
++test("SSH validation matches official host, user, port and absolute path argument boundaries", () => {
++  const draft = { ...sshDraft(null, 19222), host: "host_alias" };
++  expect(profileInput(draft).profile).toEqual({ host: "host_alias", name: "", user: null, port: null, remotePort: 19222, identityFile: null });
++  for (const host of ["-oProxyCommand=bad", "user@host", "host;command", "host with spaces"]) expect(profileInput({ ...draft, host }).profile).toBe(null);
++  for (const port of ["0", "65536", "22.5", "2e2", "22;echo"]) expect(profileInput({ ...draft, port }).profile).toBe(null);
++  expect(profileInput({ ...draft, identityFile: "~/.ssh/key" }).profile).toBe(null);
++  expect(profileInput({ ...draft, identityFile: "/fixture/key" }).profile?.identityFile).toBe("/fixture/key");
++});
++
++test("cloud creation honors capability, account, loaded state, provider key and server quota", () => {
++  const view = overview(); const provider = view.cloud.providers[0];
++  expect(canCreate(view, provider)).toBe(true);
++  provider.credential!.blocking = true; expect(canCreate(view, provider)).toBe(false);
++  provider.credential!.blocking = false; provider.credential!.problem = "Plan problem"; expect(canCreate(view, provider)).toBe(true);
++  view.cloud.limit = 1; expect(canCreate(view, provider)).toBe(false);
++  expect(canDeleteSnapshots({ ...view.cloud.machines[0], snapshots: false })).toBe(false);
++  expect(canDeleteSnapshots({ ...view.cloud.machines[0], computerId: null })).toBe(false);
++});
++
++test("SSH trust, installation and account decisions follow observed state instead of Host online globally", () => {
++  const view = overview(); view.managed[0].online = false;
++  expect(permitted(view, "sshTrustHostKey", { profileId: "ssh-1", revision: "ssh-r1", challenge: "challenge-1", fingerprints: ["SHA256:fixture-fingerprint"] })).toBe(true);
++  view.ssh.status["ssh-1"] = { kind: "notInstalled", shell: "powershell" };
++  expect(permitted(view, "sshInstall", { profileId: "ssh-1", revision: "ssh-r1" })).toBe(false);
++  expect(permitted(view, "cloudRemoveKey", { provider: "fixture-provider" })).toBe(false);
++  expect(permitted(view, "revokeDevice", { computerId: "fixture-mac", revision: "mac-1", key: "fixture-device-public-key" })).toBe(false);
++});
++
++test("ordinary pairing approval does not invent a join-account choice", () => {
++  const view = overview(); const request = view.managed[0].pairingRequests[0];
++  request.canJoin = false; request.phoneOnly = false;
++  const target = { computerId: "fixture-mac", revision: "mac-1", requestId: "pair-1", requestRevision: "pair-r1" };
++  expect(permitted(view, "decidePairing", { ...target, decision: "approve" })).toBe(true);
++  expect(permitted(view, "decidePairing", { ...target, decision: "joinAccount" })).toBe(false);
++});
++
++test("system opening accepts HTTPS only and callbacks reject changed authority, path and duplicated nonce", () => {
++  expect(safeWebUrl("https://provider.example.invalid/keys")).toBe(true);
++  for (const url of ["file:///tmp/key", "javascript:run()", "https://user@provider.example.invalid", "https://host\\evil"]) expect(safeWebUrl(url)).toBe(false);
++  expect(validCallback("codync-nsh://callback?rotating_token_nonce=fixture", "codync-nsh")).toBe(true);
++  for (const callback of ["codync-nsh://callback.evil?rotating_token_nonce=fixture", "codync-nsh://callback/path", "codync-nsh://callback?rotating_token_nonce=a&rotating_token_nonce=b", "codync://callback?rotating_token_nonce=fixture"]) expect(validCallback(callback, "codync-nsh")).toBe(false);
++});
