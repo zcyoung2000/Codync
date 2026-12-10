@@ -12,7 +12,8 @@ import { Menu } from "../../ui/Menu";
 import { Select } from "../../ui/Select";
 import type { Attachment, ChatEntry, ChatTarget, ComposerAccessoryContext, Conversation, EntryAction, EntryTarget, FilePreview } from "./contracts";
 import { actionAllowed, currentEntry, entryKey, entryTarget, laneKey, MAX_FILE_BYTES, MAX_FILES, ownAnswerAllowed, replyable, sameTarget, saveFileKey } from "./session";
-import { canCopy, copyText, decisionChoices, entryFiles, fileCurrent, fileKey, formatSize, messageLabel, permissionOptions, PreviewRequest, QUICK_REACTIONS, statusLabel, threadContext, threadItems, threadKey, timeline } from "./model";
+import { canCopy, copyText, decisionChoices, entryFiles, fileCurrent, fileKey, formatSize, messageLabel, permissionOptions, PreviewRequest, previewValid, QUICK_REACTIONS, statusLabel, threadContext, threadItems, threadKey, timeline } from "./model";
+import { copyChatText, copyVerifiedImage } from "./copy-image";
 import { readGrantedFiles } from "./uploads";
 import { createComposerAccessory } from "./accessory";
 import { FindBar } from "./FindBar";
@@ -202,10 +203,21 @@ function ConversationPane(props: PaneProps) {
         {row => <AttachmentRow {...paneProps} entry={row().entry} file={row().file} onPreview={request => { void openPreview(request); }} />}
       </List>
     </Dialog>
-    <Dialog title={preview()?.request.file.name ?? "附件预览"} open={!!preview()} onOpenChange={open => { if (!open) closePreview(); }} footer={<Button label="关闭预览" onPress={closePreview} />}>
+    <Dialog title={preview()?.request.file.name ?? "附件预览"} open={!!preview()} onOpenChange={open => { if (!open) closePreview(); }} footer={<>
+      <If when={preview()?.value?.kind === "image"}><Button label="复制图片" onPress={() => {
+        const state = preview();
+        if (!state?.value || state.value.kind !== "image") return;
+        void copyVerifiedImage(state.value, state.request.entry, state.request.file,
+          () => alive && sameTarget(port.target(), target) && props.client.online() && fileCurrent(port, target, state.request.entry, state.request.file),
+          src => Clipboard.writeImage(src))
+          .then(copied => props.client.notify(copied ? "已复制图片。" : "图片复制已取消：目标已变化或被更新的复制操作覆盖。"))
+          .catch(reason => props.client.notify(`复制图片未完成：${String(reason)}`));
+      }} /></If>
+      <Button label="关闭预览" onPress={closePreview} />
+    </>}>
       <If when={preview()?.busy}><Text class="text-sm text-muted-foreground">正在读取并校验附件…</Text></If>
       <If when={preview()?.error}><Text role="alert" class="text-sm text-destructive">{preview()?.error}</Text></If>
-      <If when={preview()?.value?.kind === "image"}><Image testID="chat-attachment-image" accessibilityLabel={preview()?.request.file.name ?? "附件预览"}
+      <If when={preview()?.value?.kind === "image" && previewValid(preview()!.value!, preview()!.request.entry, preview()!.request.file)}><Image testID="chat-attachment-image" accessibilityLabel={preview()?.request.file.name ?? "附件预览"}
         src={preview()?.value?.src} style={{ width: "100%", height: 320, objectFit: "contain" }}
         onError={event => props.client.notify(`图片无法显示：${event.message}`)} /></If>
       <If when={preview()?.value?.kind === "text"}><Scroll class="max-h-96"><View selectable><Text testID="chat-attachment-text" class="text-sm font-mono text-foreground">{preview()?.value?.text}</Text></View></Scroll></If>
@@ -357,8 +369,8 @@ function MessageRow(props: RowProps) {
       const current = currentEntry(port, target, entry);
       if (!current || !canCopy(port, target, entry)) return;
       try {
-        const result = await Clipboard.writeText(copyText(current));
-        props.client.notify(result === "written" ? "已复制消息。" : result === "requested" ? "已请求复制；系统尚未确认写入。" : "系统未写入剪贴板。");
+        const result = await copyChatText(copyText(current), text => Clipboard.writeText(text));
+        props.client.notify(!result.accepted ? "更新的复制操作已覆盖此请求。" : result.result === "written" ? "已复制消息。" : result.result === "requested" ? "已请求复制；系统尚未确认写入。" : "系统未写入剪贴板。");
       } catch (reason) { props.client.notify(`复制未完成：${String(reason)}`); }
     };
     return [

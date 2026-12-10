@@ -8,6 +8,7 @@ import { Dialog } from "../../ui/Dialog";
 import { Field } from "../../ui/Field";
 import { Menu } from "../../ui/Menu";
 import { ThreadModelEditor } from "./ThreadModelEditor";
+import { copyChatText } from "./copy-image";
 import { selectedThreadModel } from "./thread-model";
 import { droppableWork } from "./work-actions";
 import { createWorkQueue, workQueueGivers, type WorkQueueTicket } from "./work-queue";
@@ -71,8 +72,8 @@ export function ThreadActions(props: { store: AppStore; botId: string; task: Jso
     const text = props.task.title;
     if (typeof text !== "string") return;
     try {
-      const result = await Clipboard.writeText(text);
-      props.store.notify(result === "written" ? "已复制线程标题。" : result === "requested" ? "已请求复制线程标题；系统尚未确认写入。" : "系统未写入剪贴板。");
+      const outcome = await copyChatText(text, value => Clipboard.writeText(value));
+      props.store.notify(!outcome.accepted ? "更新的复制操作已覆盖此请求。" : outcome.result === "written" ? "已复制线程标题。" : outcome.result === "requested" ? "已请求复制线程标题；系统尚未确认写入。" : "系统未写入剪贴板。");
     } catch (reason) { props.store.notify(`复制线程标题未完成：${String(reason)}`); }
   };
   const remove = async () => {

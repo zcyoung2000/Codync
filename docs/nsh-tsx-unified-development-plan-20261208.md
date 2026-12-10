@@ -763,10 +763,18 @@ U8d 已补齐重置时间/文本回退的静态接线（见执行记录）；新
 | U10 | 逐页同状态视觉、真实 WindowServer 截图、键盘/读屏/缩放和多平台布局 review 不完整 | 需可见 UI runner/WindowServer 与官方同状态来源；当前 headless test 只计交互逻辑，不计视觉或无障碍验收 |
 | U11 | 本机 arm64 ad-hoc 包可构建，但未安装/启动、无跨平台升级回滚及 Developer ID 签名/公证 | 先在 disposable macOS 用户/VM 安装并启动无生产数据版本；跨平台各需对应构建机/OS；正式发布需受信 Developer ID、notarization 账户与发行流程 |
 
-**完成率口径**：统一计划目前没有给 U0–U11 或官方文件/行为单元定义相对权重，因此不输出估算百分比。待 U0 inventory 完整并为每项功能行为、测试、Host、OS、视觉、发布门槛建立可审计分母与权重后，再按“已验收权重 / 总权重”计算；代码存在、fixture 通过或包生成本身不算跨门槛完成。
+**完成率口径**：按 [`nsh-tsx-u0-inventory-20261210.md`](nsh-tsx-u0-inventory-20261210.md) 的 27 个官方功能 ID 等权计分（每项 1/27）；只有该 ID 的实现、定向回归、所需 native 接线及适用 Host/OS/视觉/平台门槛全部闭合才得分。当前严格完成率仍为 0/27（0%），因为尚无任何 ID 的全部适用门槛闭合；这不抹除部分实现与测试证据。768 个官方文件仅作追溯分母，逐条映射到 ID 或非产品内容，不以文件数或 LOC 计算产品进度。测试/check/build/package/Host/OS/视觉/发行分别报告原始证据，不与功能率混算。
 
 ### 2026-12-10 U9 Tray 阶段复验
 
 - **实现**：`nsh-client/src/app/tray-work.ts` 为系统托盘选择仅处于 `working/needsYou` 状态的任务；Bot/task 身份重复、Bot 行不完整、work 截断或全局 projection truncation 时 fail closed。`nsh-client/src/app/desktop.ts` 按 Bot 子菜单展示最多 5 个当前活跃任务的显式停止项，点击时用现有 `createWorkQueue.capture/run(stopWork)` 重验在线状态、selected-context、Session/generation、task eligibility 与精确 owner receipt。此动作只停止该队列任务，不声称停止 Bot 聊天或其他任务；其他任务可在 Threads 页面管理。
 - **定向/全量验证**：`tests/desktop-tray/TrayWork.test.ts` 2/2；整套 `nsh-client/tools/validate-tests.py --out .nsh/validation-tsx/full-suite-u9-tray-12907f1` 为 91 个文件、543/543 通过、0失败、0跳过；`nsh check`、`nsh build` 退出 0。逐文件日志/JUnit 在对应 full-suite 目录；仅保留既存 artifact-view rustdoc warning。
 - **包**：arm64 `.app` 在 `nsh-client/.nsh/out/u9-tray-12907f1/Codync NSH.app`，42 MiB；Mach-O arm64、ad-hoc，`codesign --verify --deep --strict` 通过，无 Team ID；执行文件 SHA-256 `3d8c6a11f861fd9fca11466632e6a3ccda2bac5dc565a8edb5b9536803d6ea44`。未安装/启动或正式签名/公证。Tray OS 菜单未做真实可见 UI 验收。
+
+### 2026-12-10 U9 聊天图片复制与顺序门控
+
+- **基线/实现**：起始 HEAD/upstream `432d43a0d67654adebbed89dc29da82a4930d471`。按官方 `official-electron/apps/desktop/src/renderer/views/chat/use-image-actions.ts`、`lib/image-clipboard.ts` 与 NSH 0.8.0 `.nsh/types/nsh/index.d.ts` 的 `Clipboard.writeImage(src)` 契约，在 verified attachment preview 上增加显式“复制图片”；保留当前 entry/file/target 与预览验证，图片和消息/线程标题文本写入共享最新请求优先的串行门控，避免慢图片覆盖用户之后发起的复制。没有网络、picker、生产 Host 或凭据调用。
+- **定向验证**：`nsh test tests/chat/image-copy.test.ts --junit .nsh/validation-tsx/image-copy-u9-20261210/junit.xml` 为 4/4 通过；覆盖严格身份/预览验证、过期/非图片拒绝、较新文本覆盖排队图片、活动图片完成后新图片顺序落盘。日志与 JUnit 在 `nsh-client/.nsh/validation-tsx/image-copy-u9-20261210/`。
+- **组合全量结果**：`nsh test --junit .nsh/validation-tsx/image-copy-u9-20261210/full-suite.xml` 运行 578 项，528 通过、50 失败、0 skipped。50 个失败：40 项明确要求带真实平台绘制的截图；3 项 OS fixture UI 等待 loopback fixture readiness（未启动 OS fixture）；4 项 Artifact/WebKit 页面未加载；1 项 ConnectorConfig 滚动控件范围异常；1 项 ThreadModel 滚动控件范围异常；1 项 WorkflowCamera 断言失败。失败均非 image-copy 测试；完整逐项诊断见 `full-suite.xml`/`full-suite.log`，不将其归为全绿或都归咎于环境。当前 harness 纳入 OS bridge 专用 fixture UI 和非 headless screenshot 测试，与此前 543 项 headless 摘要不是同一分母。
+- **类型、构建与包**：最终源码 `nsh check App.tsx` exit 0；`nsh build App.tsx --out .nsh/out-image-copy` exit 0；`nsh package App.tsx --target macos --arch arm64 --out .nsh/package-image-copy` exit 0。ad-hoc arm64 `.app` 为 42 MiB；`codesign --verify --deep --strict` 通过；执行文件 SHA-256 `07e89e7eac4d77e5ee280726e14477ce643e45316a4d96f00806b7deb8574119`。没有安装/启动；没有真实系统剪贴板写入、OS/UI截图、Host 或发布签名/公证验收。所有命令日志保存在 `nsh-client/.nsh/validation-tsx/image-copy-u9-20261210/`。
+- **状态/边界**：代码级 U9 image-copy 子项有定向回归和可打包实现；完整 ID 仍不计分。NSH `Clipboard.writeImage` 在纯文本剪贴板平台（声明列出的 Android）会拒绝；当前没有真实平台可见 UI 与系统剪贴板实测。Tray 仍未做真实菜单验收；Call/Screen/Island 无等价 API；自动更新仍缺可信 feed/signing roots，均保持各自阻断，不引入外网源。Remote 默认关闭、SSH unsupported，`docs/nsh-tsx-remote/` 保持原样。
